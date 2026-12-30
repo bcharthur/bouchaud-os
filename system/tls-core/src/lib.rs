@@ -28,6 +28,8 @@ module_du_noyau! {
     gcm => "../../../src/net/security/tls/gcm.rs",
     chacha => "../../../src/net/security/tls/chacha.rs",
     x25519 => "../../../src/net/security/tls/x25519.rs",
+    sha3 => "../../../src/net/security/tls/sha3.rs",
+    mlkem => "../../../src/net/security/tls/mlkem.rs",
     ec => "../../../src/net/security/tls/ec.rs",
     p256 => "../../../src/net/security/tls/p256.rs",
     p384 => "../../../src/net/security/tls/p384.rs",

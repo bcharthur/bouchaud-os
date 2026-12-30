@@ -21,6 +21,12 @@ pub mod disque;
 pub mod passage;
 pub mod echecs;
 pub mod ed25519;
+pub mod mldsa;
+pub mod editeur;
+/// The kernel's own file: one SHA-3 for TLS and for signatures.
+#[path = "../../../src/net/security/tls/sha3.rs"]
+pub mod sha3;
 pub mod manifeste;
 pub mod anti_retour;
 pub mod ota;
+pub mod application;

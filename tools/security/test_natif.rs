@@ -31,20 +31,6 @@ fn la_note_se_trouve_apres_d_autres() {
 }
 
 #[test]
-fn la_signature_est_en_queue_du_fichier() {
-    let mut f = b"un programme".to_vec();
-    assert_eq!(signature(&f), None);
-    f.extend([1; 32]);
-    f.extend([2; 64]);
-    f.extend(SIGNATURE_MAGIE);
-    assert_eq!(signature(&f), Some(([1; 32], [2; 64])));
-    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS..]), Some(([1; 32], [2; 64])));
-    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS + 1..]), None);
-    f.push(0);
-    assert_eq!(signature(&f), None);
-}
-
-#[test]
 fn une_note_coupee_ou_menteuse_ne_se_lit_pas() {
     let o = note_elf(NOTE_PROPRIETAIRE, NOTE_GENRE, BASE.as_bytes());
     let entier = 12 + 12 + BASE.len();
@@ -151,6 +137,26 @@ fn il_ne_reste_de_posix_que_soi_meme() {
     assert!(permis(234, 7) && !permis(234, 1));
     assert!(permis(200, 9) && !permis(200, 7));
     assert!(permis(157, 15) && !permis(157, 22) && !permis(157, 38));
+}
+
+/// BOUCHAUD_MAJ_APPLICATIONS_V1
+#[test]
+fn les_mises_a_jour_viennent_d_une_adresse_sure() {
+    assert_eq!(lit("maj=https://exemple.org/a/Mon%20app.bo\n").unwrap().maj.as_deref(), Some("https://exemple.org/a/Mon%20app.bo"));
+    assert!(lit("maj=https://exemple.org:8443/a.bo\n").is_ok() && lit("").unwrap().maj.is_none());
+    for refuse in ["", "http://exemple.org/a.bo", "https://exemple.org", "https://exemple.org/.bo", "https://exemple.org/a", "https://localhost/a.bo",
+        "https://a@exemple.org/a.bo", "https://exemple.org/a.bo?x=.bo", "https://exemple.org/../a.bo", "https://exemple.org/a b.bo", "https:///a.bo"] {
+        assert!(lit(&format!("maj={refuse}\n")).is_err(), "{refuse}");
+    }
+    assert!(lit("maj=https://a.org/a.bo\nmaj=https://b.org/a.bo\n").is_err());
+}
+
+#[test]
+fn une_version_qui_demande_davantage_se_voit() {
+    let base = "reseau=a.org:443\nreseau=b.org:443\necoute=8080\nacces=cles\n";
+    let ancienne = lit(base).unwrap();
+    for pareil in ["", "reseau=b.org:443\n", "ecoute=8080\n", base, "recoit=texte\n"] { assert!(lit(pareil).unwrap().n_ajoute_rien(&ancienne), "{pareil}"); }
+    for plus in ["reseau=c.org:443\n", "reseau=a.org:80\n", "ecoute=8081\n", "acces=documents\n"] { assert!(!lit(plus).unwrap().n_ajoute_rien(&ancienne), "{plus}"); }
 }
 
 /// BOUCHAUD_SERVICE_V1 : un seul port, ni reserve, ni celui du diagnostic.

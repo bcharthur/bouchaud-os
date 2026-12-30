@@ -195,6 +195,14 @@ def cle_publique() -> str:
     return pub
 
 
+def cle_pq() -> Path | None:
+    """BOUCHAUD_POST_QUANTIQUE_V1 : la moitie ML-DSA-65 de la cle du laboratoire.
+    Un OpenSSL qui ne la connait pas (< 3.5) n'en cree pas ; une fois creee, le
+    noyau installe l'exige."""
+    pem = CONF / "lab-mldsa65.pem"
+    return pem if pem.exists() else None
+
+
 def fait_init(_args) -> int:
     CONF.mkdir(parents=True, exist_ok=True)
     os.chmod(CONF, 0o700)
@@ -204,6 +212,9 @@ def fait_init(_args) -> int:
         if not pem.exists():
             subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(pem)], check=True)
             journal("CLE_LAB_CREEE", pem)
+        if not cle_pq() and fabrique().openssl_sait_mldsa():
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ML-DSA-65", "-out", str(CONF / "lab-mldsa65.pem")], check=True)
+            journal("CLE_LAB_POST_QUANTIQUE_CREEE", cle_pq())
         (CONF / "lab.pub").write_text(fabrique().publique_de(pem) + "\n")
         jeton = CONF / "jeton-brdp"
         if not jeton.exists():
@@ -220,7 +231,7 @@ def fait_init(_args) -> int:
             journal("CONFIGURATION_CREEE", CONFIG, "(a relire : source_ota, cible, alimentation)")
     finally:
         os.umask(ancien)
-    for nom in ("lab-ed25519.pem", "jeton-brdp", "media-guid", "lab.pub"):
+    for nom in ("lab-ed25519.pem", "jeton-brdp", "media-guid", "lab.pub", *(["lab-mldsa65.pem"] if cle_pq() else [])):
         os.chmod(CONF / nom, 0o600)
     journal("LAB_PRET cle_publique=" + cle_publique(), "conf=" + str(CONF))
     return 0
@@ -304,6 +315,9 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
         "BO_VERSION": f"lab-{commit[:12]}-s{sequence}" + (f"-{os.environ['BO_BANC_AB']}" if os.environ.get("BO_BANC_AB") else ""),
         "BO_DIAG_JALONS": "1" if diag else "0",
     })
+    env.pop("BOUCHAUD_CLE_PQ", None)
+    if cle_pq():
+        env["BOUCHAUD_CLE_PQ"] = fabrique().publique_pq_de(cle_pq()).hex()
     # BOUCHAUD_LAB_COMPOSANTS_V1 : le profil COMPLET (Ladybird compris) ne doit
     # pas dependre de l'environnement du shell qui lance la construction.
     # 2d881ebd (s1796747249) a ete construit sans BO_NATIF_LADYBIRD : candidat
@@ -563,6 +577,7 @@ def fait_candidat_commit(commit: str) -> dict:
                         "--image", str(sortie / "system-slot.img"), "--version", version,
                         "--sequence", str(seq), "--canal", "lab", "--commit", commit,
                         "--sortie", str(release), "--cle-lab", str(CONF / "lab-ed25519.pem"),
+                        *(["--cle-pq", str(cle_pq())] if cle_pq() else []),
                         "--parties-mio", "4", "--joint", str(sortie / "manifest-ab.json")],
                        capture_output=True, text=True)
     if r.returncode != 0:

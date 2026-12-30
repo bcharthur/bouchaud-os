@@ -306,6 +306,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     net::demarre_le_veilleur_de_lien();
     // BOUCHAUD_ECRITURE_DIFFEREE_V1 : /persist n'attend plus un `sync`.
     crate::fs::ecriture_differee::demarre();
+    crate::gui::maj_applications::demarre();
     // L'auditeur LAB : il lit ce que les pilotes publient, et n'ecrit que
     // dans l'anneau. Voir `kernel/debug/lab/auditd.rs`.
     kernel::lab::auditd::demarre();

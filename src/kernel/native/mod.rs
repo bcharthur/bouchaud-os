@@ -24,6 +24,7 @@ pub mod memory;
 pub mod network;
 pub mod object;
 pub mod partage;
+pub mod son;
 mod partage_attentes;
 pub mod process;
 pub mod scheduler;

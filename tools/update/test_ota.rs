@@ -13,6 +13,12 @@ mod ab;
 mod anti_retour;
 #[path = "../../system/update-core/src/ed25519.rs"]
 mod ed25519;
+#[path = "../../system/update-core/src/mldsa.rs"]
+#[allow(dead_code)]
+mod mldsa;
+#[path = "../../src/net/security/tls/sha3.rs"]
+#[allow(dead_code)]
+mod sha3;
 #[path = "../../system/update-core/src/manifeste.rs"]
 mod manifeste;
 #[path = "../../system/update-core/src/ota.rs"]
@@ -54,7 +60,7 @@ fn v2(seq: u64, materiel: &str) -> Vec<u8> {
 }
 
 fn confiance(c: &Cle) -> [CleDeConfiance; 1] {
-    [CleDeConfiance { nom: "release-test", publique: c.publique, developpement: false }]
+    [CleDeConfiance { nom: "release-test", publique: c.publique, quantique: None, developpement: false }]
 }
 
 fn plancher(p: u64) -> Lecture {

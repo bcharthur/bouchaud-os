@@ -562,6 +562,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // BOUCHAUD_OTA_V1 : verification signee au demarrage puis toutes les 6 h
     // (inerte sans /etc/bouchaud/ota.conf ; n'installe rien).
     crate::kernel::update::ota::lance();
+    crate::gui::maj_applications::demarre();
     // L'AUDITEUR PART ICI, ET APRES LE VEILLEUR.
     //
     // Il lit ce que le pilote publie ; le lancer avant que le pilote existe

@@ -21,6 +21,7 @@
 //!
 //! Il ne detient AUCUNE capacite d'installation et n'ecrit sur aucun disque :
 //! RAM (`/update/`) et STATE (`/persist/.bouchaud/`), comme avant.
+mod applications;
 mod natif;
 mod recupere;
 mod web;
@@ -74,7 +75,7 @@ impl Autorite {
                     if let Some(publique) = hex32(hex) {
                         cles.push(uc::manifeste::CleDeConfiance {
                             nom: Box::leak(nom.to_string().into_boxed_str()),
-                            publique, developpement: dev == "1",
+                            publique, quantique: None, developpement: dev == "1",
                         });
                     }
                 }
@@ -222,7 +223,7 @@ fn telecharge(url: &str, max: usize) -> Result<Vec<u8>, &'static str> {
 
 enum Resultat { Disponible { version: String, sequence: u64, octets: u64 }, AJour { sequence: u64 }, Refuse(&'static str) }
 
-struct Retenue { source: String, texte: Vec<u8>, signature: [u8; 64], manifeste: uc::manifeste::Manifeste }
+struct Retenue { source: String, texte: Vec<u8>, signature: [u8; 64], quantique: Option<Vec<u8>>, manifeste: uc::manifeste::Manifeste }
 
 fn verifie(source: &str, retenue: &mut Option<Retenue>) -> Resultat {
     let texte = match telecharge(&format!("{}/manifest", source), MANIFESTE_MAX) {
@@ -241,13 +242,16 @@ fn verifie(source: &str, retenue: &mut Option<Retenue>) -> Resultat {
     };
     let mut signature = [0u8; 64];
     signature.copy_from_slice(&sig);
+    // BOUCHAUD_POST_QUANTIQUE_V1 : transmise telle quelle ; le noyau seul sait si
+    // sa cle l'exige, et la verifie.
+    let quantique = telecharge(&format!("{}/manifest.sig-pq", source), uc::mldsa::SIGNATURE).ok();
     // L'etat d'autorite RELU a chaque decision : jamais une copie perimee.
     let a = autorite();
     let materiel = a.champ("materiel").to_string();
     match uc::ota::decide(&texte, &signature, &a.cles, a.lecture(), a.nombre("release_courante"), a.nombre("release_en_echec"), &materiel) {
         Ok(Decision::Disponible(m)) => {
             if retenue.is_none() {
-                *retenue = Some(Retenue { source: source.to_string(), texte, signature, manifeste: m });
+                *retenue = Some(Retenue { source: source.to_string(), texte, signature, quantique, manifeste: m });
             }
             Resultat::Disponible { version: m.version().to_string(), sequence: m.sequence, octets: m.octets }
         }
@@ -356,6 +360,11 @@ fn telecharge_et_prepare(r: &Retenue, t0: Instant) -> Result<u64, &'static str> 
     if total.finalize() != r.manifeste.empreinte { return Err("image_empreinte_differente_du_manifeste"); }
     ecrit_update("manifest", &r.texte)?;
     ecrit_update("manifest.sig", &r.signature)?;
+    match &r.quantique {
+        Some(q) => ecrit_update("manifest.sig-pq", q)?,
+        // Celle d'une version precedente ne vaut rien pour celle-ci.
+        None => { let _ = fs::remove_file("/update/manifest.sig-pq"); }
+    }
     Ok(octets)
 }
 
@@ -512,6 +521,7 @@ fn main() {
         std::thread::spawn(move || natif::controle(h));
     }
     let t0 = Instant::now();
+    std::thread::spawn(|| applications::suit());
     if sources().is_empty() {
         // Inerte, mais VIVANT : serviced le redemarrerait sinon en boucle.
         println!("BOUCHAUD_OTA_INACTIF raison=sans_source config={}", CONFIG);

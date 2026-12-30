@@ -193,10 +193,12 @@ static inline bo_i64 bo_update_commit_health(bo_handle_t cap)
  * finish: every byte must have been read back by verify; SHA-256 compared. */
 /* begin: the SIGNED manifest (canonical bytes, <= 1 KiB) and its 64-byte
  * Ed25519 signature. The kernel refuses unless a trusted release key
- * verifies it; finish must then match what the manifest names. */
+ * verifies it; finish must then match what the manifest names. sig_pq: 0, or
+ * the 3309-byte ML-DSA-65 signature a post-quantum key also requires. */
+#define BO_SIG_PQ 3309
 static inline bo_i64 bo_update_install_begin(bo_handle_t cap, bo_u32 target_slot,
-                                             const void *manifest, bo_u64 len, const bo_u8 sig[64])
-{ return bo__sys6(BO_NR_UPDATE_INSTALL_BEGIN, cap, target_slot, (bo_u64)manifest, len, (bo_u64)sig, 0); }
+                                             const void *manifest, bo_u64 len, const bo_u8 sig[64], const bo_u8 *sig_pq)
+{ return bo__sys6(BO_NR_UPDATE_INSTALL_BEGIN, cap, target_slot, (bo_u64)manifest, len, (bo_u64)sig, (bo_u64)sig_pq); }
 static inline bo_i64 bo_update_install_write(bo_handle_t cap, bo_u64 off, const void *buf, bo_u64 len)
 { return bo__sys6(BO_NR_UPDATE_INSTALL_WRITE, cap, off, (bo_u64)buf, len, 0, 0); }
 /* Read back the next chunk (<= 1 MiB) of the first `len` bytes into the

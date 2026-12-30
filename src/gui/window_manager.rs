@@ -2304,7 +2304,7 @@ fn boucle() {
             sale = true;
         }
         for w in wins.iter_mut() {
-            if let Some(client) = w.app.client_mut() { client.recoit_partages(); }
+            if let Some(client) = w.app.client_mut() { client.recoit_partages(); client.recoit_gestes(); }
         }
         // ---- Animations (BOUCHAUD_ATELIER_EFFETS_V1) ----
         // Registre vide : rien n'est ajoute, la cadence est celle d'avant. Une

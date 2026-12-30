@@ -30,11 +30,11 @@
 #define BAS 74
 #define HAUT 56
 
-enum etape { ABSENT, TELECHARGE, REVEIL, PRET, REPOND, PANNE };
+enum etape { ABSENT, TELECHARGE, REVEIL, PRET, REPOND, GESTE, PANNE };
 static enum etape etape;
 static char panne[160];
 
-struct message { int moi; enum { MODELE_DIT, FICHE, FICHE_SEULE, RELEVE } d_ou; struct texte t; };
+struct message { int moi; enum { MODELE_DIT, FICHE, FICHE_SEULE, RELEVE, FAIT } d_ou; struct texte t; };
 /* La derniere fiche montree : le modele n'etait pas la, il faut le lui dire. */
 static struct texte fiche_vue;
 static struct message msgs[400];
@@ -54,6 +54,7 @@ static const char *const idees[] = {
     "Écris un mail poli pour décaler un rendez-vous",
     "Comment empêcher une application d'aller sur Internet ?",
     "J'ai cliqué sur un lien bizarre, que faire ?",
+    "Passe le bureau en mode sombre",
 };
 #define N_IDEES ((int)(sizeof idees / sizeof *idees))
 
@@ -190,6 +191,14 @@ static void envoie(void)
     free(infos.t); free(t.t);
 }
 
+/* BOUCHAUD_ASSISTANT_AGIT_V1 : la phrase va d'abord au bureau. Si elle demande
+ * un geste, il pose lui-meme la question et l'execute ; sinon il rend la main.
+ * Le modele, lui, ne declenche rien : ce qu'il ecrit n'est jamais transmis. */
+#define BO_GUI_DEMANDE_GESTE 20
+#define BO_GUI_REPONSE_GESTE 0x10D
+static char *phrase;
+static void repond(const char *q);
+
 static void demande(const char *q)
 {
     gestes_dits = 0;
@@ -197,6 +206,35 @@ static void demande(const char *q)
     while (*q == ' ' || *q == '\n') q++;
     if (!*q) return;
     copie_dite = NULL;
+    if (en_terminal || !(phrase = strdup(q))) { repond(q); return; }
+    etape = GESTE;
+    cg__envoie(BO_GUI_DEMANDE_GESTE, phrase, (uint32_t)strlen(phrase));
+}
+
+static void message(uint16_t genre, const uint8_t *c, uint32_t n)
+{
+    if (genre != BO_GUI_REPONSE_GESTE || !n || etape != GESTE) return;
+    fprintf(stderr, "ASSISTANT_GESTE_SUITE code=%d\n", c[0]);
+    if (c[0] == 0) {
+        char *q = phrase;
+        phrase = NULL; etape = PRET;
+        if (q) repond(q);
+        free(q);
+        return;
+    }
+    if (phrase) { ajoute(1, phrase); ajoute(0, ""); free(phrase); phrase = NULL; }
+    struct message *m = &msgs[n_msgs - 1];
+    tx_vide(&m->t);
+    if (c[0] == 1) { tx_mot(&m->t, "Bouchaud OS vous demande votre accord."); return; }
+    if (c[0] == 2) m->d_ou = FAIT;
+    if (c[0] == 4) tx_mot(&m->t, "D'accord, rien n'a changé.");
+    else if (n > 1) tx_ajoute(&m->t, (const char *)c + 1, n - 1);
+    else tx_mot(&m->t, c[0] == 2 ? "C'est fait." : "Cela n'a pas pu être fait.");
+    etape = PRET;
+}
+
+static void repond(const char *q)
+{
     ajoute(1, q);
     struct texte f = {0};
     int seule = 0;
@@ -456,7 +494,7 @@ static void dessine_dialogue(int W, int H)
     /* Hauteur d'abord, pour rester colle au dernier mot. */
     int h = 16;
     for (int i = 0; i < n_msgs; i++) h += paragraphe(msgs[i].t.t, 0, 1 << 20, msgs[i].moi ? l * 3 / 4 - 28 : l - 28, 0, &large) + 34 + (msgs[i].d_ou ? 24 : 0);
-    int gestes = etape == PRET && n_msgs >= 2 && !msgs[n_msgs - 1].moi;
+    int gestes = etape == PRET && n_msgs >= 2 && !msgs[n_msgs - 1].moi && msgs[n_msgs - 1].d_ou != FAIT;
     if (gestes) h += 30;
     int trop = h > dispo ? h - dispo : 0;
     if (suit || defile > trop) defile = trop;
@@ -472,7 +510,7 @@ static void dessine_dialogue(int W, int H)
             paragraphe(m->t.t, bx + 14, y, lp, AT_SUR_ACCENT, &large);
         } else if (m->t.n) {
             if (m->d_ou) {
-                if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, m->d_ou == RELEVE ? "Mesuré à l'instant sur cet ordinateur" : "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);
+                if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, m->d_ou == RELEVE ? "Mesuré à l'instant sur cet ordinateur" : m->d_ou == FAIT ? "Fait par Bouchaud OS, pas par le modèle" : "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);
                 y += 24;
             }
             paragraphe(m->t.t, x, y, lp, AT_ENCRE, &large);
@@ -509,7 +547,7 @@ static void dessine(uint32_t lu, uint32_t hu)
     int W = (int)lu, H = (int)hu;
     n_zones = 0;
     cg_boite(0, 0, W, H, AT_CONTENU);
-    int parle = etape == PRET || etape == REPOND || (etape == PANNE && n_msgs);
+    int parle = etape == PRET || etape == REPOND || etape == GESTE || (etape == PANNE && n_msgs);
     if (parle) dessine_dialogue(W, H); else dessine_accueil(W, H);
     cg_boite(0, 0, W, HAUT - 8, AT_CONTENU);
     cg_texte(&cg_p16, 20, 14, "Assistant", AT_ENCRE, 1, W);
@@ -540,7 +578,7 @@ static void dessine(uint32_t lu, uint32_t hu)
     int bx = W - 20 - 96;
     if (etape == REPOND) { at_bouton(cg_toile(), &cg_p14, bx, y, 96, 40, "Arrêter", AT_NORMAL); zone(bx, y, 96, 40, Z_ARRET); }
     else if (etape == PANNE) { at_bouton(cg_toile(), &cg_p14, bx, y, 96, 40, "Relancer", AT_PRINCIPAL); zone(bx, y, 96, 40, Z_INSTALLE); }
-    else { at_bouton(cg_toile(), &cg_p14, bx, y, 96, 40, "Envoyer", champ.n ? AT_PRINCIPAL : AT_INACTIF); zone(bx, y, 96, 40, Z_ENVOI); }
+    else { at_bouton(cg_toile(), &cg_p14, bx, y, 96, 40, "Envoyer", champ.n && etape == PRET ? AT_PRINCIPAL : AT_INACTIF); zone(bx, y, 96, 40, Z_ENVOI); }
 }
 
 /* --- entrees ---------------------------------------------------------------------------- */
@@ -594,6 +632,6 @@ int main(int argc, char **argv)
     if (access(MOTEUR, X_OK) != 0) en_panne("Cette version du système a été construite sans l'Assistant.");
     else if (access(MODELE, R_OK) == 0) reveille();
     static const struct cg_app a = { .titre = "Assistant", .largeur = 900, .hauteur = 680, .periode_ms = -1,
-        .dessine = dessine, .clic = clic, .touche = touche, .molette = molette, .autre_fd = autre_fd, .autre_lit = autre_lit, .presse_papiers = presse_papiers };
+        .dessine = dessine, .clic = clic, .touche = touche, .molette = molette, .autre_fd = autre_fd, .autre_lit = autre_lit, .presse_papiers = presse_papiers, .message = message };
     return cg_lance(&a);
 }

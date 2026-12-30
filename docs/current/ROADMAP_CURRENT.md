@@ -1,15 +1,16 @@
 # Feuille de route
 
-Au 25 décembre 2026, dans l'ordre.
+Au 30 décembre 2026, dans l'ordre. Le pourquoi de cet ordre est dans la [vision](../VISION.md).
 
 1. **Finir la stabilisation.** 50 démarrages, 24 h avec une application 3D, retour arrière et coupure de courant sur le SSD, campagne FULL verte sur le SHA de `main` retenu.
-2. **Permissions, la suite.** Une identité par programme Windows, un dossier personnel par application, les programmes `apk`. La base est livrée.
-3. **Réglages complets** ([audit](REGLAGES.md)) : appairage Bluetooth, date et langue, mises à jour et redémarrage depuis l'interface.
-4. **Navigateur au quotidien** : mémoire bornée sur une longue session, téléchargements, TF1 et SoundCloud.
-5. **GPU** : Vulkan, bureau entier par la carte, quota de mémoire vidéo ([étapes](PILOTE_AMD_3D.md)).
-6. **Stockage** : exFAT, puis un vrai système de fichiers pour `/persist`.
-7. **Matériel** : gestion d'énergie, son HDMI, mesures de cartes autres qu'AMD Cezanne.
-8. **Assistant** : qu'il propose une action et l'exécute après accord, sous les mêmes permissions que les applications.
-9. **Se développer lui-même** : demander une modification dans Bouchaud OS, la construire, l'installer et redémarrer depuis la machine.
+2. **Stockage.** Un système de fichiers à blocs pour les données personnelles : au-delà des 64 Mio de `/persist`, avec journal, instantanés et chiffrement ([état](STOCKAGE_S1.md)). Les instantanés existent sur les 64 Gio de `/home/atelier` ; reste le chiffrement, et y amener les dossiers déjà remplis. exFAT pour les clés.
+3. **« Pourquoi ? » et « Annuler ».** Un historique unique des actions, avec leur auteur et leur accord, lisible par la personne et par l'Assistant. L'annulation d'un réglage d'abord, d'un fichier ensuite, quand les instantanés existent.
+4. **Le bureau hors du noyau** ([inventaire](INVENTAIRE_GUI_NOYAU.md), [plan](FENETRES_RING3_PLAN.md)), puis les pilotes Wi‑Fi et USB en services relançables.
+5. **Applications natives.** Trousse de développement autonome, catalogue par éditeur signé contre le quantique, UDP, IPv6 et contrôle de congestion, GPU dans `bo`, deux versions majeures d'ABI servies ensemble, une première application écrite par quelqu'un d'autre.
+6. **Matériel.** Une deuxième machine réelle, puis une par constructeur ([matrice](MATERIEL.md)). Gestion d'énergie, son HDMI, Wi‑Fi autres qu'Intel AX200.
+7. **Assistant.** Il agit après accord ; reste à comprendre plus de formulations et à répondre aux « Pourquoi ? » depuis l'historique du point 3, sans jamais laisser le modèle agir.
+8. **Cyber et quantique.** Audit extérieur de la cryptographie, clé de production, ML‑KEM dans Nautile, données chiffrées sur le disque (point 2), mot de passe à l'ouverture.
+9. **Réglages complets** ([audit](REGLAGES.md)) : appairage Bluetooth, date et langue.
+10. **Navigateur au quotidien** : mémoire bornée sur une longue session, téléchargements, TF1 et SoundCloud.
 
-Network, IPC et Intelligence Fabric restent des directions, pas des chantiers ouverts. Un jalon se ferme sur un comportement mesuré, au SHA et sur le matériel nommés.
+Un jalon se ferme sur un comportement mesuré, au SHA et sur le matériel nommés.

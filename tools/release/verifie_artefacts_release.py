@@ -53,6 +53,9 @@ def verifie(d: Path, production: bool, cles_texte: str | None = None) -> dict:
     presents = {p.name for p in d.iterdir()}
     parties = parties_annoncees(d)
     attendus = ATTENDUS | ({"system-slot.parts"} | {n for n, _, _ in parties} if parties else set())
+    # BOUCHAUD_POST_QUANTIQUE_V1 : la seconde signature, si la release l'annonce.
+    if "signature_post_quantique" in json.loads((d / "release.json").read_text()):
+        attendus = attendus | {"manifest.sig-pq"}
     if presents != attendus:
         raise Refus(f"fichiers_inattendus manquants={sorted(attendus - presents)} en_trop={sorted(presents - attendus)}")
     if any((d / n).is_symlink() for n in presents):
@@ -119,6 +122,10 @@ def verifie(d: Path, production: bool, cles_texte: str | None = None) -> dict:
             raise Refus("signature_ne_verifie_avec_aucune_cle_engagee")
         if nom != rel["signature"].get("cle"):
             raise Refus("cle_annoncee_differente")
+        moitie = fr.cle_pq_engagee(cles_texte if cles_texte is not None else fr.CLES_PRODUCTION.read_text(encoding="utf-8"), nom)
+        if moitie and not ("manifest.sig-pq" in presents and fr.verifie_pq(
+                (fr.CLES_PRODUCTION.parent / moitie).read_bytes(), texte, (d / "manifest.sig-pq").read_bytes())):
+            raise Refus("signature_post_quantique_absente_ou_fausse")
     return rel
 
 

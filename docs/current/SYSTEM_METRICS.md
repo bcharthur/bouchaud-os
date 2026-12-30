@@ -42,6 +42,5 @@ Un relevé indisponible ou une publication concurrente donne `N/A`.
   (`CPU` ou `VIRGL`), `f` les trames VIRGL cumulées et `p` le temps
   moyen récent de présentation VirtIO en microsecondes. Ce temps dépend des
   présentations de l’intervalle. L’occupation est dans
-  `GPU_METRICS`. Le backend Vulkan des applications reste indisponible dans le
-  noyau. Une application
-  peut employer Vulkan même quand le bureau compose en CPU.
+  `GPU_METRICS`. Une application peut dessiner par la carte (OpenGL, Vulkan)
+  même quand le bureau compose en CPU.

@@ -40,7 +40,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - La référence du fil est la génération figée à la fin du montage : les écritures faites avant son lancement, celles d'un autorun par exemple, sont écrites elles aussi.
 - La politique est pure (`fs/ecriture_differee_politique.rs`).
 
-**Politique de déclenchement, pas borne de durabilité** : objectif de déclencher une transaction sous 8 s après la première mutation, hors échecs et délais I/O. Sur main, `synchronise_snapshot` ne contrôle pas les deux résultats de `volume_barriere()` ; un `fsync` réussi ne garantit donc pas inconditionnellement zéro perte électrique. Le candidat #390 refuse un retour de barrière négatif ; il reste non qualifié côté Navigateur. Voir [NETWORK_STORAGE.md](NETWORK_STORAGE.md).
+**Politique de déclenchement, pas borne de durabilité** : objectif de déclencher une transaction sous 8 s après la première mutation, hors échecs et délais I/O. Une barrière en échec fait échouer la transaction et le `fsync` qui l’attend ; la coupure de courant sur le SSD du Trigkey reste `NOT_RUN`.
 
 ### 3. Dossiers personnels (`BOUCHAUD_DOSSIERS_PERSONNELS_V1`)
 
@@ -65,6 +65,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - **« Remettre à sa place »** recopie l'élément où il était et met d'abord la version actuelle à la corbeille : la reprise se défait aussi.
 - Documents, Images et la corbeille mènent à ce volume **s'ils sont encore vides**, comme Téléchargements. Un dossier déjà rempli reste dans `/persist`, sans versions d'avant : rien n'est déplacé sans la personne.
 - Ce qu'on efface reste lisible dans `/avant` jusqu'à deux mois. « Supprimer toutes mes données » efface aussi les états d'avant. « Effacer » une application dans Permissions, non : ses données d'avant y restent, refusées aux autres applications.
+- Deux dates restent ouvertes en mémoire à la fois. Une troisième en referme une où aucun programme ne se trouve ; s'il y en a partout, le programme délogé voit un dossier vide, jamais le contenu d'une autre date.
 - Une application a besoin de la permission « Mes fichiers » pour lire `/avant` ; les identifiants et les données privées des autres y restent refusés.
 
 ## Preuves
@@ -76,9 +77,9 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `run_persist_cache.sh` | `PERSIST_CACHE_OK`. L'arbre de cache écarté compte 2103 entrées, soit 2101 fichiers et ses 2 dossiers, qui sont maintenant des entrées. L'assertion reste exacte et l'explication est en commentaire. |
 | `run_faute_persistance.sh` 3 répétitions | `FAUTE_PERSISTANCE_OK`, 0 échec, instantané 64/64 |
 | `tools/ci/run_avant.py` (KVM), 16 jours simulés, QEMU tué chaque jour | `AVANT_OK` : 12 états, chacun rend ce que son jour contenait ; 15 écritures refusées sur 15 ; tout le volume effacé, la veille intacte puis reprise |
+| `tools/ci/run_avant.py --plein` (KVM), les 64 Gio remplis | `AVANT_PLEIN_OK` : les plus anciens états cèdent leur place, l'écriture en cours aboutit |
 | `tools/ci/run_atelier_durable.py` (KVM), 8 coupures | `ATELIER_DURABLE_OK`, 0 contenu abîmé |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
-| Capture QEMU réelle | `atelier/capture-s1-fichiers-notes-persistants.png` : Fichiers dans `~/Documents` (« Sur le disque · persistant »), double-clic sur `lisez-moi.txt`, Notes ouvert en PERSIST |
 
 ## Limites (prochains incréments du chantier stockage)
 

@@ -159,8 +159,15 @@ pub fn canonical_from_node(base_node: usize, raw_path: &str) -> String {
 /// Le chemin absolu `chemin`, canonique et sans plus aucun lien symbolique a
 /// traverser. Le dernier composant n'est suivi que si `fin`.
 pub fn sans_liens(chemin: &str, fin: bool) -> Result<String, liens::Boucle> {
-    let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
-    Ok(suivi.unwrap_or_else(|| path::normalize_absolute(chemin)))
+    // Un lien peut mener a un etat d'avant dont les noeuds n'existent pas encore,
+    // qui en contient d'autres.
+    crate::fs::avant::ouvre(chemin);
+    for _ in 0..4 {
+        let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
+        let vrai = suivi.unwrap_or_else(|| path::normalize_absolute(chemin));
+        if !crate::fs::avant::ouvre(&vrai) { return Ok(vrai); }
+    }
+    Err(liens::Boucle)
 }
 
 /// Resolve the identity that a path-based security rule must inspect: the

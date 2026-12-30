@@ -3,7 +3,9 @@
 //! Pile cryptographique ecrite a la main (aucune dependance externe) :
 //!   - SHA-256 / HMAC / HKDF (`sha256`) et SHA-384/SHA-512 (`sha512`)
 //!   - AES-128/256 + GCM AEAD (`aes`, `gcm`)
-//!   - X25519 (`x25519`) et ECDSA P-256/P-384 (`p256`, `p384`)
+//!   - X25519 + ML-KEM-768 (`x25519`, `mlkem`, `sha3`), pour qu'une conversation
+//!     enregistree aujourd'hui ne s'ouvre pas avec un ordinateur quantique
+//!   - ECDHE et ECDSA P-256/P-384 (`p256`, `p384`)
 //!   - RSA + bignum (`bignum`, `rsa`)
 //!   - ASN.1/DER + X.509 + validation de chaine (`asn1`, `x509`, `roots`)
 //!   - CSPRNG (`rng`)
@@ -16,6 +18,8 @@ pub mod aes;
 pub mod gcm;
 pub mod chacha;
 pub mod x25519;
+pub mod sha3;
+pub mod mlkem;
 pub mod ec;
 pub mod p256;
 pub mod p384;
@@ -90,6 +94,8 @@ pub fn selftest() {
         ("AES-GCM", gcm::selftest),
         ("ChaCha20-Poly1305", chacha::selftest),
         ("X25519", x25519::selftest),
+        ("SHA-3", sha3::selftest),
+        ("ML-KEM-768 (FIPS 203)", mlkem::selftest),
         ("P-256/ECDSA", p256::selftest),
         ("P-384/ECDSA", p384::selftest),
         ("RSA PKCS#1v1.5 + PSS", rsa::selftest),

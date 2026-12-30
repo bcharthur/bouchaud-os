@@ -20,7 +20,8 @@ pub const ABI_MAJOR: u16 = 1;
 /// choisit, champ `recoit` du manifeste, message `Genre::Partage`, additif.
 /// 1.14 (BOUCHAUD_SERVICE_V1) : une application ecoute un port du reseau local,
 /// champ `ecoute` du manifeste, objet Service, additif.
-pub const ABI_MINOR: u16 = 14;
+/// 1.16 (BOUCHAUD_SON_NATIF_V1) : objet Son, SON_JOUE / SON_RESTE, additif.
+pub const ABI_MINOR: u16 = 16;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the
@@ -94,6 +95,8 @@ pub enum ObjectKind {
     Flux = 13,
     /// BOUCHAUD_SERVICE_V1 (ABI 1.14) : un port ouvert au reseau local.
     Service = 14,
+    /// BOUCHAUD_SON_NATIF_V1 (ABI 1.16) : une voix dans ce que la carte joue.
+    Son = 15,
     LegacyFile = 0x100,
     LegacyWindow = 0x101,
     LegacySocket = 0x102,

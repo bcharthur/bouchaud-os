@@ -20,6 +20,7 @@
  *                         src/manifeste.rs): version, image_sha256,
  *                         image_octets, essais
  *   /update/manifest.sig  its 64-byte Ed25519 signature
+ *   /update/manifest.sig-pq  its ML-DSA-65 signature, if the release has one
  *   /update/system.img    the slot image the manifest names
  *   /update/selftest      (bench only) also exercise every refusal
  * Two verdicts, both decided by the KERNEL, never by this agent:
@@ -38,6 +39,7 @@
 #define CHUNK       (64 * 1024)
 #define MANIFEST    "/update/manifest"
 #define SIGNATURE   "/update/manifest.sig"
+#define SIGNATURE_PQ "/update/manifest.sig-pq"
 #define IMAGE       "/update/system.img"
 #define SELFTEST    "/update/selftest"
 /* BOUCHAUD_OTA_V1: a release STAGED by the OTA agent after boot. The image
@@ -202,6 +204,8 @@ struct manifest {
     char   raw[1024];          /* the exact signed bytes */
     bo_usize raw_len;
     bo_u8  sig[64];
+    bo_u8  sig_pq[BO_SIG_PQ];
+    int    a_pq;
 };
 
 static int hexval(char c)
@@ -224,6 +228,9 @@ static int parse_manifest(struct manifest *m)
     fd = bo_posix_open(SIGNATURE, 0);
     if (fd < 0 || bo_posix_read(fd, m->sig, 64) != 64) { if (fd >= 0) bo_posix_close(fd); return -1; }
     bo_posix_close(fd);
+    fd = bo_posix_open(SIGNATURE_PQ, 0);
+    m->a_pq = 0;
+    if (fd >= 0) { m->a_pq = bo_posix_read(fd, m->sig_pq, BO_SIG_PQ) == BO_SIG_PQ; bo_posix_close(fd); }
     fd = bo_posix_open(SELFTEST, 0);
     if (fd >= 0) { m->selftest = 1; bo_posix_close(fd); }
     for (k = 0; img[k] && k + 1 < sizeof(m->image); k++) m->image[k] = img[k];
@@ -264,10 +271,12 @@ static int parse_manifest(struct manifest *m)
 
 /* A signed manifest the kernel must refuse. Absent files: the check is not
  * run, and the bench, which provides them, requires the line. */
-static void refus_signe(const char *texte, const char *signature, int target, const char *quoi)
+static void refus_signe(const char *texte, const char *signature, const char *signature_pq, int target, const char *quoi)
 {
     static char raw[1024];
+    static bo_u8 pq[BO_SIG_PQ];
     bo_u8 sig[64];
+    int a_pq = 0;
     bo_i64 n, rc, fd = bo_posix_open(texte, 0);
     if (fd < 0) return;
     n = bo_posix_read(fd, raw, sizeof(raw));
@@ -277,7 +286,9 @@ static void refus_signe(const char *texte, const char *signature, int target, co
     rc = bo_posix_read(fd, sig, 64);
     bo_posix_close(fd);
     if (n <= 0 || n >= (bo_i64)sizeof(raw) || rc != 64) { check(quoi, 0, n); return; }
-    rc = bo_update_install_begin(cap, (bo_u32)target, raw, (bo_usize)n, sig);
+    fd = bo_posix_open(signature_pq, 0);
+    if (fd >= 0) { a_pq = bo_posix_read(fd, pq, BO_SIG_PQ) == BO_SIG_PQ; bo_posix_close(fd); }
+    rc = bo_update_install_begin(cap, (bo_u32)target, raw, (bo_usize)n, sig, a_pq ? pq : 0);
     check(quoi, rc == -BO_E_ACCESS_DENIED, rc);
 }
 
@@ -291,7 +302,7 @@ static void selftest_refusals(const struct manifest *m, int running_slot, int ta
 
     rc = bo_update_install_write(cap, 0, probe, sizeof(probe));
     check("write before begin is refused", rc == -BO_E_ACCESS_DENIED, rc);
-    rc = bo_update_install_begin(cap, (bo_u32)running_slot, m->raw, m->raw_len, m->sig);
+    rc = bo_update_install_begin(cap, (bo_u32)running_slot, m->raw, m->raw_len, m->sig, m->a_pq ? m->sig_pq : 0);
     check("begin on the RUNNING slot is refused (I6)", rc == -BO_E_ACCESS_DENIED, rc);
     BATTEMENT();
     /* SIGNATURE TRUSTED is the kernel's call: one flipped bit of the
@@ -299,21 +310,32 @@ static void selftest_refusals(const struct manifest *m, int running_slot, int ta
      * before anything is read or written. */
     for (i = 0; i < 64; i++) badsig[i] = m->sig[i];
     badsig[5] ^= 0x10;
-    rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, badsig);
+    rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, badsig, m->a_pq ? m->sig_pq : 0);
     check("begin with a flipped signature bit is refused", rc == -BO_E_ACCESS_DENIED, rc);
     BATTEMENT();
     for (i = 0; i < (bo_i64)m->raw_len; i++) altered[i] = m->raw[i];
     altered[m->raw_len - 2] = altered[m->raw_len - 2] == '9' ? '8' : '9';   /* essais=N -> other N */
-    rc = bo_update_install_begin(cap, (bo_u32)target, altered, m->raw_len, m->sig);
+    rc = bo_update_install_begin(cap, (bo_u32)target, altered, m->raw_len, m->sig, m->a_pq ? m->sig_pq : 0);
     check("begin with an altered manifest (more attempts) is refused", rc == -BO_E_ACCESS_DENIED, rc);
     BATTEMENT();
+    /* BOUCHAUD_POST_QUANTIQUE_V1: a key with an ML-DSA half wants both. */
+    if (m->a_pq) {
+        static bo_u8 badpq[BO_SIG_PQ];
+        rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, m->sig, 0);
+        check("begin without the post-quantum signature is refused", rc == -BO_E_ACCESS_DENIED, rc);
+        for (i = 0; i < BO_SIG_PQ; i++) badpq[i] = m->sig_pq[i];
+        badpq[1000] ^= 1;
+        rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, m->sig, badpq);
+        check("begin with a flipped post-quantum bit is refused", rc == -BO_E_ACCESS_DENIED, rc);
+        BATTEMENT();
+    }
     /* BOUCHAUD_ANTI_RETOUR_V1 (bench only): CORRECTLY SIGNED manifests the
      * kernel must still refuse -- an older release than the anti-rollback
      * floor, and one built for other hardware. */
-    refus_signe("/update/manifest-ancien", "/update/manifest-ancien.sig", target,
+    refus_signe("/update/manifest-ancien", "/update/manifest-ancien.sig", "/update/manifest-ancien.sig-pq", target,
                 "begin with an OLDER signed release is refused (anti-rollback)");
     BATTEMENT();
-    refus_signe("/update/manifest-materiel", "/update/manifest-materiel.sig", target,
+    refus_signe("/update/manifest-materiel", "/update/manifest-materiel.sig", "/update/manifest-materiel.sig-pq", target,
                 "begin with a signed release for OTHER hardware is refused");
     BATTEMENT();
     rc = bo_update_commit_health(cap);
@@ -416,7 +438,7 @@ static int install(const struct manifest *m, int target)
     struct bo_line l;
 
     if (arret_demande) return 0;
-    rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, m->sig);
+    rc = bo_update_install_begin(cap, (bo_u32)target, m->raw, m->raw_len, m->sig, m->a_pq ? m->sig_pq : 0);
     check("begin on the inactive slot: signed manifest trusted by the kernel", rc == 0, rc);
     BATTEMENT();
     if (rc != 0) return 0;

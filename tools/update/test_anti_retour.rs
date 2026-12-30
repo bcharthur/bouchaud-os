@@ -14,6 +14,12 @@ mod ab;
 mod anti_retour;
 #[path = "../../system/update-core/src/ed25519.rs"]
 mod ed25519;
+#[path = "../../system/update-core/src/mldsa.rs"]
+#[allow(dead_code)]
+mod mldsa;
+#[path = "../../src/net/security/tls/sha3.rs"]
+#[allow(dead_code)]
+mod sha3;
 #[path = "../../system/update-core/src/manifeste.rs"]
 mod manifeste;
 

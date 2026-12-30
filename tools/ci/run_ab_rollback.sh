@@ -142,6 +142,7 @@ esac
 # A development key: its public half is compiled into the kernel built below
 # (BOUCHAUD_CLE_VERSION_DEV), its private half signs the manifest, then the
 # whole directory goes. No key is ever stored in the repository.
+PQ=()
 CLES=$(mktemp -d); trap 'rm -rf "$CLES"' EXIT
 if [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = sans-cle ] || [ "$SCENARIO" = ota-verifie ] || [ "$OTA_COMPLET" = 1 ]; then
   openssl genpkey -algorithm ed25519 -out "$CLES/version.pem"
@@ -150,6 +151,15 @@ if [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = sans-cle ] || [ "$SCENARIO" 
   # sans-cle: the manifest IS signed with it, but the kernel is a normal
   # build that does not trust it.
   if [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = ota-verifie ] || [ "$OTA_COMPLET" = 1 ]; then export BOUCHAUD_CLE_VERSION_DEV=$CLE_PUBLIQUE; fi
+  # BOUCHAUD_POST_QUANTIQUE_V1 : la cle a une seconde moitie, ML-DSA-65, que le
+  # noyau exige alors aussi. Un OpenSSL d'avant 3.5 ne sait pas la fabriquer.
+  if [ "$SCENARIO" = mise-a-jour ] || [ "$OTA_COMPLET" = 1 ]; then
+    if openssl genpkey -algorithm ML-DSA-65 -out "$CLES/version-pq.pem" 2>/dev/null; then
+      BOUCHAUD_CLE_PQ=$(openssl pkey -in "$CLES/version-pq.pem" -pubout -outform DER | tail -c 1952 | od -An -v -tx1 | tr -d ' \n')
+      export BOUCHAUD_CLE_PQ
+      PQ=(--cle-pq "$CLES/version-pq.pem")
+    else echo "AB_POST_QUANTIQUE NOT_RUN (openssl $(openssl version | cut -d' ' -f2) < 3.5)"; fi
+  fi
   # ota-verifie : une SECONDE cle, que le noyau ne connait pas.
   [ "$SCENARIO" = ota-verifie ] && openssl genpkey -algorithm ed25519 -out "$CLES/autre.pem"
 fi
@@ -287,8 +297,9 @@ case "$SCENARIO" in sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-
     local r="$OUT/release-$(basename "$(dirname "$1")")-$(basename "$1")"
     python3 tools/release/fabrique_release.py --image "$OUT/system-b.img" --version "bench-$(git rev-parse --short HEAD)" \
       --sequence "$2" --materiel "$3" --canal testing --commit "$(git rev-parse HEAD)" --sortie "$r" \
-      --cle-dev "${4:-$CLES/version.pem}" >/dev/null || { echo "AB_ROLLBACK_FAIL raison=fabrique_release" >&2; exit 1; }
+      --cle-dev "${4:-$CLES/version.pem}" "${PQ[@]}" >/dev/null || { echo "AB_ROLLBACK_FAIL raison=fabrique_release" >&2; exit 1; }
     cp "$r/manifest" "$1"; cp "$r/manifest.sig" "$1.sig"
+    if [ ${#PQ[@]} -gt 0 ]; then cp "$r/manifest.sig-pq" "$1.sig-pq"; fi
   }
   if [ "$OTA_COMPLET" = 1 ]; then
     # BOUCHAUD_OTA_V1 : la release 1001 telle que la chaine de release la
@@ -304,7 +315,7 @@ case "$SCENARIO" in sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-
     "$BUILDER" --image-slot "$OUT/slot-b" "$OUT/system-b.img"
     python3 tools/release/fabrique_release.py --image "$OUT/system-b.img" --version "ota-v2-$(git rev-parse --short HEAD)" \
       --sequence "$RELEASE_SEQ" --canal testing --commit "$(git rev-parse HEAD)" --sortie "$OUT/srv/rel" \
-      --parties-mio 4 --cle-dev "$CLES/version.pem" || { echo "AB_ROLLBACK_FAIL raison=fabrique_release" >&2; exit 1; }
+      --parties-mio 4 --cle-dev "$CLES/version.pem" "${PQ[@]}" || { echo "AB_ROLLBACK_FAIL raison=fabrique_release" >&2; exit 1; }
     NB_PARTIES=$(wc -l < "$OUT/srv/rel/system-slot.parts")
     # Temoin (revue #308) : dans ota-complet, la PREMIERE installation echoue
     # volontairement au finish ; l'agent doit la reproposer, updated doit
@@ -343,7 +354,9 @@ case "$SCENARIO" in sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-
     manifeste_v2 "$OUT/manifest-materiel" "$RELEASE_SEQ" arm64-uefi
     : > "$OUT/selftest"
     morts=(); [ "$VARIANTE" = morts ] && morts=("update/selftest-mort=$OUT/selftest")
-    ramdisk "$OUT/slot-a/ramdisk" $systeme "bin/healthd=$TRAVAIL/healthd" \
+    quantiques=()
+    if [ ${#PQ[@]} -gt 0 ]; then for m in manifest manifest-ancien manifest-materiel; do quantiques+=("update/$m.sig-pq=$OUT/$m.sig-pq"); done; fi
+    ramdisk "$OUT/slot-a/ramdisk" $systeme "bin/healthd=$TRAVAIL/healthd" "${quantiques[@]}" \
       "update/manifest=$OUT/manifest" "update/manifest.sig=$OUT/manifest.sig" \
       "update/selftest=$OUT/selftest" "update/system.img=$OUT/system-b.img" "${morts[@]}" \
       "update/manifest-ancien=$OUT/manifest-ancien" "update/manifest-ancien.sig=$OUT/manifest-ancien.sig" \
@@ -726,6 +739,13 @@ if [ "$SCENARIO" = mise-a-jour ]; then
     sed 's/\x1b\[[0-9;]*m//g' "$OUT/boot-1.log" | grep -aF "$m" >/dev/null \
       || { echo "AB_ROLLBACK_FAIL scenario=$SCENARIO marqueur_absent=$m" >&2; exit 1; }
   done
+  if [ ${#PQ[@]} -gt 0 ]; then
+    for m in "begin without the post-quantum signature is refused" "begin with a flipped post-quantum bit is refused" \
+             "raison=signature_post_quantique_absente_ou_fausse" "post_quantique=1"; do
+      sed 's/\x1b\[[0-9;]*m//g' "$OUT/boot-1.log" | grep -aF "$m" >/dev/null \
+        || { echo "AB_ROLLBACK_FAIL scenario=$SCENARIO marqueur_absent=$m" >&2; exit 1; }
+    done
+  fi
   # BOUCHAUD_ANTI_RETOUR_V1: the health commit of B (boot 2) raises the
   # floor to B's release; nothing lowers it afterwards.
   sed 's/\x1b\[[0-9;]*m//g' "$OUT/boot-2.log" \
