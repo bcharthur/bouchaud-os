@@ -68,6 +68,18 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - Deux dates restent ouvertes en mémoire à la fois. Une troisième en referme une où aucun programme ne se trouve ; s'il y en a partout, le programme délogé voit un dossier vide, jamais le contenu d'une autre date.
 - Une application a besoin de la permission « Mes fichiers » pour lire `/avant` ; les identifiants et les données privées des autres y restent refusés.
 
+### 6. Illisible sans le mot de passe (`BOUCHAUD_CHIFFREMENT_V1`)
+
+Réglages → Données → Protection : « Choisir un mot de passe », puis « Chiffrer mes fichiers ». Rien n'est chiffré sans ce geste.
+
+- **Le chiffre** : AES‑256‑XTS, secteur par secteur (`src/fs/chiffre_format.rs`), par les instructions AES du processeur ; sans elles, le bouton n'existe pas. La clé, tirée au sort, est scellée deux fois (ChaCha20‑Poly1305 sous scrypt) : par le mot de passe, et par une clé de secours de 25 caractères montrée une seule fois.
+- **Pendant qu'on travaille** : le volume se convertit par tranches de 8 Mio, chacune passant d'abord par un journal. Éteindre ou couper le courant n'importe quand ne perd rien ; la suite reprend après le mot de passe. L'espace libre est mis à zéro : ce qu'on y avait effacé part aussi.
+- **Au démarrage**, l'écran demande le mot de passe avant le bureau. Un code court ou un schéma n'ouvrent pas un volume fermé.
+- **Un seul vérificateur** : `/persist` n'est pas chiffré, et l'empreinte du mot de passe qui s'y trouvait s'attaquait bien plus vite que l'en-tête du volume. Elle est retirée du disque, anciennes copies comprises, avant que la conversion ne commence.
+- **Un noyau d'avant** (retour A/B) voit une zone abîmée et n'y écrit rien : les fichiers sont là au retour du nouveau.
+
+Ce que cela ne fait pas : voir [les limites](KNOWN_LIMITATIONS.md) et [le modèle de sécurité](SECURITY_MODEL.md#un-disque-volé).
+
 ## Preuves
 
 | Preuve | Résultat |
@@ -79,6 +91,8 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `tools/ci/run_avant.py` (KVM), 16 jours simulés, QEMU tué chaque jour | `AVANT_OK` : 12 états, chacun rend ce que son jour contenait ; 15 écritures refusées sur 15 ; tout le volume effacé, la veille intacte puis reprise |
 | `tools/ci/run_avant.py --plein` (KVM), les 64 Gio remplis | `AVANT_PLEIN_OK` : les plus anciens états cèdent leur place, l'écriture en cours aboutit |
 | `tools/ci/run_atelier_durable.py` (KVM), 8 coupures | `ATELIER_DURABLE_OK`, 0 contenu abîmé |
+| `tools/ci/banc_chiffrement.py` (KVM) : 896 Mio chiffrés pendant qu'un programme écrit et relit, trois arrêts brutaux en pleine conversion | `BANC_CHIFFREMENT_OK`, 45 contrôles : 56 documents fidèles, mauvais mot de passe refusé, clé de secours acceptée, plus aucun document ni empreinte du mot de passe lisible dans l'image du disque |
+| `tools/fs/test_chiffre_format.rs` (hôte) | 7/7 : vecteurs IEEE 1619 et RFC 7914, OpenSSL sur des secteurs quelconques |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
 
 ## Limites (prochains incréments du chantier stockage)

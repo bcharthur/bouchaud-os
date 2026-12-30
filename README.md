@@ -158,6 +158,8 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Une application tombe : le bureau reste, elle se rouvre d'un clic | ✅ | Émulateur |
 | Relais : un fichier entre un téléphone et l'ordinateur, par un code à scanner | ⚠️ non chiffré, chez soi seulement ; jamais essayé avec un vrai téléphone | Machine réelle depuis un PC |
 | Les applications se mettent à jour seules, et reviennent en arrière si la nouvelle version tombe | ✅ | Émulateur |
+| Versions d'avant de vos fichiers, et « Remettre à sa place » | ✅ [comment](docs/current/STOCKAGE_S1.md#5-les-versions-davant-bouchaud_avant_v1) | Émulateur |
+| Mot de passe à l'ouverture, fichiers illisibles sans lui | ⚠️ à activer dans les Réglages ; réglages et mots de passe Wi‑Fi restent en clair | Émulateur |
 | Une clé d'éditeur volée se retire de toutes les machines | ✅ | Émulateur |
 | Échange de clés et signatures qui résistent à un ordinateur quantique | ✅ [ce qui est couvert](docs/current/SECURITY_MODEL.md#face-à-un-ordinateur-quantique-bouchaud_post_quantique_v1) | Machine réelle pour les connexions, émulateur pour les signatures |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
@@ -195,7 +197,7 @@ Profil Performance, GPU, DOOM, UEFI : [guide de construction](docs/current/CONST
 
 ## Ce qui manque encore
 
-Le plus important, sans détour : les données gardées tiennent dans 64 Mio non chiffrés, le bureau et les pilotes tournent encore dans le noyau, et une seule machine réelle est qualifiée. [La liste complète](docs/VISION.md#ce-qui-manque-du-plus-grave-au-moins-grave)
+Le plus important, sans détour : le nouveau stockage n'est prouvé que dans l'émulateur, le bureau et les pilotes tournent encore dans le noyau, et une seule machine réelle est qualifiée. [La liste complète](docs/VISION.md#ce-qui-manque-du-plus-grave-au-moins-grave)
 
 Aucune version stable n'est publiée à ce jour : [ce qui reste à prouver](docs/current/STATUS_CURRENT.md#où-en-est-la-stabilisation). Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/current/CI_AND_PROOFS.md)
 
