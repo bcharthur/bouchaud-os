@@ -238,12 +238,13 @@ pub fn ecrit(node: usize, offset: usize, count: usize, prend: &dyn Fn(usize, usi
 /// Le contenu et le nom de ce nœud sont sur le disque au retour, s'il vit sous
 /// une racine durable. `Disque` : la barriere a echoue.
 pub fn synchronise(idx: usize) -> Result<(), Refus> {
+    let refus = |e| if e == super::durabilite::Echec::Plein { Refus::Place } else { Refus::Disque };
     if persistance::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
-        persistance::synchronise().map(drop).map_err(|_| Refus::Disque)
+        persistance::synchronise().map(drop).map_err(refus)
     } else if atelier::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
-        atelier::synchronise().map(drop).map_err(|_| Refus::Disque)
+        atelier::synchronise().map(drop).map_err(refus)
     } else if super::cle_usb::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
         if super::cle_usb::synchronise(idx) { Ok(()) } else { Err(Refus::Disque) }

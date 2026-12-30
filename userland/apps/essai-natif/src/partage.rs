@@ -82,6 +82,10 @@ fn main() -> std::io::Result<()> {
                     None => Ok("annule".into()),
                 }).ok(),
                 Some('r') => Task::lance(|_| prete_reseau()).ok(),
+                Some('p') => Task::lance(|_| match Channel::vers("perdu")? {
+                    Some((_, canal)) => canal.recoit(Duration::from_secs(20)).map(|_| "parle".into()),
+                    None => Ok("annule".into()),
+                }).ok(),
                 Some('i') => Task::lance(|_| Channel::vers("inconnu").map(|c| if c.is_some() { "choisi" } else { "annule" }.into())).ok(),
                 _ => None,
             },

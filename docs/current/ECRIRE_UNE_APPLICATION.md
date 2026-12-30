@@ -20,7 +20,7 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Un fichier choisi | `Document::ouvre()?`, `Document::enregistre("nom.txt")?` | un panneau ; l'application ne reçoit que ce fichier |
 | Tous les documents | `documents: oui` au manifeste, puis `Folder::documents()?` | une question, une fois |
 | Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
-| Être jointe par un appareil proche | `ecoute: 8080` au manifeste, puis `Service::ouvre(8080)?.accueille(délai)` | une question, une fois ; rien d'Internet n'y arrive |
+| Être jointe par un appareil proche | `ecoute: 8080` au manifeste, puis `Service::ouvre(8080)?.accueille(délai)` | une question, une fois ; rien d'Internet n'y arrive. Rien n'est chiffré : dites-le à la personne |
 | Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic ; la personne peut les couper dans Permissions |
 | Jouer un son | `Son::ouvre()?.note(880.0, durée, 0.4)?`, ou `.joue(&bo::son::wav(octets)?)?` | rien ; elle peut faire taire l'application dans Permissions |
 | Envoyer un texte à une autre | `Channel::partage_texte(texte)?` | un panneau : à quelle application ? |

@@ -37,11 +37,14 @@
 //! --, sans quoi « le busy-poll a disparu » resterait une affirmation.
 
 use crate::arch::x86_64::cpu;
+use crate::net::transport::fermees::{Fermees, Reponse};
 use crate::net::transport::reception::{self, Reception, OPTIONS_SYN};
 use crate::net::transport::retransmission::{self, Emission, Expiration};
 use crate::net::ipv4::Ipv4Addr;
 use crate::net;
+use crate::kernel::sync::SpinLock;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const FIN: u8 = 0x01;
 const SYN: u8 = 0x02;
@@ -943,7 +946,59 @@ impl TcpConn {
         if self.closed { return; }
         self.emet(FIN | ACK);
         self.seq = self.seq.wrapping_add(1);
+        self.oublie(false);
+    }
+
+    /// Arrete tout, sans attendre : l'autre l'apprend aussitot, meme en plein envoi.
+    pub fn rompt(&mut self) {
+        if self.closed { return; }
+        self.emet(RST | ACK);
+        self.oublie(true);
+    }
+
+    fn oublie(&mut self, rompue: bool) {
         self.closed = true;
+        if rompue || !self.peer_fin {
+            FERMEES.lock().ferme((self.dst, self.dport, self.sport), self.seq, rompue, crate::kernel::timer::monotonic_ms());
+            DES_FERMEES.store(true, Ordering::Release);
+        }
+    }
+}
+
+static FERMEES: SpinLock<Fermees> = SpinLock::new(Fermees::neuves());
+/// Evite un verrou par segment quand rien n'a ete ferme.
+static DES_FERMEES: AtomicBool = AtomicBool::new(false);
+/// Reponses a emettre, hors du verrou de reception. Bornee : l'autre renverra.
+static A_REPONDRE: SpinLock<Vec<(Ipv4Addr, u16, u16, Reponse)>> = SpinLock::new(Vec::new());
+
+/// Un segment pour une connexion que nous avons fermee ? Appele sous le verrou de
+/// reception ; [`repond_aux_orphelins`] emet la reponse.
+pub fn orphelin(src: Ipv4Addr, segment: &[u8]) -> bool {
+    if !DES_FERMEES.load(Ordering::Acquire) { return false; }
+    let Some(h) = parse(segment) else { return false };
+    let reponse = {
+        let mut f = FERMEES.lock();
+        let r = f.voit((src, h.sport, h.dport), h.flags, h.seq, h.ack, (segment.len() - h.data_off) as u32, crate::kernel::timer::monotonic_ms());
+        DES_FERMEES.store(!f.vides(), Ordering::Release);
+        r
+    };
+    let Some(reponse) = reponse else { return false };
+    let mut file = A_REPONDRE.lock();
+    if file.len() < 32 { file.push((src, h.dport, h.sport, reponse)); }
+    true
+}
+
+pub fn repond_aux_orphelins() {
+    if !DES_FERMEES.load(Ordering::Acquire) { return; }
+    let file = core::mem::take(&mut *A_REPONDRE.lock());
+    for (dst, sport, dport, reponse) in file {
+        let (seq, ack, drapeaux) = match reponse {
+            Reponse::Rompt { seq } => (seq, 0, RST),
+            Reponse::Acquitte { seq, ack } => (seq, ack, ACK),
+        };
+        let mut seg = [0u8; 20];
+        let l = build(&mut seg, &dst, sport, dport, seq, ack, drapeaux, 0, &[]);
+        net::send_ip_immediat(dst, 6, &seg[..l]);
     }
 }
 
