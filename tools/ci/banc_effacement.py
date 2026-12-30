@@ -6,7 +6,8 @@
   2. les Reglages demandent, la personne annule : rien ne part ;
   3. elle confirme : la machine redemarre ;
   4. QEMU est TUE pendant l'effacement ;
-  5. le demarrage suivant le termine : la machine est comme neuve.
+  5. au demarrage suivant, le disque refuse d'ecrire : rien n'est ouvert ;
+  6. le demarrage d'apres termine : la machine est comme neuve.
 
 Le juge est EXTERIEUR : les octets des documents sont cherches dans l'image du
 disque, avant et apres. Niveau de preuve : QEMU, jamais PHYSICAL.
@@ -50,14 +51,21 @@ class Banc(BancAssistant):
         self.nvme.unlink(missing_ok=True)
         disque(self.nvme)
 
-    def demarre(self):
+    def demarre(self, refuse=False):
+        """`refuse` : le disque lit, mais rend une erreur a chaque ecriture."""
+        nvme = f"format=raw,if=none,id=n,cache=writeback,file={self.nvme}"
+        if refuse:
+            regle = self.sortie / "refuse.conf"
+            regle.write_text('[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nonce = "off"\n')
+            nvme = ("driver=raw,if=none,id=n,cache=writeback,werror=report,file.driver=blkdebug,"
+                    f"file.config={regle},file.image.driver=file,file.image.filename={self.nvme}")
         self.tour = getattr(self, "tour", 0) + 1
         self.log = self.sortie / f"serie-{self.tour}.log"
         self.socket = tempfile.mktemp(prefix="bo-eff-", suffix=".sock")
         self.qemu = subprocess.Popen(
             ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", str(self.o.smp), "-m", "3072", "-nic", "none",
              "-drive", f"format=raw,snapshot=on,file={self.o.boot}", "-drive", f"format=raw,snapshot=on,file={self.disque}",
-             "-drive", f"format=raw,if=none,id=n,cache=writeback,file={self.nvme}", "-device", "nvme,drive=n,serial=EFFACE",
+             "-drive", nvme, "-device", "nvme,drive=n,serial=EFFACE",
              "-display", "none", "-no-reboot", "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)
@@ -112,6 +120,15 @@ class Banc(BancAssistant):
         self.qemu.kill()
         self.qemu.wait()
         self.exige("BOUCHAUD_EFFACEMENT fin" not in self.texte() and "TEMOIN_RESTE" not in self.texte(), "coupee en plein effacement")
+        self.arrete()
+
+        self.demarre(refuse=True)
+        self.exige(self.attend(r"BOUCHAUD_EFFACEMENT fin=0", self.o.attente_boot) is not None, "un disque qui refuse d'ecrire est dit")
+        self.exige(self.attend(r"PERSIST_MONTAGE etat=echec raison=effacement_incomplet", 30) is not None, "la suppression reste due")
+        time.sleep(10)
+        self.exige("ATELIER_MONTE" not in self.texte() and not FATAL.search(self.texte()), "et rien de la personne n'est ouvert")
+        self.qemu.kill()
+        self.qemu.wait()
         self.arrete()
 
         self.demarre()

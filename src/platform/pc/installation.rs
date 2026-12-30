@@ -963,14 +963,6 @@ pub fn execute_le_montage_differe() -> bool {
         );
         return false;
     }
-    if let Some(fait) = crate::fs::persistance::termine_l_effacement() {
-        use crate::gui::notifications::{pose, Cible, Icone};
-        if fait {
-            pose(Icone::Stockage, "Vos donn\u{e9}es ont \u{e9}t\u{e9} supprim\u{e9}es", "Cet ordinateur est comme au premier jour.", Cible::Aucune);
-        } else {
-            pose(Icone::Alerte, "Suppression incompl\u{e8}te", "Elle reprendra au prochain d\u{e9}marrage.", Cible::Aucune);
-        }
-    }
     let restaures = crate::fs::persistance::monte();
     crate::serial_println!(
         "BOUCHAUD_STAGE2_PERSIST_NVME fichiers={} (differe)",
@@ -993,6 +985,8 @@ pub fn execute_le_montage_differe() -> bool {
             raison, restaures),
         autre => crate::serial_println!("BOUCHAUD_PERSIST_MONTAGE etat={:?} compteur=non", autre),
     }
+    // L'atelier aussi attend sa suppression : ni ouvert, ni reecrit.
+    if crate::fs::persistance::etat_montage() == EtatMontage::Echec("effacement_incomplet") { return true; }
     crate::fs::ecriture_differee::demarre();
     crate::fs::atelier::demarre();
     repose_les_applications();

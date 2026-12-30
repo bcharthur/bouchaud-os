@@ -29,7 +29,7 @@ pub fn effacement_demande() -> bool { etat_montage() == EtatMontage::Echec("effa
 
 /// Avant le montage : termine un effacement demande. `None` : rien n'etait
 /// demande. `Some(false)` : le disque a refuse, la marque reste pour la suite.
-pub fn termine_l_effacement() -> Option<bool> {
+fn termine_l_effacement() -> Option<bool> {
     let base = debut()?;
     let mut deux = vec![0u8; 2 * SECTOR_SIZE];
     if volume_lit(base, 2, &mut deux) != 2 || !deux.chunks(SECTOR_SIZE).any(|s| s.starts_with(MARQUE_EFFACEMENT)) {
@@ -37,8 +37,8 @@ pub fn termine_l_effacement() -> Option<bool> {
     }
     let debut_ms = crate::kernel::timer::monotonic_ms();
     crate::serial_println!("BOUCHAUD_EFFACEMENT debut");
-    crate::gui::notifications::pose(crate::gui::notifications::Icone::Stockage, "Suppression de vos donn\u{e9}es",
-        "Encore une minute ou deux. \u{c9}teindre ne l'annule pas.", crate::gui::notifications::Cible::Aucune);
+    use crate::gui::notifications::{pose, Cible, Icone};
+    pose(Icone::Stockage, "Suppression de vos donn\u{e9}es", "Encore une minute ou deux. \u{c9}teindre ne l'annule pas.", Cible::Aucune);
     let mut effaces = 0u64;
     let mut fait = true;
     // L'atelier et ses blocs gardes n'existent que sur un volume assez grand.
@@ -53,6 +53,11 @@ pub fn termine_l_effacement() -> Option<bool> {
     let fait = fait && volume_barriere() && volume_ecrit(base, 2, &deux) == 2 && volume_barriere();
     crate::serial_println!("BOUCHAUD_EFFACEMENT fin={} octets={} ms={}", fait as u8, effaces * SECTOR_SIZE as u64,
         crate::kernel::timer::monotonic_ms() - debut_ms);
+    if fait {
+        pose(Icone::Stockage, "Vos donn\u{e9}es ont \u{e9}t\u{e9} supprim\u{e9}es", "Cet ordinateur est comme au premier jour.", Cible::Aucune);
+    } else {
+        pose(Icone::Alerte, "Suppression incompl\u{e8}te", "Rien n'est ouvert ; elle reprendra au prochain d\u{e9}marrage.", Cible::Aucune);
+    }
     Some(fait)
 }
 
