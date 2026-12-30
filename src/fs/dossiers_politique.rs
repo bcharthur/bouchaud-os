@@ -23,6 +23,11 @@ pub fn nom_acceptable(compte: &str) -> bool {
         && !compte.contains('\0')
 }
 
+/// `nom` sous le dossier personnel `accueil`, qui peut etre `/`.
+pub fn sous_dossier(accueil: &str, nom: &str) -> alloc::string::String {
+    alloc::format!("{}/{}", accueil.trim_end_matches('/'), nom)
+}
+
 /// Le dossier personnel de `compte`. `durable` : une zone de persistance
 /// existe. `accueil` : l'accueil declare du compte (`/` pour root).
 pub fn chemin(compte: &str, durable: bool, accueil: &str) -> alloc::string::String {

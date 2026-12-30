@@ -16,6 +16,9 @@ pub fn dossier_personnel() -> String {
     chemin(&s.username(), crate::fs::persistance::zone_disponible(), &s.home())
 }
 
+/// Le chemin d'un des `SOUS_DOSSIERS` de la session courante.
+pub fn sous_dossier(nom: &str) -> String { super::dossiers_politique::sous_dossier(&dossier_personnel(), nom) }
+
 /// Cree, s'ils manquent, le dossier personnel de la session et ses
 /// sous-dossiers. Rend le noeud du dossier personnel. Ne modifie jamais un
 /// noeud existant.
@@ -24,14 +27,9 @@ pub fn prepare_session() -> Option<usize> {
     let (compte, uid, gid) = (&s.username(), s.uid(), s.gid());
     let durable = crate::fs::persistance::zone_disponible();
     let cible = chemin(compte, durable, &s.home());
-    if !durable || !nom_acceptable(compte) {
-        // Sans zone, l'accueil declare reste ce qu'il etait.
-        return crate::fs::ramfs::fs().resolve(&cible, 0);
-    }
     let mut crees = 0u32;
     let noeud = {
         let mut fs = crate::fs::ramfs::fs();
-        let racine = fs.resolve(crate::fs::persistance::RACINE, 0)?;
         let mut cree = |fs: &mut crate::fs::ramfs::FileSystem, parent: usize, nom: &str, mode: u16|
             -> Option<usize>
         {
@@ -48,13 +46,20 @@ pub fn prepare_session() -> Option<usize> {
                 }
             }
         };
-        let home = cree(&mut fs, racine, "home", 0o755)?;
-        let perso = cree(&mut fs, home, compte, MODE_PERSONNEL)?;
+        let perso = if durable && nom_acceptable(compte) {
+            let racine = fs.resolve(crate::fs::persistance::RACINE, 0)?;
+            let home = cree(&mut fs, racine, "home", 0o755)?;
+            cree(&mut fs, home, compte, MODE_PERSONNEL)?
+        } else {
+            // Sans zone, l'accueil declare : ses dossiers y sont volatils, mais
+            // Fichiers et le selecteur ne menent pas nulle part.
+            fs.resolve(&cible, 0)?
+        };
         for sous in SOUS_DOSSIERS {
             let _ = cree(&mut fs, perso, sous, MODE_SOUS_DOSSIER);
         }
         perso
     };
-    crate::serial_println!("BOUCHAUD_DOSSIERS_PERSONNELS chemin={} crees={} durable=1", cible, crees);
+    crate::serial_println!("BOUCHAUD_DOSSIERS_PERSONNELS chemin={} crees={} durable={}", cible, crees, durable as u8);
     Some(noeud)
 }

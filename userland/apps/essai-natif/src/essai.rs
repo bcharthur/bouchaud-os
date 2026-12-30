@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-const DOCUMENT: &str = "/home/atelier/Documents/journal-intime.txt";
+const DOCUMENT: &str = "/persist/home/root/Documents/journal-intime.txt";
 
 /// UNE ecriture : `eprintln!` en fait plusieurs, entre lesquelles le journal du
 /// noyau se glisse.
@@ -68,8 +68,8 @@ fn tout_posix() {
     posix("posix_efface", fs::remove_file("/tmp/essai"));
     posix("posix_mkdir", fs::create_dir_all("/tmp/essai-d"));
     // Le temoin plante le lien que l'application native ne devra pas suivre.
-    posix("posix_lien", std::os::unix::fs::symlink("/autorun", "/home/atelier/Documents/lien"));
-    posix("posix_par_lien", fs::read("/home/atelier/Documents/lien"));
+    posix("posix_lien", std::os::unix::fs::symlink("/autorun", "/persist/home/root/Documents/lien"));
+    posix("posix_par_lien", fs::read("/persist/home/root/Documents/lien"));
     posix("posix_tcp", std::net::TcpListener::bind("127.0.0.1:0"));
     posix("posix_udp", std::net::UdpSocket::bind("0.0.0.0:0"));
     posix("posix_unix", std::os::unix::net::UnixStream::pair());

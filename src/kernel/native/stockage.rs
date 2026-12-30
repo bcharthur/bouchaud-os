@@ -159,15 +159,15 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
         }
         ACCES_DOCUMENTS | ACCES_CLES => {
             let (annonce, permission, racine) = if args[0] == ACCES_DOCUMENTS {
-                (manifeste.documents, Permission::Fichiers, "/home/atelier/Documents")
+                (manifeste.documents, Permission::Fichiers, crate::fs::dossiers::sous_dossier("Documents"))
             } else {
-                (manifeste.cles, Permission::Cles, "/media")
+                (manifeste.cles, Permission::Cles, String::from("/media"))
             };
             if !annonce { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(permission, racine)?;
-            if dossier_en(&ramfs::fs(), racine).is_none() { return Err(Error::NotFound); }
+            demande(permission, &racine)?;
+            if dossier_en(&ramfs::fs(), &racine).is_none() { return Err(Error::NotFound); }
             let porte = Porte { application: s.application, permission: Some(permission) };
-            (Object::Dossier(Dossier::racine(String::from(racine), porte)), Rights::STOCKAGE_DEFAULT)
+            (Object::Dossier(Dossier::racine(racine, porte)), Rights::STOCKAGE_DEFAULT)
         }
         ACCES_RESEAU => {
             if args[2] > 300 { return Err(Error::InvalidArgument); }

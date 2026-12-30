@@ -54,7 +54,8 @@ def compile_essai(cible: Path, destination: str, temoin: str) -> Path:
 class Banc(banc_permissions.Banc):
     def construit(self):
         scen = self.sortie / "scen"
-        installees, documents = scen / "home/atelier/Applications", scen / "home/atelier/Documents"
+        # Le dossier personnel de la session, celui que montre Fichiers.
+        installees, documents = scen / "home/atelier/Applications", scen / "persist/home/root/Documents"
         livrees = scen / "usr/share/bouchaud/applications"
         for d in (scen / "bin", installees, livrees, documents, scen / "media", scen / "tmp", scen / "persist/.bouchaud"):
             d.mkdir(parents=True, exist_ok=True)

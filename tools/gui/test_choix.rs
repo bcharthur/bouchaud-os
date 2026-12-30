@@ -15,9 +15,12 @@ const ECRANS: [(i32, i32); 4] = [(1920, 1080), (3840, 2160), (1280, 800), (800, 
 const HAUT: i32 = 30;
 
 fn e(nom: &str, dossier: bool) -> Element { Element { nom: nom.into(), dossier, taille: 1 } }
+fn neuf(enregistre: bool, propose: &str) -> Choix {
+    Choix::neuf(enregistre, propose, LIEUX.map(|l| if l == LIEUX[CLES] { "/media".into() } else { format!("/persist/home/moi/{l}") }))
+}
 fn milieu(c: Cadre) -> (i32, i32) { (c.x + c.w / 2, c.y + c.h / 2) }
 fn garni(enregistre: bool, propose: &str) -> Choix {
-    let mut c = Choix::neuf(enregistre, propose);
+    let mut c = neuf(enregistre, propose);
     c.montre(Some(vec![e("zebre.txt", false), e("Été", true), e("abc.txt", false), e("bac", true)]));
     c
 }
@@ -28,7 +31,7 @@ fn dans(b: Cadre, c: Cadre) -> bool { c.contient(b.x, b.y) && c.contient(b.x + b
 fn tout_tient_dans_le_cadre_et_rien_ne_se_recouvre() {
     for ecran in ECRANS {
         for enregistre in [false, true] {
-            let mut x = Choix::neuf(enregistre, "a");
+            let mut x = neuf(enregistre, "a");
             x.sous.push("sous".into());
             x.montre(Some((0..50).map(|i| e(&format!("{i:02}"), false)).collect()));
             let (c, z) = (cadre(ecran, HAUT), zone(ecran, HAUT));
@@ -96,10 +99,10 @@ fn on_descend_et_on_remonte_sans_quitter_ses_dossiers() {
     assert_eq!(x.clic(c, tx, ty, 9000, 0), Effet::Rien);
     let (dx, dy) = milieu(x.rang(c, 0));
     assert_eq!(x.clic(c, dx, dy, 9000, 0), Effet::Lire);
-    assert_eq!((x.dossier().as_str(), x.titre_dossier()), ("/home/atelier/Documents/bac", "bac"));
+    assert_eq!((x.dossier().as_str(), x.titre_dossier()), ("/persist/home/moi/Documents/bac", "bac"));
     x.montre(Some(vec![]));
     assert_eq!(x.clic(c, tx, ty, 9000, 0), Effet::Lire);
-    assert_eq!(x.dossier(), "/home/atelier/Documents");
+    assert_eq!(x.dossier(), "/persist/home/moi/Documents");
     assert_eq!(x.touche(c, Touche::Texte(Geste::Retour), false, 9000), Effet::Rien);
     let (lx, ly) = milieu(x.boite_lieu(c, 3));
     x.sous.push("bac".into());
@@ -146,7 +149,7 @@ fn une_frappe_destinee_a_la_fenetre_d_avant_ne_remplace_rien() {
 #[test]
 fn le_clavier_parcourt_la_liste_et_la_fait_suivre() {
     let c = cadre(ECRANS[0], HAUT);
-    let mut x = Choix::neuf(false, "");
+    let mut x = neuf(false, "");
     x.montre(Some((0..60).map(|i| e(&format!("n{i:02}"), false)).collect()));
     for _ in 0..80 { x.touche(c, Touche::Bas, false, 9000); }
     assert_eq!(x.choisi, Some(59));
