@@ -151,6 +151,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
 
+      # BOUCHAUD_INCIDENT_V1 : une application tombe, le systeme l'explique.
+      - name: Bureau noyau -- application arretee toute seule (TCG)
+        run: |
+          python3 tools/ci/banc_incident.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/incident
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.

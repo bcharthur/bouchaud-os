@@ -752,6 +752,8 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
                 &data,
                 navigation_now,
             );
+            // BOUCHAUD_INCIDENT_V1 : ses derniers mots, s'il s'arrete tout seul.
+            crate::kernel::incidents::ecoute(process.pid, data);
             // La console porte son propre verrou (BOUCHAUD_CONSOLE_VERROU_V1),
             // COM1 son jeton d'emission : le gros verrou ne protegeait plus rien.
             console_write(&data);

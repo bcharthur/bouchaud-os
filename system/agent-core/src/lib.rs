@@ -19,6 +19,7 @@ pub mod applications;
 pub mod arguments;
 pub mod commandes;
 pub mod diagnostic;
+pub mod incident;
 pub mod modele;
 
 use alloc::{string::String, vec::Vec};

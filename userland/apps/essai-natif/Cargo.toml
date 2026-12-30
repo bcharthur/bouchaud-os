@@ -18,6 +18,10 @@ path = "src/posix.rs"
 name = "essai-futur"
 path = "src/futur.rs"
 
+[[bin]]
+name = "essai-chute"
+path = "src/chute.rs"
+
 [dependencies]
 bo = { path = "../../libs/bo" }
 
