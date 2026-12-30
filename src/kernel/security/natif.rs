@@ -30,6 +30,7 @@ pub const MANIFESTE_MAX: usize = 4096;
 pub const NOTES_MAX: usize = 64 * 1024;
 const NOM_MAX: usize = 64;
 const DESTINATIONS_MAX: usize = 16;
+const RECUS_MAX: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifeste {
@@ -41,6 +42,8 @@ pub struct Manifeste {
     pub reseau: Vec<String>,
     pub documents: bool,
     pub cles: bool,
+    /// Genres de contenu qu'elle sait recevoir d'une autre (BOUCHAUD_PARTAGE_V1).
+    pub recoit: Vec<String>,
 }
 
 /// La note Bouchaud de ce `genre` dans un segment `PT_NOTE`, si elle y est. Une note illisible arrete la
@@ -97,6 +100,11 @@ pub fn lieux(reseau: &[String]) -> String {
     }
 }
 
+/// Un genre de contenu echange entre applications : « texte », « image ».
+pub fn genre_partage(t: &str) -> bool {
+    (1..=24).contains(&t.len()) && !t.starts_with('-') && t.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
 impl Manifeste {
     /// Une ligne `champ=valeur` par fait. Un champ inconnu est REFUSE : le lire
     /// a moitie lancerait une application sans ce qu'elle croit avoir demande.
@@ -104,7 +112,7 @@ impl Manifeste {
         if octets.len() > MANIFESTE_MAX { return Err("manifeste trop long"); }
         let texte = core::str::from_utf8(octets).map_err(|_| "manifeste illisible")?;
         let (mut nom, mut version, mut api) = (None, None, None);
-        let (mut reseau, mut documents, mut cles) = (Vec::new(), false, false);
+        let (mut reseau, mut documents, mut cles, mut recoit) = (Vec::new(), false, false, Vec::new());
         for ligne in texte.lines().filter(|l| !l.is_empty()) {
             let (champ, valeur) = ligne.split_once('=').ok_or("ligne de manifeste sans valeur")?;
             match champ {
@@ -122,6 +130,11 @@ impl Manifeste {
                 }
                 "acces" if valeur == "documents" => documents = true,
                 "acces" if valeur == "cles" => cles = true,
+                "recoit" => {
+                    if !genre_partage(valeur) { return Err("genre de contenu invalide"); }
+                    if recoit.len() == RECUS_MAX { return Err("trop de genres de contenu"); }
+                    if !recoit.iter().any(|r| r == valeur) { recoit.push(valeur.to_string()); }
+                }
                 _ => return Err("champ de manifeste inconnu ou repete"),
             }
         }
@@ -129,7 +142,7 @@ impl Manifeste {
             nom: nom.ok_or("manifeste sans nom")?,
             version: version.ok_or("manifeste sans version")?,
             api: api.ok_or("manifeste sans version d'API")?,
-            reseau, documents, cles,
+            reseau, documents, cles, recoit,
         })
     }
 

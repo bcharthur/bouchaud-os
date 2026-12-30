@@ -724,6 +724,7 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
 
         numbers::ACCES_OBTIENT => stockage::obtient(args),
         numbers::ACCES_CHOISIT => stockage::choisit(args),
+        numbers::CANAL_CHOISIT => super::super::partage::choisit(args),
         numbers::DOSSIER_OUVRE => stockage::ouvre(args),
         numbers::DOSSIER_LISTE => stockage::liste(args),
         numbers::DOSSIER_RETIRE => stockage::retire(args),

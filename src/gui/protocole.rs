@@ -138,6 +138,10 @@ pub enum Genre {
     /// L'etat du bureau, pour sa barre : lignes `cle=valeur` (UTF-8). Envoye au
     /// seul programme de la barre (BOUCHAUD_SMOOTH_V1).
     EtatBureau = 0x10B,
+    /// Une autre application lui parle, la personne l'a choisie. Charge : la
+    /// poignee du canal (`u64`), le genre du contenu, un zero, le nom de l'autre
+    /// (BOUCHAUD_PARTAGE_V1).
+    Partage = 0x10C,
 }
 
 impl Genre {
@@ -174,6 +178,7 @@ impl Genre {
             0x10A => Genre::OuvreOnglet,
             16 => Genre::IlotsBureau,
             0x10B => Genre::EtatBureau,
+            0x10C => Genre::Partage,
             _ => return None,
         })
     }

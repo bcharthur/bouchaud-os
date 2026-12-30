@@ -5,6 +5,8 @@
 //! tampon prive puis ne recopie que les lignes qui ont change : le bureau ne
 //! recompose que ce qui bouge.
 
+use crate::canal::Channel;
+use crate::capacite::Capability;
 use crate::dessin::Toile;
 use crate::police::Polices;
 use crate::protocole::{Configure, Entete, Genre, Molette, Pointeur, Rect, Touche, Trame, CHARGE_MAX,
@@ -14,6 +16,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Ce qui arrive a une fenetre. La liste s'allonge d'une version a l'autre : une
@@ -35,6 +38,9 @@ pub enum Event {
     Taille,
     /// La fenetre se ferme : l'application se termine.
     Fermeture,
+    /// Une autre application, `de`, envoie un contenu de ce genre : la personne
+    /// l'a voulu. Le canal va dans les deux sens (BOUCHAUD_PARTAGE_V1).
+    Recu { genre: String, de: String, canal: Arc<Channel> },
     /// Le descripteur de rang `n` passe a [`Window::attend`] a du nouveau.
     Autre(usize),
     /// Rien pendant le delai demande.
@@ -293,6 +299,16 @@ impl Window {
             },
             Some(Genre::PressePapiers) => self.file.push_back(Event::PressePapiers(charge.to_vec())),
             Some(Genre::EtatBureau) => self.file.push_back(Event::Bureau(charge.to_vec())),
+            Some(Genre::Partage) if charge.len() > 8 => {
+                let (poignee, reste) = charge.split_at(8);
+                // Prise d'abord : refusee, elle se ferme et l'autre l'apprend.
+                let poignee = Capability::depuis(u64::from_le_bytes(poignee.try_into().unwrap_or_default()));
+                let reste = String::from_utf8_lossy(reste);
+                let (genre, de) = reste.split_once('\0').unwrap_or((&reste, ""));
+                if let Ok(canal) = Channel::recu(poignee) {
+                    self.file.push_back(Event::Recu { genre: genre.into(), de: de.into(), canal: Arc::new(canal) });
+                }
+            },
             Some(Genre::CloseRequest) => self.file.push_back(Event::Fermeture),
             // Un message plus recent que cette application : ignore.
             _ => {}

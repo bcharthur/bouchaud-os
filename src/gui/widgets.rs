@@ -2070,6 +2070,11 @@ fn icone_installee(app: &crate::gui::bibliotheque::Installee, x: usize, y: usize
     }
 }
 
+/// L'icone de ce programme, si le lanceur la connait.
+pub(crate) fn icone_programme(exec: &str, x: usize, y: usize, cote: usize) {
+    if let Some(app) = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == exec) { icone_installee(app, x, y, cote); }
+}
+
 /// Le bouton loupe, au bout de la pastille.
 pub(crate) fn bouton_recherche() -> window::Rect {
     let b = window::ilot(crate::gui::atelier::ilots::Ilot::Pastille);

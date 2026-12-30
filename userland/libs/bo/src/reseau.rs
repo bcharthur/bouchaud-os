@@ -68,6 +68,8 @@ impl Network {
     }
 
     pub fn capacite(&self) -> &Capability { &self.capacite }
+    /// Recu d'un autre fil. Une autre APPLICATION ne peut pas s'en servir.
+    pub fn recu(capacite: Capability) -> Network { Network { capacite, hote: String::new() } }
 }
 
 /// Une connexion ouverte. [`Read`] rend 0 quand l'autre a FINI ; une connexion

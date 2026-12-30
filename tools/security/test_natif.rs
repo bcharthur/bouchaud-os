@@ -79,6 +79,17 @@ fn le_manifeste_dit_tout_ou_ne_se_lit_pas() {
 }
 
 #[test]
+fn un_genre_partage_est_un_mot() {
+    assert!(lit("").unwrap().recoit.is_empty());
+    assert_eq!(lit("recoit=texte\nrecoit=image-png\nrecoit=texte\n").unwrap().recoit, ["texte", "image-png"]);
+    for mauvais in ["", "Texte", "-a", "a b", "tout*", "été", "a/b", "abcdefghijklmnopqrstuvwxy"] {
+        assert!(lit(&format!("recoit={mauvais}\n")).is_err(), "{mauvais}");
+    }
+    let beaucoup: String = (0..9).map(|i| format!("recoit=g{i}\n")).collect();
+    assert!(lit(&beaucoup).is_err());
+}
+
+#[test]
 fn une_application_d_hier_marche_demain_pas_l_inverse() {
     let m = lit("").unwrap();
     for (noyau, servie) in [((1, 10), true), ((1, 42), true), ((1, 9), false), ((2, 0), false), ((2, 10), false), ((0, 99), false)] {

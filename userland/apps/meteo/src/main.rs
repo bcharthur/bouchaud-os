@@ -8,7 +8,7 @@ mod json;
 mod temps;
 
 use bo::saisie::Saisie;
-use bo::{touche, Boite, Corps, Error, Event, Folder, Network, Task, Toile, Window};
+use bo::{touche, Boite, Channel, Corps, Error, Event, Folder, Network, Task, Toile, Window};
 use std::time::{Duration, Instant};
 use temps::{Ciel, Lieu, Temps};
 
@@ -17,7 +17,7 @@ mod service {
     pub const PREVISION: &str = "api.open-meteo.com:443";
     pub const LIEUX: &str = "geocoding-api.open-meteo.com:443";
     bo::application! {
-        nom: "Météo", version: "1.0",
+        nom: "Météo", version: "1.1", api: "1.13",
         reseau: ["api.open-meteo.com:443", "geocoding-api.open-meteo.com:443"],
         icone: "../icone.rgba"
     }
@@ -43,6 +43,7 @@ const HAUT: i32 = 82;
 enum Recu {
     Lieux(bo::Result<Vec<Lieu>>),
     Temps(bo::Result<(Temps, Vec<u8>)>),
+    Envoi(bo::Result<Option<String>>),
 }
 
 struct Meteo {
@@ -78,6 +79,7 @@ fn dit(e: Error) -> String {
 
 fn champ(l: i32) -> Boite { Boite::neuve(MARGE, 20, l - 2 * MARGE - 126, 42) }
 fn bouton(l: i32) -> Boite { Boite::neuve(l - MARGE - 114, 20, 114, 42) }
+fn envoyer(l: i32, h: i32) -> Boite { Boite::neuve(l - MARGE - 104, h - 35, 104, 30) }
 fn rang(l: i32, i: usize) -> Boite { Boite::neuve(MARGE, HAUT + i as i32 * RANG, l - 2 * MARGE, RANG - 4) }
 
 impl Meteo {
@@ -117,6 +119,17 @@ impl Meteo {
         self.rafraichit();
     }
 
+    /// Le releve en quelques lignes, pour l'application que la personne choisit.
+    fn envoie(&mut self) {
+        let (Some(l), Some(t)) = (&self.lieu, &self.temps) else { return };
+        let mut texte = format!("{} : {}, {}\n", l.nom, temps::degres(t.degres), temps::ciel(t.code).1);
+        for j in &t.jours {
+            texte += &format!("{} : {} à {}, {}\n", temps::jour_de_semaine(&j.date), temps::degres(j.min), temps::degres(j.max), temps::ciel(j.code).1);
+        }
+        self.message.clear();
+        self.tache = Task::lance(move |_| Recu::Envoi(Channel::partage_texte(&texte))).ok();
+    }
+
     fn garde(&mut self, nom: &str, contenu: &[u8]) {
         if let Some(e) = self.prive.as_ref().and_then(|d| d.remplace(nom, contenu).err()) { self.message = format!("Non enregistré : {e}."); }
     }
@@ -137,6 +150,14 @@ impl Meteo {
                 bo::journal(&format!("METEO echec={e:?} connu={}", self.temps.is_some() as u8));
                 self.frais = false;
                 self.message = dit(e);
+            }
+            Some(Recu::Envoi(r)) => {
+                bo::journal(&format!("METEO envoi={r:?}"));
+                self.message = match r {
+                    Ok(None) => String::new(),
+                    Ok(Some(nom)) => format!("Envoyé à {nom}."),
+                    Err(e) => format!("Rien d'envoyé : {e}."),
+                };
             }
             None => self.message = "La demande s'est interrompue.".into(),
         }
@@ -160,7 +181,8 @@ impl Meteo {
         }
     }
 
-    fn clic(&mut self, l: i32, x: i32, y: i32) {
+    fn clic(&mut self, (l, h): (i32, i32), x: i32, y: i32) {
+        if envoyer(l, h).contient(x, y) && self.temps.is_some() && self.tache.is_none() { return self.envoie(); }
         if let Some(i) = (0..self.trouves.len()).find(|&i| rang(l, i).contient(x, y)) { return self.va(self.trouves[i].clone()); }
         if bouton(l).contient(x, y) && self.tache.is_none() {
             if self.saisie.est_vide() { self.rafraichit() } else { self.cherche() }
@@ -206,10 +228,16 @@ impl Meteo {
         }
 
         t.bande(Boite::neuve(0, h - 40, l, 1), p.separateur);
-        let pied = if self.tache.is_some() { "Le service météo est interrogé…" }
+        let pied = if self.tache.is_some() { "Un instant…" }
             else if !self.message.is_empty() { &self.message }
             else { "Données : Open-Meteo.com. Météo ne lui envoie que la ville choisie." };
-        let pied = t.polices.tient(pied, l - 2 * MARGE, Corps::C13, false);
+        let pied = t.polices.tient(pied, l - 2 * MARGE - if self.temps.is_some() { 116 } else { 0 }, Corps::C13, false);
+        if self.temps.is_some() {
+            let b = envoyer(l, h);
+            t.pave(b, 10, p.champ, 0xff);
+            if sous(b) && self.tache.is_none() { t.pave(b, 10, p.survol, p.survol_opacite); }
+            t.texte_centre(b.x, b.w, b.y + 7, "Envoyer…", if self.tache.is_none() { p.encre } else { p.encre_tenue }, Corps::C13, true);
+        }
         t.texte(MARGE, h - 28, &pied, if self.message.is_empty() { p.encre_tenue } else { p.encre }, Corps::C13, false);
     }
 
@@ -293,7 +321,7 @@ fn main() -> std::io::Result<()> {
         match w.attend(&fds, delai) {
             Event::Fermeture => return Ok(()),
             Event::Touche { code, unicode, modificateurs } => m.touche(code, unicode, modificateurs),
-            Event::Appui { x, y } => m.clic(w.taille().0, x, y),
+            Event::Appui { x, y } => m.clic(w.taille(), x, y),
             Event::Survol { x, y } => m.survol = (x, y),
             Event::Autre(_) => m.recoit(),
             Event::Delai => m.rafraichit(),

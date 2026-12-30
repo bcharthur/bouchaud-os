@@ -20,10 +20,11 @@ use crate::kernel::sync::{signale_interface, SourceReveil, SpinLock};
 use crate::kernel::{task, timer::monotonic_ms};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Genre { Lire, Modifier, Enregistrer }
+pub enum Genre { Lire, Modifier, Enregistrer, Partager }
 
 pub struct Choisi {
-    /// Un des lieux montres, puis les dossiers ouverts dessous.
+    /// Un des lieux montres, puis les dossiers ouverts dessous. Pour un partage :
+    /// `dossier` est le programme choisi, `nom` celui que la personne a lu.
     pub lieu: String,
     pub dossier: String,
     pub nom: String,
@@ -110,7 +111,7 @@ pub fn demande(pid: u32, application: String, genre: Genre, propose: &str) -> Re
 
 // --- Le bureau ------------------------------------------------------------------
 
-struct Vue { jeton: u64, genre: Genre, application: String, choix: Choix, depuis: u64 }
+struct Vue { jeton: u64, genre: Genre, application: String, choix: Choix, depuis: u64, receveurs: Vec<(String, String)> }
 static mut VUE: Option<Vue> = None;
 /// La zone reste celle du panneau jusqu'au tour qui suit sa fermeture : c'est
 /// elle qu'il faut repeindre.
@@ -135,6 +136,7 @@ pub fn zone() -> Option<Cadre> {
 /// Ce que contient le dossier montre, sans ce qu'une personne n'a pas a voir :
 /// fichiers caches, identifiants, liens (ils menent ailleurs).
 fn lit(choix: &mut Choix) {
+    if choix.applications { return; }
     let dossier = choix.dossier();
     let vus: Option<Vec<(usize, bool, String)>> = {
         let fs = crate::fs::ramfs::fs();
@@ -190,11 +192,16 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
         if partie { crate::serial_println!("BOUCHAUD_CHOIX_ABANDONNE"); }
         return (partie, None);
     };
-    let mut choix = Choix::neuf(genre == Genre::Enregistrer, &propose, core::array::from_fn(|i|
-        crate::fs::dossiers::SOUS_DOSSIERS.get(i).map_or(String::from("/media"), |nom| crate::fs::dossiers::sous_dossier(nom))));
+    let mut receveurs = Vec::new();
+    if genre == Genre::Partager {
+        receveurs = crate::gui::bibliotheque::receveurs(&propose, &application);
+        crate::gui::bibliotheque::rafraichit();
+    }
+    let mut choix = if genre == Genre::Partager { Choix::parmi(receveurs.iter().map(|r| r.0.clone())) } else { Choix::neuf(genre == Genre::Enregistrer, &propose, core::array::from_fn(|i|
+        crate::fs::dossiers::SOUS_DOSSIERS.get(i).map_or(String::from("/media"), |nom| crate::fs::dossiers::sous_dossier(nom)))) };
     lit(&mut choix);
     vise(&mut choix);
-    publie(vue.insert(Vue { jeton, genre, application, choix, depuis: maintenant }));
+    publie(vue.insert(Vue { jeton, genre, application, choix, depuis: maintenant, receveurs }));
     GRANDE.store(true, Ordering::Relaxed);
     (true, Some(maintenant + ABANDON_MS / 3))
 }
@@ -219,7 +226,10 @@ fn applique(effet: Effet) -> bool {
             // Apparu depuis : la personne le voit d'abord.
             if vise(&mut v.choix) { return true; }
             let Some(nom) = v.choix.retenu().map(String::from) else { return false };
-            Some(Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom })
+            if v.genre == Genre::Partager {
+                let Some((_, chemin)) = v.receveurs.iter().find(|r| r.0 == nom) else { return false };
+                Some(Choisi { lieu: String::new(), dossier: chemin.clone(), nom })
+            } else { Some(Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom }) }
         }
     };
     crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={} remplace={}", v.genre, issue.is_some() as u8, v.choix.remplacera() as u8);
@@ -270,6 +280,7 @@ pub fn dessine() {
     let (titre, dessous) = match v.genre {
         Genre::Lire => (alloc::format!("Choisir un fichier pour {nom}"), alloc::format!("{nom} lira ce fichier, et aucun autre.")),
         Genre::Modifier => (alloc::format!("Choisir un fichier pour {nom}"), alloc::format!("{nom} pourra lire et modifier ce fichier, et aucun autre.")),
+        Genre::Partager => (alloc::format!("Envoyer depuis {nom}"), String::from("L'application choisie recevra ce contenu, et rien d'autre.")),
         Genre::Enregistrer => (alloc::format!("Enregistrer pour {nom}"), alloc::format!("{nom} n'aura accès qu'à ce fichier.")),
     };
     ecrit(gauche + 58, c.y + 18, c.w - 58 - 2 * g::MARGE, &titre, p.encre, 16.0, true);
@@ -283,7 +294,7 @@ pub fn dessine() {
         matiere::pave(Rect::new(x.min(b.x + b.w - 14), b.y + 10, 1, 18), 0, p.accent, 0xff);
     }
     let survole = |cible: Cible| choix.survol == Some(cible);
-    for (i, nom) in g::LIEUX.iter().enumerate() {
+    for (i, nom) in g::LIEUX.iter().enumerate().filter(|_| !choix.applications) {
         let b = choix.boite_lieu(c, i);
         if i == choix.lieu {
             matiere::pave(rect(b), 8, p.accent, 0x38);
@@ -293,7 +304,9 @@ pub fn dessine() {
         ecrit(b.x + 12, b.y + 7, b.w - 16, nom, p.encre, 13.5, i == choix.lieu);
     }
     let tete = choix.tete(c);
-    if choix.sous.is_empty() {
+    if choix.applications {
+        ecrit(tete.x + 10, tete.y + 6, tete.w - 20, "Vers quelle application ?", p.encre_douce, 13.0, true);
+    } else if choix.sous.is_empty() {
         ecrit(tete.x + 10, tete.y + 6, tete.w - 20, choix.titre_dossier(), p.encre_douce, 13.0, true);
     } else {
         if survole(Cible::Remonter) { matiere::pave(rect(tete), 8, p.survol, p.survol_opacite); }
@@ -309,15 +322,21 @@ pub fn dessine() {
         } else if survole(Cible::Ligne(n)) {
             matiere::pave(rect(b), 8, p.survol, p.survol_opacite);
         }
-        crate::gui::icones::dessine_fichier(&e.nom, e.dossier, (b.x + 9) as usize, (b.y + 6) as usize, 20);
+        if choix.applications {
+            let exec = v.receveurs.iter().find(|r| r.0 == e.nom).map_or("", |r| r.1.as_str());
+            crate::gui::widgets::icone_programme(exec, (b.x + 9) as usize, (b.y + 6) as usize, 20);
+        } else {
+            crate::gui::icones::dessine_fichier(&e.nom, e.dossier, (b.x + 9) as usize, (b.y + 6) as usize, 20);
+        }
         let encre = |normal| if choisi { p.sur_accent } else { normal };
         ecrit(b.x + 40, b.y + 7, b.w - 150, &e.nom, encre(p.encre), 13.5, false);
-        let t = if e.dossier { String::from("›") } else { g::taille_lisible(e.taille) };
+        let t = if choix.applications { String::new() } else if e.dossier { String::from("›") } else { g::taille_lisible(e.taille) };
         let l = fb::text_width(&t, 12.5, false) as i32;
         ecrit(b.x + b.w - l - 12, b.y + 8, l + 4, &t, encre(p.encre_tenue), 12.5, false);
     }
     if choix.elements.is_empty() {
-        let t = if choix.lieu == g::CLES && choix.sous.is_empty() { "Aucune clé USB branchée." }
+        let t = if choix.applications { "Aucune application installée ne sait recevoir ce contenu." }
+            else if choix.lieu == g::CLES && choix.sous.is_empty() { "Aucune clé USB branchée." }
             else if !choix.present { "Ce dossier n'existe plus." } else { "Aucun fichier ici." };
         ecrit(tete.x + 10, choix.rang(c, 0).y + 8, tete.w - 20, t, p.encre_tenue, 13.5, false);
     }
@@ -329,6 +348,6 @@ pub fn dessine() {
     }
     let bouton = |b: Cadre, t: &str, s| composants::bouton(b.x as usize, b.y as usize, b.w as usize, b.h as usize, t, s);
     bouton(annuler, "Annuler", composants::Style::Normal);
-    bouton(valider, if remplace { "Remplacer" } else if choix.enregistre { "Enregistrer" } else { "Choisir" },
+    bouton(valider, if remplace { "Remplacer" } else if choix.enregistre { "Enregistrer" } else if choix.applications { "Envoyer" } else { "Choisir" },
         if choix.retenu().is_none() { composants::Style::Inactif } else if remplace { composants::Style::Destructif } else { composants::Style::Principal });
 }

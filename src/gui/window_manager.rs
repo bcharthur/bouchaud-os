@@ -2299,6 +2299,13 @@ fn boucle() {
             ouvre_native(&mut wins, home, &mut degats, &chemin);
             sale = true;
         }
+        if let Some(chemin) = crate::kernel::native::partage::a_ouvrir() {
+            if !ouvre_native(&mut wins, home, &mut degats, &chemin) { crate::kernel::native::partage::renonce(&chemin); }
+            sale = true;
+        }
+        for w in wins.iter_mut() {
+            if let Some(client) = w.app.client_mut() { client.recoit_partages(); }
+        }
         // ---- Animations (BOUCHAUD_ATELIER_EFFETS_V1) ----
         // Registre vide : rien n'est ajoute, la cadence est celle d'avant. Une
         // animation en cours salit sa zone (ancienne et nouvelle position) ; la

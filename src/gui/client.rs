@@ -488,6 +488,13 @@ impl Client {
     }
 
     /// L'etat du bureau, pour sa barre. Faux : le canal est plein, a redire.
+    /// Ce qu'une autre application lui envoie, une fois qu'elle ecoute.
+    pub fn recoit_partages(&mut self) {
+        if !self.protocole_actif() || !self.image.ends_with(crate::gui::bibliotheque::NATIVE) { return; }
+        let (pid, image) = (self.pid, self.image.clone());
+        crate::kernel::native::partage::livre(pid, &image, |charge| self.envoie(Genre::Partage, charge));
+    }
+
     pub fn envoie_etat_bureau(&mut self, texte: &str) -> bool { self.envoie(Genre::EtatBureau, texte.as_bytes()) }
 
     fn envoie(&mut self, genre: Genre, charge: &[u8]) -> bool {

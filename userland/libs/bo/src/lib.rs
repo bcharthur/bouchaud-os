@@ -10,6 +10,7 @@
 //! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire,
 //!   chiffrees avec un serveur verifie ([`Secure`]) ou nues ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
+//!   [`Channel::vers`] mene a l'application que la personne choisit ;
 //! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
 //! * [`application!`] : le manifeste, qui fait d'un programme une application
 //!   native (BOUCHAUD_API_NATIVE_V1). Sans lui, le noyau ne donne rien ci-dessus.
