@@ -21,7 +21,7 @@ static struct { const char *cle; char v[40]; } choix[] = {
     { "sombre", "1" }, { "animations", "0" }, { "accent", "fond" }, { "verre", "62" }, { "flou", "1" },
     { "ombres", "100" }, { "contour", "1" }, { "coins", "100" }, { "souple", "1" }, { "vitesse", "1" },
     { "loupe", "100" }, { "bond", "1" }, { "processeur", "1" }, { "memoire", "1" }, { "date", "1" },
-    { "widgets", "1" }, { "barre", "" },
+    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "barre", "" },
 };
 
 static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Applications" };
@@ -241,9 +241,12 @@ static void page_barre(int y)
     libelle(y, "Mémoire", 0); bascule(y, "memoire"); trait(y += 54);
     libelle(y, "Date", "À côté de l'heure"); bascule(y, "date");
     y += 74;
-    titre(y, "Bureau");
-    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 54);
-    libelle(y + 25, "Horloge et calendrier", 0); bascule(y + 25, "widgets");
+    titre(y, "Widgets du bureau");
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 162);
+    y += 25;
+    libelle(y, "Réglages rapides", 0); bascule(y, "controle"); trait(y += 54);
+    libelle(y, "Calendrier", 0); bascule(y, "calendrier"); trait(y += 54);
+    libelle(y, "État de la machine", 0); bascule(y, "machine");
 }
 
 /* La place de l'application dans la barre, ou -1 ; `*n` : combien y sont. */

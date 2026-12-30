@@ -1583,10 +1583,23 @@ fn l_ombre_tombe_et_s_eteint_en_s_eloignant() {
 // ─── Personnalisation ─────────────────────────────────────────────────────
 
 #[test]
+fn les_widgets_se_retirent_un_par_un() {
+    let mut c = personnalisation::ORIGINE;
+    assert!(c.regle("calendrier", "0"));
+    assert_eq!(c.widgets, [true, false, true]);
+    assert!(c.texte().contains("controle=1\ncalendrier=0\nmachine=1\n"));
+    // Un choix garde par une version ou les trois n'en faisaient qu'un.
+    assert!(c.regle("widgets", "0"));
+    assert_eq!(c.widgets, [false; 3]);
+    assert!(!c.regle("widgets", "2"));
+    assert_eq!(c.widgets, [false; 3]);
+}
+
+#[test]
 fn chaque_choix_ecrit_se_relit() {
     use personnalisation::{Choix, ORIGINE};
     let autre = Choix { accent: Some(0x00a0ff), verre: 30, flou: 2, ombres: 0, contour: 2, coins: 0, souple: false,
-        vitesse: 2, loupe: 0, bond: false, processeur: false, memoire: false, date: false, widgets: false, ..ORIGINE };
+        vitesse: 2, loupe: 0, bond: false, processeur: false, memoire: false, date: false, widgets: [false, true, false], ..ORIGINE };
     let mut autre = autre;
     assert!(autre.regle("barre", ""), "une barre vide est un choix");
     assert!(autre.barre.kinds().is_empty());

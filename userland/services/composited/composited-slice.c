@@ -291,6 +291,9 @@ static int presentation(i64 affichage)
     sys6(BO_HANDLE_CLOSE, (u64)region, 0, 0, 0, 0, 0);
     if (echecs == 0) {
         ecris("COMPOSITED_PRESENTATION_OK rect=320x200@100,100\n");
+        /* La mire reste seule a l'ecran le temps que le banc la photographie :
+         * la console qui defile ensuite la recouvrait parfois avant. */
+        for (i64 t = sys6(BO_TIME_NOW, 0, 0, 0, 0, 0, 0); sys6(BO_TIME_NOW, 0, 0, 0, 0, 0, 0) - t < 2000000000;) { }
         return 0;
     }
     ecris("COMPOSITED_PRESENTATION_FAIL\n");
