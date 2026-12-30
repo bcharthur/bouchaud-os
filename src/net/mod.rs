@@ -145,7 +145,7 @@ static mut DNS_IP: Ipv4Addr = presomption_slirp::RESOLVEUR;
 /// Rendre zero ici fait descendre `choisis` jusqu'a `Source::Aucun`, qui est
 /// la verite : nous n'avons pas de resolveur, et il vaut mieux le dire.
 pub fn resolveur_compile() -> Ipv4Addr {
-    if e1000::using_rtl8168() {
+    if e1000::carte_reelle() {
         [0, 0, 0, 0]
     } else {
         presomption_slirp::RESOLVEUR
@@ -484,9 +484,9 @@ fn demarre_interne() -> Demarrage {
     match dhcp::negocie() {
         Some(_) => Demarrage::Pret,
         // 10.0.2.x est une convention SLIRP QEMU, pas une configuration
-        // universelle. Sur le RTL8168 physique, un DHCP absent signifie
+        // universelle. Sur une carte physique, un DHCP absent signifie
         // simplement "hors ligne" jusqu'a configuration manuelle.
-        None if e1000::using_rtl8168() => Demarrage::SansConfiguration,
+        None if e1000::carte_reelle() => Demarrage::SansConfiguration,
         None => Demarrage::SansBail,
     }
 }
@@ -899,7 +899,7 @@ fn veilleur_de_lien() -> ! {
         let resultat_dhcp = dhcp::negocie_avant(BUDGET_DHCP_VEILLEUR_MS);
         let nouvel_etat = match resultat_dhcp {
             Some(_) => Demarrage::Pret,
-            None if e1000::using_rtl8168() => {
+            None if e1000::carte_reelle() => {
                 let c = dhcp::compteurs();
                 let preuve_sans_offre =
                     c.discover_envoyes >= 2 && c.offres_vues == 0;

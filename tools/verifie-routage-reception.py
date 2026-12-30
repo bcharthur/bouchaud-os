@@ -221,9 +221,9 @@ def main():
             )
 
     # --- 6. LES TRAMES COURTES SONT BOURREES --------------------------------
-    for nom, texte, constante in (
-        ("rtl8168.rs", rtl, "TRAME_MIN"),
-        ("e1000.rs", e1000, "TRAME_MIN_ETHERNET"),
+    for nom, texte, constante, emission in (
+        ("rtl8168.rs", rtl, "TRAME_MIN", "pub fn send("),
+        ("e1000.rs", e1000, "TRAME_MIN_ETHERNET", "fn envoie_filaire("),
     ):
         m = re.search(r"const %s: usize = ([0-9_]+);" % constante, texte)
         if m is None:
@@ -239,7 +239,7 @@ def main():
                 "%s : la longueur minimale d'une trame est passee sous les "
                 "soixante octets exiges par 802.3." % nom
             )
-        envoi = corps(texte, "pub fn send(")
+        envoi = corps(texte, emission)
         if envoi is None or ".max(%s" % constante not in envoi:
             fautes.append(
                 "%s : l'emission ne bourre plus les trames courtes. La requete "

@@ -462,7 +462,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
         data_source,
         persist_restored,
         network_ready as u8,
-        if crate::drivers::e1000::using_rtl8168() { "rtl8168" } else { "e1000" },
+        crate::drivers::e1000::nom_pilote(),
         interne_pret as u8,
     );
     // Le systeme demarre TOUJOURS en live. La persistance, si le disque en

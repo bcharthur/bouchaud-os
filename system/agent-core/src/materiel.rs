@@ -8,9 +8,17 @@ use alloc::{format, string::String, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role { Ecran, Disque, Raid, Cable, Wifi, Son, Usb }
 
-/// Un composant du bus ; `pilote` : le systeme a le sien.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pilote {
+    Aucun,
+    /// Ecrit d'apres sa documentation, jamais essaye sur cette puce.
+    JamaisEssaye,
+    Oui,
+}
+
+/// Un composant du bus, et le pilote que le systeme a pour lui.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Piece { pub vendeur: u16, pub appareil: u16, pub role: Role, pub pilote: bool }
+pub struct Piece { pub vendeur: u16, pub appareil: u16, pub role: Role, pub pilote: Pilote }
 
 /// Le role d'une classe PCI ; `None` : rien dont une personne se serve elle-meme.
 pub fn role(classe: u8, sous_classe: u8) -> Option<Role> {
@@ -53,17 +61,17 @@ fn nom(p: &Piece) -> String {
     }
 }
 
-/// Un role et ses composants : il marche si l'un d'eux a son pilote. Un portable a
+/// Un role et ses composants : il a un pilote si l'un d'eux a son pilote. Un portable a
 /// souvent deux puces de son ou deux cartes graphiques.
-struct Fonction { role: Role, marche: bool, noms: String }
+struct Fonction { role: Role, pilote: Pilote, noms: String }
 
 fn fonctions(pieces: &[Piece]) -> Vec<Fonction> {
     ROLES.iter().filter_map(|&role| {
         let siens: Vec<&Piece> = pieces.iter().filter(|p| p.role == role).collect();
-        let marche = siens.iter().any(|p| p.pilote);
-        let mut noms: Vec<String> = siens.iter().filter(|p| p.pilote == marche).map(|p| nom(p)).collect();
+        let pilote = siens.iter().map(|p| p.pilote).max()?;
+        let mut noms: Vec<String> = siens.iter().filter(|p| p.pilote == pilote).map(|p| nom(p)).collect();
         noms.dedup();
-        (!siens.is_empty()).then(|| Fonction { role, marche, noms: noms.join(", ") })
+        Some(Fonction { role, pilote, noms: noms.join(", ") })
     }).collect()
 }
 
@@ -80,8 +88,8 @@ fn conseil(role: Role, marche: impl Fn(Role) -> bool) -> &'static str {
 /// Les composants sans pilote : (ce que la personne ne pourra pas faire, conseil).
 pub fn manques(pieces: &[Piece]) -> Vec<(String, &'static str)> {
     let f = fonctions(pieces);
-    let marche = |r: Role| f.iter().any(|x| x.role == r && x.marche);
-    f.iter().filter(|x| !x.marche && x.role != Role::Ecran).map(|x| (match x.role {
+    let marche = |r: Role| f.iter().any(|x| x.role == r && x.pilote == Pilote::Oui);
+    f.iter().filter(|x| x.pilote == Pilote::Aucun && x.role != Role::Ecran).map(|x| (match x.role {
         Role::Raid => format!("{} interne est caché derrière un contrôleur RAID ({}).", sujet(x.role), x.noms),
         r => format!("{} de cet ordinateur n'a pas encore de pilote ({}).", sujet(r), x.noms),
     }, conseil(x.role, marche))).collect()
@@ -102,12 +110,13 @@ pub fn raconte(pieces: &[Piece]) -> String {
         if !conseil.is_empty() { t.push_str("\n     -> "); t.push_str(conseil); }
     }
     for f in fonctions(pieces) {
-        if f.role == Role::Ecran && !f.marche {
+        t.push_str(&match (f.pilote, f.role) {
+            (Pilote::Oui, r) => format!("\n  ok {} a son pilote ({}).", sujet(r), f.noms),
+            (Pilote::JamaisEssaye, r) => format!("\n  ?  {} a un pilote, encore jamais essayé sur ce modèle ({}).", sujet(r), f.noms),
             // Le micrologiciel a pose l'image : elle sert, sans plus.
-            t.push_str(&format!("\n  ok L'écran marche dans le mode choisi au démarrage, sans accélération ({}).", f.noms));
-        } else if f.marche {
-            t.push_str(&format!("\n  ok {} a son pilote ({}).", sujet(f.role), f.noms));
-        }
+            (Pilote::Aucun, Role::Ecran) => format!("\n  ok L'écran marche dans le mode choisi au démarrage, sans accélération ({}).", f.noms),
+            (Pilote::Aucun, _) => continue,
+        });
     }
     t.push_str("\n  --  Un pavé tactile, une caméra ou une batterie ne se voient pas ici.\n  --  Rien de tout cela n'a quitté cette machine.");
     t
