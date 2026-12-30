@@ -7,12 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # BOUCHAUD_CALCULATRICE_RING3_V1 : `src/gui/apps/calculator.rs` n'existe plus
 # (la Calculatrice est l'application ring 3 `userland/apps/calculatrice`), ni
-# Notes, le Journal et le Moniteur, sortis de meme du noyau. La
+# Notes, le Journal, le Moniteur et Fichiers, sortis de meme du noyau. La
 # regle vaut pour les interfaces que le NOYAU dessine encore.
 interfaces = [
-    "src/gui/apps/file_explorer.rs",
     "src/gui/apps/insights.rs",
-    "src/gui/apps/rustpad.rs",
     "src/gui/apps/services.rs",
     "src/gui/apps/terminal.rs",
     "src/gui/power_screen.rs",
@@ -77,16 +75,16 @@ if 'tuile!("services")' not in icones or "icone_image::rend" not in icones:
 # 48 px pour la grille -- et poses alpha compris. L'exigence « pas d'icone
 # pixelisee » se verifie donc sur les assets, et `verifie-assets-atelier.py`
 # en garde les empreintes.
-explorateur = (ROOT / "src/gui/apps/file_explorer.rs").read_text(encoding="utf-8")
-assets_rs = (ROOT / "src/gui/atelier/assets.rs").read_text(encoding="utf-8")
+# Fichiers est une application ring 3 (BOUCHAUD_FICHIERS_RING3_V1).
+explorateur = (ROOT / "userland/apps/fichiers/src/vue.rs").read_text(encoding="utf-8")
 for genre in ("dossier", "fichier", "texte", "image", "code", "archive", "executable"):
     for taille in ("20", "48"):
         if not (ROOT / f"src/assets/atelier/fichiers/{genre}-{taille}.png").is_file():
             erreurs.append(f"assets: icone de fichier {genre}-{taille} absente")
-    if f'type_fichier!("{genre}")' not in assets_rs:
-        erreurs.append(f"assets.rs: icone de fichier {genre} non embarquee")
-if "TYPES_FICHIERS" not in explorateur or "a::pose(" not in explorateur:
-    erreurs.append("file_explorer.rs: icones fichier/dossier qui ne sont plus des assets rendus")
+    if f'type_fichier!("{genre}")' not in explorateur:
+        erreurs.append(f"fichiers/vue.rs: icone de fichier {genre} non embarquee")
+if "TYPES_FICHIERS" not in explorateur or "self.t.image(&types[" not in explorateur:
+    erreurs.append("fichiers/vue.rs: icones fichier/dossier qui ne sont plus des assets rendus")
 
 creation = (ROOT / "src/kernel/process/thread/creation.rs").read_text(encoding="utf-8")
 if "adresse de retour fictive" not in creation or "(task.ctx.rsp + 8 * 8) & 0xF" not in creation:

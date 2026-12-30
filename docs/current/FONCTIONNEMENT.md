@@ -38,7 +38,7 @@ Le code de `src/net/` est rangé par couche (`src/net/mod.rs`, en-tête). Le tab
 | **3 Réseau** | Datagrammes IPv4 de bout en bout, routage vers la passerelle | `net/internet/ipv4.rs`, `icmp.rs`, `net/stack.rs` | Paquet IPv4 | Segment TCP ou datagramme UDP vers la bonne socket ; réponse `ping` |
 | **4 Transport** | Flux fiable (TCP) ou datagrammes (UDP), ports | `net/transport/tcp.rs` (`TcpConn` : retransmission, RTT), `udp.rs`, `smol_tcp.rs` (smoltcp, utilisé par BRDP) | Segment ou datagramme | Octets ordonnés et acquittés pour l'application |
 | **5 Session** | Négociation et clés d'une session chiffrée | `net/security/tls/handshake.rs` | ClientHello / ServerHello | Clés de trafic, certificat vérifié |
-| **6 Présentation** | Chiffrement des enregistrements, décompression | `net/security/tls/record.rs` (AES-GCM, ChaCha20), `net/encoding/{inflate,brotli}.rs` | Enregistrements chiffrés, corps compressés | Texte clair, corps décompressé |
+| **6 Présentation** | Chiffrement des enregistrements, décompression | `net/security/tls/record.rs` (AES-GCM, ChaCha20), `net/encoding/inflate.rs` | Enregistrements chiffrés, corps compressés | Texte clair, corps décompressé |
 | **7 Application** | Les protocoles que voit l'utilisateur | `net/application/{dhcp,dns,http,http2,hpack,cookies}.rs` | Réponses des serveurs | Adresse IP (DHCP), noms résolus (DNS), pages (HTTP) |
 
 ### Chemin d'une trame reçue
@@ -158,8 +158,8 @@ Ladybird enregistre dans `/persist/Downloads`, ou dans `/tmp` quand son profil e
 | AppImage | copiée puis dépliée, sans FUSE | idem |
 | Programme Windows | copié, lancé par Wine | Wine, que Logiciels installe seul (130 Mo la première fois) ; sans .NET |
 
-**OpenGL.** Avant d'ouvrir un programme Linux, Logiciels prépare Mesa, qui dessine avec le processeur (OpenGL 4.5, aucune accélération par le GPU). Les paquets viennent de Debian et d'Alpine ; chacun est vérifié par l'empreinte de `userland/apps/bopkg/opengl.liste` ou par sa signature. Ils sont gardés dans `/home/atelier/.opengl`. Sans réseau la première fois, le programme s'ouvre quand même, sans OpenGL.
+**OpenGL et Vulkan.** Avant d'ouvrir un programme Linux, Logiciels prépare Mesa. Avec la permission Carte graphique et une carte AMD prise en charge, c'est la carte qui dessine ([PILOTE_AMD_3D.md](PILOTE_AMD_3D.md)) ; sinon, le processeur (OpenGL 4.5). Les paquets viennent de Debian et d'Alpine ; chacun est vérifié par l'empreinte de `userland/apps/bopkg/opengl.liste` ou par sa signature. Ils sont gardés dans `/home/atelier/.opengl`. Sans réseau la première fois, le programme s'ouvre quand même, sans OpenGL.
 
 Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer lui donne le profil « installée » : réseau, autres programmes et JIT, mais ni périphérique ni droit système, même lancé par root. Ses réglages vont dans `/home/atelier/Applications/.maison`, conservés après désinstallation.
 
-Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; pas de rendu OpenGL matériel ; un programme en mode texte s'ouvre sans terminal.
+Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; un programme en mode texte s'ouvre sans terminal.

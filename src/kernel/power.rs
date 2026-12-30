@@ -15,6 +15,7 @@
 //! n'avaient rien coupe.
 
 use crate::arch::x86_64::ports::{outb, outw};
+use crate::fs::durabilite::{perte, Echec, Verdict};
 use core::sync::atomic::{AtomicU8, Ordering};
 
 /// Code passe au peripherique `isa-debug-exit` quand tout s'est bien passe.
@@ -80,8 +81,22 @@ impl core::fmt::Write for Ligne {
     }
 }
 
+/// Ecrit les deux volumes durables avant de couper : `/home` et `/persist`.
+fn garde_les_fichiers(quand: &str) -> (Verdict, Verdict) {
+    let atelier = crate::fs::atelier::synchronise();
+    let persisted = crate::fs::persistance::synchronise();
+    // « persistance: N fichier(s) ecrit(s) » est lu par run_extinction_contention.sh.
+    for (volume, v) in [("atelier", &atelier), ("persistance", &persisted)] {
+        match v {
+            Ok(n) => crate::serial_println!("[kernel] {}: {} fichier(s) ecrit(s) {}", volume, n, quand),
+            Err(e) => crate::serial_println!("[kernel] {}: {} {}", volume, e.phrase(), quand),
+        }
+    }
+    (atelier, persisted)
+}
+
 /// Compose et affiche le detail d'une sauvegarde incomplete.
-fn rapporte_echec(vidage: &crate::kernel::blackbox::Vidage, persisted: i64) {
+fn rapporte_echec(vidage: &crate::kernel::blackbox::Vidage, persisted: &Verdict, atelier: &Verdict) {
     use core::fmt::Write as _;
     let souffle = crate::kernel::blackbox::souffle();
     let (ecritures, echecs, consecutifs, derniere_erreur, sautes, dernier_ok_ns) =
@@ -141,15 +156,16 @@ fn rapporte_echec(vidage: &crate::kernel::blackbox::Vidage, persisted: i64) {
         souffle.dernier_genre, souffle.derniere_seq,
     );
     let mut persist = Ligne::neuve();
-    if persisted == crate::fs::persistance::SANS_ZONE {
-        // « Rien a ecrire » et « je n'ai pas pu ecrire » demandent deux
-        // enquetes differentes. Les confondre a fait titrer « Sauvegarde
-        // incomplete » sur une archive intacte.
-        let _ = write!(persist, "PERSIST    : aucune zone sur cette machine, rien a ecrire");
-    } else if persisted < 0 {
-        let _ = write!(persist, "PERSIST    : ECHEC d ecriture, /persist n est PAS a jour");
-    } else {
-        let _ = write!(persist, "PERSIST    : {} fichier(s) ecrit(s)", persisted);
+    // « Rien a ecrire » et « je n'ai pas pu ecrire » demandent deux enquetes
+    // differentes. Les confondre a fait titrer « Sauvegarde incomplete » sur
+    // une archive intacte.
+    let _ = match persisted {
+        Err(Echec::SansZone) => write!(persist, "PERSIST    : aucune zone sur cette machine, rien a ecrire"),
+        Err(_) => write!(persist, "PERSIST    : ECHEC d ecriture, /persist n est PAS a jour"),
+        Ok(n) => write!(persist, "PERSIST    : {} fichier(s) ecrit(s)", n),
+    };
+    if perte(atelier) {
+        let _ = write!(persist, " ; /home NON ECRIT");
     }
 
     // La meme chose part sur la console serie : quand elle existe, elle est
@@ -287,20 +303,7 @@ fn shutdown_interne(code: u8) -> ! {
     // message qui a fait chercher la cause de « disk I/O error » ailleurs
     // pendant plusieurs runs. La ligne dit maintenant ce qui s'est passe ; la
     // raison precise, elle, est deja journalisee par `synchronise`.
-    crate::fs::atelier::synchronise();
-    let persisted = crate::fs::persistance::synchronise();
-    match persisted {
-        crate::fs::persistance::SANS_ZONE => crate::serial_println!(
-            "[kernel] persistance: aucune zone sur cette machine, rien a ecrire"
-        ),
-        -1 => crate::serial_println!(
-            "[kernel] persistance: ECHEC de l'ecriture a l'extinction, /persist n'est pas a jour"
-        ),
-        ecrits => crate::serial_println!(
-            "[kernel] persistance: {} fichier(s) ecrit(s) a l'extinction",
-            ecrits
-        ),
-    }
+    let (atelier, persisted) = garde_les_fichiers("a l'extinction");
     // Persist the result of the filesystem flush as well.
     let vidage = crate::kernel::blackbox::vide_avant_extinction("fin-extinction");
     // UNE MACHINE SANS ZONE DE PERSISTANCE N'A RIEN RATE.
@@ -313,7 +316,7 @@ fn shutdown_interne(code: u8) -> ! {
     //
     // Le titre le plus visible de l'extinction faisait donc douter de la seule
     // chose qui avait parfaitement marche.
-    let complet = vidage.complet() && persisted >= crate::fs::persistance::SANS_ZONE;
+    let complet = vidage.complet() && !perte(&persisted) && !perte(&atelier);
     // LE DETAIL AVANT LA PAUSE, ET C'EST L'ORDRE QUI COMPTE.
     //
     // `finish(false)` s'arrete deux secondes pour laisser lire l'echec. Appele
@@ -322,7 +325,7 @@ fn shutdown_interne(code: u8) -> ! {
     // coupe, c'est-a-dire jamais. C'est exactement ce que montre la photo de
     // l'ecran d'extinction du 16 septembre : le titre, et rien dessous.
     if !complet {
-        rapporte_echec(&vidage, persisted as i64);
+        rapporte_echec(&vidage, &persisted, &atelier);
     }
     // BOUCHAUD_M12_MEGA_V1: frontiere UI/IO/ACPI prouvee par etapes.
     crate::serial_println!("BOUCHAUD_M12_SHUTDOWN_STAGE before_finish complete={}", complet as u8);
@@ -391,20 +394,7 @@ pub fn reboot() -> ! {
     crate::gui::services::arrete();
     let _ = crate::kernel::blackbox::vide_avant_extinction("redemarrage");
     crate::gui::power_screen::progress("Enregistrement des fichiers", 4);
-    crate::fs::atelier::synchronise();
-    let persisted = crate::fs::persistance::synchronise();
-    match persisted {
-        crate::fs::persistance::SANS_ZONE => crate::serial_println!(
-            "[kernel] persistance: aucune zone sur cette machine, rien a ecrire"
-        ),
-        -1 => crate::serial_println!(
-            "[kernel] persistance: ECHEC de l'ecriture au redemarrage, /persist n'est pas a jour"
-        ),
-        ecrits => crate::serial_println!(
-            "[kernel] persistance: {} fichier(s) ecrit(s) au redemarrage",
-            ecrits
-        ),
-    }
+    let (atelier, persisted) = garde_les_fichiers("au redemarrage");
 
     let vidage = crate::kernel::blackbox::vide_avant_extinction("fin-redemarrage");
     // UNE MACHINE SANS ZONE DE PERSISTANCE N'A RIEN RATE.
@@ -417,7 +407,7 @@ pub fn reboot() -> ! {
     //
     // Le titre le plus visible de l'extinction faisait donc douter de la seule
     // chose qui avait parfaitement marche.
-    let complet = vidage.complet() && persisted >= crate::fs::persistance::SANS_ZONE;
+    let complet = vidage.complet() && !perte(&persisted) && !perte(&atelier);
     // LE DETAIL AVANT LA PAUSE, ET C'EST L'ORDRE QUI COMPTE.
     //
     // `finish(false)` s'arrete deux secondes pour laisser lire l'echec. Appele
@@ -426,7 +416,7 @@ pub fn reboot() -> ! {
     // coupe, c'est-a-dire jamais. C'est exactement ce que montre la photo de
     // l'ecran d'extinction du 16 septembre : le titre, et rien dessous.
     if !complet {
-        rapporte_echec(&vidage, persisted as i64);
+        rapporte_echec(&vidage, &persisted, &atelier);
     }
     crate::gui::power_screen::finish(complet);
     reinitialise_materiel()

@@ -29,6 +29,7 @@ pub mod nr;
 pub mod proc;
 pub mod profil;
 pub mod pty;
+pub mod robuste;
 pub mod shm;
 pub mod verrous;
 mod virtgpu;
@@ -289,13 +290,13 @@ fn sys_setitimer(which: u32, new_value: u64, old_value: u64) -> i64 {
     if new_value == 0 {
         return 0;
     }
-    let seconds = user_read_u64(new_value + 16).unwrap_or(0);
-    let micros = user_read_u64(new_value + 24).unwrap_or(0);
+    let seconds = user_read_u64(new_value.wrapping_add(16)).unwrap_or(0);
+    let micros = user_read_u64(new_value.wrapping_add(24)).unwrap_or(0);
     let deadline = if seconds == 0 && micros == 0 {
         0 // desarmement
     } else {
         crate::kernel::timer::ticks()
-            + crate::kernel::timer::ms_to_ticks(seconds * 1000 + micros / 1000).max(1)
+            .saturating_add(crate::kernel::timer::ms_to_ticks(seconds.saturating_mul(1000).saturating_add(micros / 1000)).max(1))
     };
     task::set_alarm(deadline);
     0
@@ -311,9 +312,9 @@ fn sys_getitimer(which: u32, out: u64) -> i64 {
     let per_second = crate::kernel::timer::TICKS_PER_SECOND;
     // it_interval reste nul : les alarmes ne se repetent pas.
     user_write(out, &0u64.to_le_bytes());
-    user_write(out + 8, &0u64.to_le_bytes());
-    user_write(out + 16, &(remaining_ticks / per_second).to_le_bytes());
-    user_write(out + 24, &((remaining_ticks % per_second) * (1_000_000 / per_second)).to_le_bytes());
+    user_write(out.wrapping_add(8), &0u64.to_le_bytes());
+    user_write(out.wrapping_add(16), &(remaining_ticks / per_second).to_le_bytes());
+    user_write(out.wrapping_add(24), &((remaining_ticks % per_second) * (1_000_000 / per_second)).to_le_bytes());
     0
 }
 
@@ -550,6 +551,13 @@ fn arg_pid(valeur: u64) -> i64 {
 /// Aiguillage principal.
 fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
     use nr::*;
+    // Avant de rien creer : `open` refuse ne laisse pas de fichier, `accept`
+    // refuse laisse la connexion en file.
+    if matches!(number, OPEN | OPENAT | ACCEPT | ACCEPT4)
+        && avec_processus(|process| process.files.lock().plein())
+    {
+        return -errno::EMFILE;
+    }
     match number {
         #[cfg(volume_rr_rust)]
         0x424f01 => crate::gui::connexion::demande(args[0], args[1] as usize),
@@ -675,20 +683,19 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             match noeud {
                 Some(idx) if crate::fs::persistance::sous_racine(idx) => {
                     crate::kernel::partage::coherence_avant_lecture(idx);
-                    if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
+                    if crate::fs::persistance::synchronise().is_err() { -5 } else { 0 }
                 }
                 Some(idx) if crate::fs::atelier::sous_racine(idx) => {
                     crate::kernel::partage::coherence_avant_lecture(idx);
-                    if crate::fs::atelier::synchronise() < 0 { -5 } else { 0 }
+                    if crate::fs::atelier::synchronise().is_err() { -5 } else { 0 }
                 }
                 _ => 0,
             }
         }
         // `sync` ecrit tout ce qui doit survivre a l'extinction.
         SYNC => {
-            let atelier = crate::fs::atelier::synchronise();
-            let atelier_ok = atelier >= 0 || atelier == crate::fs::persistance::SANS_ZONE;
-            if crate::fs::persistance::synchronise() < 0 || !atelier_ok { -5 } else { 0 }
+            let atelier_ok = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+            if crate::fs::persistance::synchronise().is_err() || !atelier_ok { -5 } else { 0 }
         }
         UMASK => {
             let process = task::current_process();
@@ -745,10 +752,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             task::current_exclusif().clear_child_tid = args[0];
             task::current().tid as i64
         }
-        // `set_robust_list` peut legitimement etre accepte sans effet : la glibc
-        // s'en sert pour nettoyer les verrous d'un fil mort, ce qui degrade
-        // proprement quand personne ne le fait.
-        SET_ROBUST_LIST | GET_ROBUST_LIST => 0,
+        SET_ROBUST_LIST => robuste::sys_set_robust_list(args[0], args[1]),
+        GET_ROBUST_LIST => robuste::sys_get_robust_list(args[0] as i32, args[1], args[2]),
         // `rseq`, lui, doit etre **refuse**.
         //
         // Repondre « reussi » a ce qu'on n'implemente pas est pire que de
@@ -893,9 +898,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         RT_SIGRETURN => proc::sys_rt_sigreturn(frame),
         RT_SIGSUSPEND if args[1] != 8 => -errno::EINVAL,
         RT_SIGSUSPEND => sys_sigsuspend(frame, Some(args[0])),
-        // Pas de pile de signal alternative : la trame est ecrite sur la pile
-        // courante, sous la zone rouge.
-        SIGALTSTACK => 0,
+        SIGALTSTACK => crate::kernel::signal::sys_sigaltstack(
+            &mut task::current_exclusif().pile_signaux, frame.rsp, args[0], args[1],
+        ),
+        RT_SIGTIMEDWAIT if args[3] != 8 => -errno::EINVAL,
+        RT_SIGTIMEDWAIT => proc::sys_sigtimedwait(args[0], args[1], args[2]),
+        RT_SIGQUEUEINFO => proc::sys_sigqueueinfo(args[0] as i32, None, args[1] as u32, args[2]),
+        RT_TGSIGQUEUEINFO => proc::sys_sigqueueinfo(args[0] as i32, Some(args[1] as i32), args[2] as u32, args[3]),
         RT_SIGPENDING => {
             let pending = task::current_process().signals.lock().pending
                 | task::current().signaux_fil.load(Ordering::SeqCst);
@@ -937,7 +946,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             let ns = 1_000_000_000 / crate::kernel::timer::TICKS_PER_SECOND;
             if args[1] != 0 {
                 user_write(args[1], &0u64.to_le_bytes());
-                user_write(args[1] + 8, &ns.to_le_bytes());
+                user_write(args[1].wrapping_add(8), &ns.to_le_bytes());
             }
             0
         }
@@ -949,7 +958,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             let ns = realtime_ns();
             if args[0] != 0 {
                 user_write(args[0], &(ns / 1_000_000_000).to_le_bytes());
-                user_write(args[0] + 8, &((ns % 1_000_000_000) / 1000).to_le_bytes());
+                user_write(args[0].wrapping_add(8), &((ns % 1_000_000_000) / 1000).to_le_bytes());
             }
             0
         }
@@ -966,10 +975,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // --- Informations systeme ---
         UNAME => sys_uname(args[0]),
         SYSINFO => sys_sysinfo(args[0]),
-        GETRLIMIT | PRLIMIT64 => sys_prlimit(args),
+        GETRLIMIT => sys_prlimit(0, args[0], 0, args[1]),
+        PRLIMIT64 => sys_prlimit(args[0] as u32, args[1], args[2], args[3]),
         // `setrlimit(resource, new)` : meme traitement que `prlimit64`, avec les
         // arguments decales d'un cran et pas d'ancienne valeur a rendre.
-        SETRLIMIT => sys_prlimit([0, args[0], args[1], 0, 0, 0]),
+        SETRLIMIT => sys_prlimit(0, args[0], args[1], 0),
         GETRANDOM => sys_getrandom(args[0], args[1] as usize),
         SYSLOG => 0,
         MEMBARRIER => 0,
@@ -1205,7 +1215,7 @@ fn sys_clock_gettime(clock: i32, out: u64) -> i64 {
     }
     let seconds = ns / 1_000_000_000;
     let nanos = ns % 1_000_000_000;
-    if !user_write(out, &seconds.to_le_bytes()) || !user_write(out + 8, &nanos.to_le_bytes()) {
+    if !user_write(out, &seconds.to_le_bytes()) || !user_write(out.wrapping_add(8), &nanos.to_le_bytes()) {
         return -errno::EFAULT;
     }
     0
@@ -1229,7 +1239,7 @@ fn timespec_ms(addr: u64) -> Option<u64> {
         return None;
     }
     let seconds = user_read_u64(addr)?;
-    let nanos = user_read_u64(addr + 8)?;
+    let nanos = user_read_u64(addr.wrapping_add(8))?;
     let total_ns = seconds.saturating_mul(1_000_000_000).saturating_add(nanos);
     if total_ns == 0 {
         return Some(0);
@@ -1253,7 +1263,7 @@ fn timespec_ns(addr: u64) -> Option<u64> {
         return None;
     }
     let seconds = user_read_u64(addr)?;
-    let nanos = user_read_u64(addr + 8)?;
+    let nanos = user_read_u64(addr.wrapping_add(8))?;
     Some(seconds.saturating_mul(1_000_000_000).saturating_add(nanos))
 }
 
@@ -1269,7 +1279,7 @@ fn ecrit_reste(remain: u64, reste_ns: Option<u64>) -> i64 {
     let ns = reste_ns.unwrap_or(0);
     if remain != 0 {
         user_write(remain, &(ns / 1_000_000_000).to_le_bytes());
-        user_write(remain + 8, &(ns % 1_000_000_000).to_le_bytes());
+        user_write(remain.wrapping_add(8), &(ns % 1_000_000_000).to_le_bytes());
     }
     if reste_ns.is_some() { -errno::EINTR } else { 0 }
 }
@@ -1331,8 +1341,12 @@ fn sys_futex(args: [u64; 6]) -> i64 {
     const FUTEX_REQUEUE: u32 = 3;
     const FUTEX_CMP_REQUEUE: u32 = 4;
     const FUTEX_WAKE_OP: u32 = 5;
+    const FUTEX_LOCK_PI: u32 = 6;
+    const FUTEX_UNLOCK_PI: u32 = 7;
+    const FUTEX_TRYLOCK_PI: u32 = 8;
     const FUTEX_WAIT_BITSET: u32 = 9;
     const FUTEX_WAKE_BITSET: u32 = 10;
+    const FUTEX_LOCK_PI2: u32 = 13;
     const FUTEX_PRIVATE_FLAG: u32 = 128;
     const FUTEX_CLOCK_REALTIME: u32 = 256;
 
@@ -1372,6 +1386,18 @@ fn sys_futex(args: [u64; 6]) -> i64 {
                 -errno::ETIMEDOUT
             }
         }
+        // `LOCK_PI` date toujours sur l'heure du jour, `LOCK_PI2` selon le drapeau.
+        FUTEX_LOCK_PI | FUTEX_LOCK_PI2 => {
+            let murale = operation == FUTEX_LOCK_PI || raw_operation & FUTEX_CLOCK_REALTIME != 0;
+            let echeance = timespec_ms(args[3]).map(|ms| if murale {
+                crate::kernel::timer::monotonic_ms().saturating_add(ms.saturating_sub(realtime_ms()))
+            } else {
+                ms
+            });
+            robuste::prend_pi(uaddr, echeance, false)
+        }
+        FUTEX_TRYLOCK_PI => robuste::prend_pi(uaddr, None, true),
+        FUTEX_UNLOCK_PI => robuste::rend_pi(uaddr),
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
             // BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1
@@ -1437,6 +1463,13 @@ fn sys_futex(args: [u64; 6]) -> i64 {
 }
 
 /// `arch_prctl` : c'est ainsi que la libc installe le TLS (`%fs`).
+/// Une base FS ou GS choisie par un programme : zero ou son propre espace. Une
+/// adresse non canonique fait fauter l'instruction qui la pose, dans le noyau :
+/// un seul appel arretait la machine.
+fn base_de_fil_permise(addr: u64) -> bool {
+    addr == 0 || crate::kernel::vmm::is_user_range(addr, 1)
+}
+
 fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
     const ARCH_SET_GS: i32 = 0x1001;
     const ARCH_SET_FS: i32 = 0x1002;
@@ -1444,6 +1477,9 @@ fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
     const ARCH_GET_GS: i32 = 0x1004;
     match code {
         ARCH_SET_FS => {
+            if !base_de_fil_permise(addr) {
+                return -errno::EPERM;
+            }
             usermode::set_fs_base(addr);
             task::current_exclusif().fs_base = addr;
             0
@@ -1453,7 +1489,7 @@ fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
         }
         ARCH_SET_GS => {
             // Jamais une adresse du noyau : voir `pose_gs_programme`.
-            if addr != 0 && !crate::kernel::vmm::is_user_range(addr, 1) {
+            if !base_de_fil_permise(addr) {
                 return -errno::EPERM;
             }
             // Le fil d'abord : une commutation entre les deux le repose.
@@ -1502,7 +1538,7 @@ fn proc_clone3(args: [u64; 6], frame: &TrapFrame) -> i64 {
         return -errno::EINVAL;
     }
 
-    let lire = |decalage: u64| -> Option<u64> { user_read_u64(adresse + decalage) };
+    let lire = |decalage: u64| -> Option<u64> { user_read_u64(adresse.wrapping_add(decalage)) };
 
     let (flags, child_tid, parent_tid, pile, taille_pile, tls) = match (
         lire(0), lire(16), lire(24), lire(40), lire(48), lire(56),
@@ -1512,7 +1548,7 @@ fn proc_clone3(args: [u64; 6], frame: &TrapFrame) -> i64 {
     };
 
     // `clone` attend le sommet de pile ; `clone3` donne la base et la taille.
-    let sommet = if pile != 0 { pile + taille_pile } else { 0 };
+    let sommet = if pile != 0 { pile.wrapping_add(taille_pile) } else { 0 };
 
     proc_clone([flags, sommet, parent_tid, child_tid, tls, 0], frame)
 }
@@ -1532,6 +1568,10 @@ fn proc_clone(args: [u64; 6], frame: &TrapFrame) -> i64 {
     let parent_tid = args[2];
     let child_tid = args[3];
     let tls = args[4];
+
+    if flags & CLONE_SETTLS != 0 && !base_de_fil_permise(tls) {
+        return -errno::EPERM;
+    }
 
     if flags & CLONE_THREAD == 0 {
         // Sans `CLONE_THREAD`, ce n'est pas un fil : c'est un nouveau
@@ -1682,22 +1722,27 @@ fn sys_sysinfo(addr: u64) -> i64 {
 /// `getrlimit` / `prlimit64`.
 /// `getrlimit` / `setrlimit` / `prlimit64`.
 ///
-/// Un seul quota est reellement applique : `RLIMIT_AS`. Ce n'est pas de la
-/// paresse mais un choix — c'est le seul qui change quelque chose au projet de
-/// processus separes. Un renderer qui fuit sans plafond emporte la machine, et
+/// Deux quotas sont reellement appliques : `RLIMIT_AS` et `RLIMIT_NOFILE`. Un renderer qui fuit sans plafond emporte la machine, et
 /// l'isolation des pannes ne vaut plus rien ; avec un plafond, sa `mmap` echoue
 /// proprement et le processus meurt seul. Les autres ressources continuent de
 /// se declarer illimitees, ce qui est la verite.
-fn sys_prlimit(args: [u64; 6]) -> i64 {
+fn sys_prlimit(pid: u32, resource: u64, new: u64, old: u64) -> i64 {
     const RLIMIT_STACK: u64 = 3;
     const RLIMIT_NOFILE: u64 = 7;
     const RLIMIT_AS: u64 = 9;
     const RLIM_INFINITY: u64 = u64::MAX;
-    // prlimit64(pid, resource, new, old) et getrlimit(resource, old).
-    let (resource, new, old) = if args[3] != 0 || args[2] != 0 {
-        (args[1], args[2], args[3])
-    } else {
-        (args[0], 0, args[1])
+    // Seulement pour soi : regler les quotas d'un autre n'est pas fourni.
+    if pid != 0 && pid != task::current_process().pid {
+        return -errno::EPERM;
+    }
+    // Lues d'abord : `new` et `old` peuvent etre la meme adresse.
+    let demande = match new {
+        0 => None,
+        _ => match (user_read_u64(new), user_read_u64(new + 8)) {
+            (Some(soft), Some(hard)) if soft <= hard => Some((soft, hard)),
+            (Some(_), Some(_)) => return -errno::EINVAL,
+            _ => return -errno::EFAULT,
+        },
     };
 
     // L'ancienne valeur se lit **avant** d'installer la nouvelle : c'est ce que
@@ -1706,7 +1751,10 @@ fn sys_prlimit(args: [u64; 6]) -> i64 {
     if old != 0 {
         let (soft, hard) = match resource {
             RLIMIT_STACK => (crate::kernel::vmm::USER_STACK_SIZE, crate::kernel::vmm::USER_STACK_SIZE),
-            RLIMIT_NOFILE => (1024, 1024),
+            RLIMIT_NOFILE => {
+                let (soft, hard) = task::current_process().files.lock().limites();
+                (soft as u64, hard as u64)
+            }
             RLIMIT_AS => {
                 let limite = task::current_process().mm.lock().limite_as;
                 let valeur = if limite == 0 { RLIM_INFINITY } else { limite };
@@ -1715,14 +1763,16 @@ fn sys_prlimit(args: [u64; 6]) -> i64 {
             _ => (RLIM_INFINITY, RLIM_INFINITY),
         };
         user_write(old, &soft.to_le_bytes());
-        user_write(old + 8, &hard.to_le_bytes());
+        user_write(old.wrapping_add(8), &hard.to_le_bytes());
     }
 
-    if new != 0 && resource == RLIMIT_AS {
-        let soft = match user_read_u64(new) {
-            Some(valeur) => valeur,
-            None => return -errno::EFAULT,
-        };
+    let Some((soft, hard)) = demande else { return 0 };
+    if resource == RLIMIT_NOFILE
+        && !task::current_process().files.lock().change_limites(soft as usize, hard as usize)
+    {
+        return -errno::EPERM;
+    }
+    if resource == RLIMIT_AS {
         // 0 en interne veut dire « pas de plafond » ; c'est ce que represente
         // `RLIM_INFINITY` cote utilisateur.
         task::current_process().mm.lock().limite_as =

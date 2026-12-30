@@ -242,7 +242,7 @@ pub fn survol_menu_change(menu: Rect, avant: Option<usize>, apres: Option<usize>
 ///   meme rectangle, il n'y en a donc qu'un a annoncer.
 pub fn menu_bascule(menu: Rect, barre_taches: Rect) -> Rects {
     let mut rects = Rects::vide();
-    rects.pousse(disposition::empreinte_fenetre_peinte(menu), Cible::Menu);
+    rects.pousse(disposition::empreinte_verre(menu), Cible::Menu);
     // Le bouton Demarrer change de couleur avec l'ouverture du menu : c'est la
     // BARRE DES TACHES qui est repeinte, et la trace doit le dire.
     rects.pousse(barre_taches, Cible::BarreTaches);
@@ -316,11 +316,10 @@ pub fn fenetre_ajoutee_ou_retiree(
 ///
 /// * QUEL ETAT : le temps. Personne ne l'annonce ; c'est la seule animation
 ///   permanente du bureau, et la raison d'etre de `PERIODE_HORLOGE_MS`.
-/// * QUELS PIXELS : la barre du HAUT, et elle seule. Rien dans celle du bas ne
-///   change avec le temps.
+/// * QUELS PIXELS : la bande du bas, ou vivent les ilots.
 /// * QUI INVALIDE L'ANCIEN et LE NOUVEAU : ici. Les deux sont au meme endroit.
-pub fn tic_horloge(largeur: u32) -> Rects {
+pub fn tic_horloge(largeur: u32, hauteur: u32) -> Rects {
     let mut rects = Rects::vide();
-    rects.pousse(disposition::barre_haute(largeur), Cible::BarreHaute);
+    rects.pousse(disposition::ilots(largeur, hauteur), Cible::BarreHaute);
     rects
 }

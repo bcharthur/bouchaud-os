@@ -1,4 +1,7 @@
-//! Le decoupage d'une ligne en mots, pur (`tools/shell/test_mots.rs`).
+//! Le decoupage d'une ligne, pur (`tools/shell/test_mots.rs`) : operateurs,
+//! developpement des variables, mots.
+
+use alloc::{string::String, vec::Vec};
 
 fn blanc(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\r' | b'\n') }
 
@@ -36,6 +39,33 @@ pub fn tokenize<'a>(line: &'a str, out: &mut [&'a str; 12]) -> usize {
     count
 }
 
+/// Tous les mots : les arguments d'un programme n'ont pas de limite de nombre.
+pub fn mots(line: &str) -> Vec<&str> {
+    let (mut i, mut v) = (passe_les_blancs(line, 0), Vec::new());
+    while i < line.len() {
+        let (m, fin) = mot(line, i);
+        v.push(m);
+        i = passe_les_blancs(line, fin);
+    }
+    v
+}
+
+/// Le texte de `echo` : le reste apres `n` mots, sans les guillemets qui entourent
+/// un mot. Les espaces entre les mots restent tels quels.
+pub fn texte(line: &str, n: usize) -> String {
+    let reste = remainder_after_tokens(line, n);
+    let (mut s, mut i) = (String::with_capacity(reste.len()), 0);
+    while i < reste.len() {
+        let debut = passe_les_blancs(reste, i);
+        s.push_str(&reste[i..debut]);
+        if debut >= reste.len() { break; }
+        let (m, fin) = mot(reste, debut);
+        s.push_str(m);
+        i = fin;
+    }
+    s
+}
+
 /// Le reste de la ligne apres `n` mots (pour `echo`, `write`, ...).
 pub fn remainder_after_tokens(line: &str, n: usize) -> &str {
     let mut i = passe_les_blancs(line, 0);
@@ -44,4 +74,67 @@ pub fn remainder_after_tokens(line: &str, n: usize) -> &str {
         i = passe_les_blancs(line, mot(line, i).1);
     }
     line[i..].trim_end_matches(|c: char| c.is_ascii() && blanc(c as u8))
+}
+
+// BOUCHAUD_SHELL_GUILLEMETS_V1 -- `;`, `|`, `&&`, `>` et `$` etaient cherches
+// octet par octet, guillemets compris : `echo "a; reboot"` redemarrait la
+// machine, et `python3 -c "import os; print(1)"` etait coupe en deux.
+
+/// Ce qui protege un octet de la ligne.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Protection { Aucune, Double, Simple }
+
+fn operateur(b: u8) -> bool { matches!(b, b';' | b'|' | b'&' | b'>' | b'<') }
+
+/// Chaque octet de la ligne avec sa position et sa protection. La meme regle que
+/// `mot` : un guillemet n'en est un qu'en tete de mot (ou apres `=`), et si un
+/// guillemet pareil termine un mot plus loin. `l'heure` et `c'est` n'en sont pas.
+pub fn octets(ligne: &str) -> impl Iterator<Item = (usize, u8, Protection)> + '_ {
+    let o = ligne.as_bytes();
+    let (mut fin, mut etat) = (0usize, Protection::Aucune);
+    o.iter().enumerate().map(move |(i, &b)| {
+        if i >= fin { etat = Protection::Aucune; }
+        if etat == Protection::Aucune && matches!(b, b'\'' | b'"')
+            && (i == 0 || blanc(o[i - 1]) || operateur(o[i - 1]) || o[i - 1] == b'=') {
+            let ferme = (i + 1..o.len())
+                .find(|&j| o[j] == b && o.get(j + 1).map_or(true, |&c| blanc(c) || operateur(c)));
+            if let Some(j) = ferme {
+                fin = j + 1;
+                etat = if b == b'"' { Protection::Double } else { Protection::Simple };
+            }
+        }
+        (i, b, etat)
+    })
+}
+
+/// La premiere position, a partir de `debut`, d'un octet voulu hors guillemets.
+pub fn hors_guillemets(ligne: &str, debut: usize, voulu: impl Fn(u8) -> bool) -> Option<usize> {
+    octets(ligne).find(|&(i, b, p)| i >= debut && p == Protection::Aucune && voulu(b)).map(|(i, _, _)| i)
+}
+
+/// Developpe `$?`, `$NOM` et `${NOM}`, sauf entre guillemets simples.
+pub fn developpe(ligne: &str, statut: i32, valeur: impl Fn(&str) -> Option<String>) -> String {
+    let o = ligne.as_bytes();
+    let mut sortie = String::with_capacity(ligne.len());
+    let (mut copie, mut saute) = (0usize, 0usize);
+    for (i, b, protection) in octets(ligne) {
+        if i < saute || b != b'$' || protection == Protection::Simple { continue; }
+        let (texte, fin) = match o.get(i + 1) {
+            Some(b'?') => (Some(alloc::format!("{}", statut)), i + 2),
+            Some(b'{') => match o[i + 2..].iter().position(|&c| c == b'}') {
+                Some(n) => (valeur(&ligne[i + 2..i + 2 + n]), i + 3 + n),
+                None => continue,
+            },
+            _ => {
+                let n = o[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+                if n == 0 { continue; }
+                (valeur(&ligne[i + 1..i + 1 + n]), i + 1 + n)
+            }
+        };
+        sortie.push_str(&ligne[copie..i]);
+        sortie.push_str(texte.as_deref().unwrap_or(""));
+        (copie, saute) = (fin, fin);
+    }
+    sortie.push_str(&ligne[copie..]);
+    sortie
 }

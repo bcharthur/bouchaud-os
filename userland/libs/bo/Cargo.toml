@@ -1,0 +1,10 @@
+[package]
+name = "bo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BOUCHAUD_BO_V1 : la bibliotheque des applications natives de Bouchaud OS en Rust"
+
+[lib]
+name = "bo"
+path = "src/lib.rs"

@@ -23,9 +23,9 @@ if 'let mut mm = process.mm.lock();' not in cle or 'let translated = {' not in c
 
 signal = (root/'src/kernel/sync/wait_source/signal.rs').read_text(encoding='utf-8')
 wake = (root/'src/kernel/sync/wait_word/reveil.rs').read_text(encoding='utf-8')
-if 'pub fn signal_one(&self) -> bool' not in signal:
- print('V13 contract missing: WaitSource::signal_one'); sys.exit(4)
-if 'entry.wait.signal_one()' not in wake:
+if 'pub fn signal_plusieurs(&self, limite: usize) -> usize' not in signal:
+ print('V13 contract missing: WaitSource::signal_plusieurs'); sys.exit(4)
+if 'entry.wait.signal_plusieurs(count as usize)' not in wake:
  print('V13 contract missing: wait_word targeted wake'); sys.exit(5)
 
 print('V13.1 structure + compile contracts: OK')

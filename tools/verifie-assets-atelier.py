@@ -35,7 +35,9 @@ def etat_disque() -> dict:
     fichiers = {p.relative_to(RACINE).as_posix(): lit(p) for p in SORTIE.rglob("*")
                 if p.is_file() and p.name != "MANIFEST.json"}
     lucide = {p.name: p.read_text(encoding="utf-8") for p in (SOURCES / "lucide").glob("*.svg")}
-    code = "\n".join(p.read_text(encoding="utf-8") for p in (RACINE / "src/gui").rglob("*.rs"))
+    # Le bureau, et Fichiers, qui embarque ses icones dans l'anneau 3.
+    code = "\n".join(p.read_text(encoding="utf-8") for p in [*(RACINE / "src/gui").rglob("*.rs"),
+                                                             RACINE / "userland/apps/fichiers/src/vue.rs"])
     return {
         "manifeste": json.loads((SORTIE / "MANIFEST.json").read_text(encoding="utf-8")),
         "fichiers": fichiers,
@@ -89,6 +91,9 @@ def verifie(t: dict) -> list:
         for taille in ("20", "48"):
             if f"src/assets/atelier/fichiers/{nom}-{taille}.png" not in entrees:
                 f.append(f"icone de fichier {nom}-{taille} : hors manifeste")
+    for nom in re.findall(r'symbole!\("([a-z-]+)"\)', t["code"]):
+        if f"src/assets/atelier/symboles/{nom}-16.png" not in entrees:
+            f.append(f"symbole {nom}-16 : hors manifeste")
     # 5
     if len(t["lucide"]) > LUCIDE_MAX:
         f.append(f"Lucide : {len(t['lucide'])} glyphes versionnes (> {LUCIDE_MAX}) -- seulement le sous-ensemble utilise")
@@ -118,6 +123,7 @@ def main() -> int:
         ("attribution du fond retiree", lambda x: x.__setitem__("attributions", x["attributions"].replace("Risto Saukonp", "X"))),
         ("include hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\ninclude_bytes!("../../assets/atelier/fond/autre.png")')),
         ("icone de fichier hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\ntype_fichier!("inconnu")')),
+        ("symbole hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\nsymbole!("inconnu")')),
     ]
     for nom, muter in mutations:
         m = json.loads(json.dumps({k: v for k, v in t.items() if k != "fichiers"}))

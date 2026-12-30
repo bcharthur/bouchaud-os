@@ -33,6 +33,8 @@ pub struct Palette {
     pub encre_tenue: u32,
     /// Teinte du verre (barre, dock, menu, centre).
     pub verre: u32,
+    /// La meme, au bas d'une plaque.
+    pub verre_bas: u32,
     /// Opacite du verre de la barre du haut.
     pub verre_barre: u8,
     /// Opacite du verre du dock.
@@ -66,6 +68,8 @@ pub struct Palette {
     pub survol_opacite: u8,
     /// Accent Atelier.
     pub accent: u32,
+    /// Texte et symboles poses sur l'accent.
+    pub sur_accent: u32,
     /// Fermeture survolee, Eteindre.
     pub danger: u32,
     /// Ombres : teinte et opacites maximales au contact.
@@ -86,16 +90,17 @@ pub const CLAIRE: Palette = Palette {
     encre: 0x1d1d1f,
     encre_douce: 0x55555a,
     encre_tenue: 0x8e8e93,
-    verre: 0xf6f6f8,
+    verre: 0xf4f3f8,
+    verre_bas: 0xeae8f2,
     verre_barre: 0xa8,
-    verre_dock: 0x9c,
-    verre_panneau: 0xd8,
+    verre_dock: 0xb0,
+    verre_panneau: 0xc4,
     lisere: 0xffffff,
     lisere_opacite: 0xe0,
     filet: 0x000000,
     filet_opacite: 0x1e,
     carte: 0xffffff,
-    carte_opacite: 0xb0,
+    carte_opacite: 0x90,
     titre_actif: 0xececee,
     titre_inactif: 0xf6f6f7,
     bordure_fenetre: 0xc6c6ca,
@@ -106,7 +111,8 @@ pub const CLAIRE: Palette = Palette {
     pastille: 0xd1d1d6,
     survol: 0x000000,
     survol_opacite: 0x16,
-    accent: 0x007aff,
+    accent: 0x7a5af0,
+    sur_accent: 0xffffff,
     danger: 0xe5484d,
     ombre: 0x000000,
     ombre_active: 0x3a,
@@ -123,16 +129,17 @@ pub const SOMBRE: Palette = Palette {
     encre: 0xf5f5f7,
     encre_douce: 0xb4b4ba,
     encre_tenue: 0x7c7c82,
-    verre: 0x1c1c1f,
+    verre: 0x12121a,
+    verre_bas: 0x0d0d14,
     verre_barre: 0xa4,
-    verre_dock: 0x4d,
-    verre_panneau: 0xd8,
+    verre_dock: 0x8c,
+    verre_panneau: 0xb4,
     lisere: 0xffffff,
     lisere_opacite: 0x30,
     filet: 0x000000,
     filet_opacite: 0x60,
-    carte: 0x323235,
-    carte_opacite: 0xc8,
+    carte: 0x3a3a48,
+    carte_opacite: 0x9c,
     titre_actif: 0x2c2c2e,
     titre_inactif: 0x242426,
     bordure_fenetre: 0x48484b,
@@ -143,7 +150,8 @@ pub const SOMBRE: Palette = Palette {
     pastille: 0x4a4a4d,
     survol: 0xffffff,
     survol_opacite: 0x1a,
-    accent: 0x0a84ff,
+    accent: 0x8c7bff,
+    sur_accent: 0x101014,
     danger: 0xf2555a,
     ombre: 0x000000,
     ombre_active: 0x6a,
@@ -162,7 +170,8 @@ pub const FEU_VERT: u32 = 0x28c840;
 /// Le signe qui apparait dans la pastille survolee.
 pub const FEU_SIGNE: u32 = 0x3a1a12;
 
-/// La palette d'une apparence.
+/// La palette d'une apparence avant que le fond d'ecran n'ait donne son accent
+/// (`couleur::palette`), et celle d'un fond gris.
 pub const fn de(apparence: Apparence) -> &'static Palette {
     match apparence {
         Apparence::Claire => &CLAIRE,

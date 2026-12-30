@@ -5,6 +5,7 @@
 #
 #   tools/ci/run_futex_reveil.sh BOOTIMAGE [TOURS] [SMP]
 #
+# ACCEL=kvm : plus vite, et plus pres d'une vraie course entre coeurs.
 # Code 0 si FUTEX_REVEIL_OK sans faute noyau.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -28,7 +29,7 @@ set +e
 timeout 600 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" \
   -drive format=raw,file="$T/probe.img" \
-  -m 2048 -smp "$SMP" -accel tcg -cpu max -display none -no-reboot \
+  -m 2048 -smp "$SMP" -accel "${ACCEL:-tcg}" -cpu max -display none -no-reboot \
   -netdev user,id=net0 -device e1000,netdev=net0 \
   -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
   -serial file:"$T/serie.log"

@@ -101,7 +101,7 @@ static void interrupteur(int cx, int y, const struct appli *a, int p)
     const struct at_toile *t = cg_toile();
     int x = cx - 21, allume = a->etat[p] == PERMISE;
     at_pave(t, x, y, 42, 22, 11, allume ? AT_SUCCES : AT_VOILE, allume ? 255 : 46);
-    at_pave(t, allume ? x + 22 : x + 2, y + 2, 18, 18, 9, allume ? 0xffffff : a->etat[p] == REFUSEE ? AT_DANGER : AT_TENUE, 255);
+    at_pave(t, allume ? x + 22 : x + 2, y + 2, 18, 18, 9, allume ? AT_SUR_ACCENT : a->etat[p] == REFUSEE ? AT_DANGER : AT_TENUE, 255);
 }
 
 static void nom_court(int x, int y, const char *s, int xmax) { at_ecrit_court(cg_toile(), &cg_p14, x, y, s, AT_ENCRE, 1, xmax); }

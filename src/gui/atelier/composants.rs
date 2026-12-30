@@ -94,7 +94,7 @@ pub fn bouton(x: usize, y: usize, l: usize, h: usize, s: &str, style: Style) {
     let p = reglages::palette();
     let r = rect(x, y, l, h);
     let encre = match style {
-        Style::Principal => { matiere::pave(r, RAYON, p.accent, 255); 0xffffff }
+        Style::Principal => { matiere::pave(r, RAYON, p.accent, 255); p.sur_accent }
         Style::Destructif => { matiere::pave(r, RAYON, p.danger, 46); p.danger }
         Style::Normal => { matiere::pave(r, RAYON, p.survol, 28); p.encre }
         Style::Inactif => { matiere::pave(r, RAYON, p.survol, 12); p.encre_tenue }

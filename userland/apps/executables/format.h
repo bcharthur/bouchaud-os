@@ -18,7 +18,9 @@ enum fmt_genre {
     FMT_ABIME,
 };
 enum fmt_libc { FMT_STATIQUE, FMT_MUSL, FMT_GLIBC, FMT_LIBC_INCONNUE };
-struct format { enum fmt_genre genre; enum fmt_libc libc; char interprete[64]; int console; };
+/* `loin`, `loin_l` : ou lire l'interprete quand il est hors des octets examines
+ * (`patchelf` le pose a la fin du fichier) ; puis `fmt_interprete`. */
+struct format { enum fmt_genre genre; enum fmt_libc libc; char interprete[64]; int console; uint64_t loin; uint32_t loin_l; };
 
 static inline uint64_t fmt_lit(const uint8_t *d, size_t o, int octets)
 {
@@ -27,14 +29,24 @@ static inline uint64_t fmt_lit(const uint8_t *d, size_t o, int octets)
     return v;
 }
 
+/* `s` : les `l` octets de l'interprete. Faux : illisible, le fichier est abime. */
+static inline int fmt_interprete(struct format *f, const uint8_t *s, size_t l)
+{
+    if (!l || l > sizeof f->interprete || s[l - 1]) { f->genre = FMT_ABIME; return 0; }
+    memcpy(f->interprete, s, l);
+    f->libc = strstr(f->interprete, "/ld-musl-x86_64") ? FMT_MUSL : strstr(f->interprete, "/ld-linux-x86-64") ? FMT_GLIBC : FMT_LIBC_INCONNUE;
+    f->loin_l = 0;
+    return 1;
+}
+
 static inline struct format fmt_elf(const uint8_t *d, size_t n, uint64_t taille)
 {
-    struct format f = { FMT_ABIME, FMT_STATIQUE, "", 0 };
+    struct format f = { FMT_ABIME, FMT_STATIQUE, "", 0, 0, 0 };
     if (n < 64) return f;
     if (d[4] != 2 || d[5] != 1 || fmt_lit(d, 18, 2) != 62) { f.genre = FMT_AUTRE_MACHINE; return f; }
     uint64_t type = fmt_lit(d, 16, 2), debut = fmt_lit(d, 32, 8), pas = fmt_lit(d, 54, 2), nb = fmt_lit(d, 56, 2);
     if ((type != 2 && type != 3) || pas != 56 || !nb || nb > 128 || debut > n || nb * pas > n - debut) return f;
-    int dynamique = 0;
+    int dynamique = 0, interprete = 0;
     for (uint64_t i = 0; i < nb; i++) {
         size_t p = debut + i * pas;
         uint32_t genre = fmt_lit(d, p, 4);
@@ -42,20 +54,20 @@ static inline struct format fmt_elf(const uint8_t *d, size_t n, uint64_t taille)
         if (o > taille || l > taille - o) return f;      /* telechargement coupe */
         if (genre == 2) dynamique = 1;
         if (genre != 3) continue;
-        if (!l || l > sizeof f.interprete || o > n || l > n - o || d[o + l - 1]) return f;
-        memcpy(f.interprete, d + o, l);
+        interprete = 1;
+        if (!l || l > sizeof f.interprete) return f;
+        if (o > n || l > n - o) { f.loin = o; f.loin_l = (uint32_t)l; f.libc = FMT_LIBC_INCONNUE; }
+        else if (!fmt_interprete(&f, d + o, l)) return f;
     }
-    if (f.interprete[0])
-        f.libc = strstr(f.interprete, "/ld-musl-x86_64") ? FMT_MUSL : strstr(f.interprete, "/ld-linux-x86-64") ? FMT_GLIBC : FMT_LIBC_INCONNUE;
     /* Une bibliotheque n'a ni interprete ni point d'entree. */
-    if (type == 3 && dynamique && !f.interprete[0] && !fmt_lit(d, 24, 8)) f.genre = FMT_BIBLIOTHEQUE;
+    if (type == 3 && dynamique && !interprete && !fmt_lit(d, 24, 8)) f.genre = FMT_BIBLIOTHEQUE;
     else f.genre = d[8] == 'A' && d[9] == 'I' && (d[10] == 1 || d[10] == 2) ? FMT_APPIMAGE : FMT_LINUX;
     return f;
 }
 
 static inline struct format fmt_pe(const uint8_t *d, size_t n, uint64_t taille)
 {
-    struct format f = { FMT_ABIME, FMT_STATIQUE, "", 0 };
+    struct format f = { FMT_ABIME, FMT_STATIQUE, "", 0, 0, 0 };
     if (n < 64) return f;
     uint64_t p = fmt_lit(d, 60, 4);
     if (p > n || n - p < 24 + 72 || memcmp(d + p, "PE\0\0", 4)) return f;
@@ -77,7 +89,7 @@ static inline struct format fmt_pe(const uint8_t *d, size_t n, uint64_t taille)
 /* `d` : les `n` premiers octets du fichier ; `taille` : sa taille entiere. */
 static inline struct format fmt_reconnait(const uint8_t *d, size_t n, uint64_t taille)
 {
-    struct format f = { FMT_INCONNU, FMT_STATIQUE, "", 0 };
+    struct format f = { FMT_INCONNU, FMT_STATIQUE, "", 0, 0, 0 };
     if (n > taille) n = taille;
     if (n >= 4 && !memcmp(d, "\177ELF", 4)) return fmt_elf(d, n, taille);
     if (n >= 2 && !memcmp(d, "MZ", 2)) return fmt_pe(d, n, taille);

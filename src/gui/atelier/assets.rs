@@ -32,7 +32,7 @@ pub const SYMBOLE_ETHERNET_16: &[u8] =
 pub const SYMBOLE_ETHERNET_18: &[u8] =
     include_bytes!("../../assets/atelier/symboles/ethernet-port-18.png");
 pub const SYMBOLE_DEBRANCHE_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/unplug-16.png");
+    include_bytes!("../../assets/atelier/symboles/fluent-plug_disconnected-16.png");
 pub const SYMBOLE_DEBRANCHE_18: &[u8] =
     include_bytes!("../../assets/atelier/symboles/unplug-18.png");
 pub const SYMBOLE_ALERTE_16: &[u8] =
@@ -41,63 +41,55 @@ pub const SYMBOLE_ALERTE_18: &[u8] =
     include_bytes!("../../assets/atelier/symboles/circle-alert-18.png");
 /// Ouvre le centre de controle.
 pub const SYMBOLE_REGLAGES_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/sliders-horizontal-16.png");
+    include_bytes!("../../assets/atelier/symboles/fluent-options-16.png");
 pub const SYMBOLE_ETEINDRE_18: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/power-18.png");
+    include_bytes!("../../assets/atelier/symboles/fluent-power-18.png");
 pub const SYMBOLE_REDEMARRER_18: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/rotate-ccw-18.png");
+    include_bytes!("../../assets/atelier/symboles/fluent-arrow_counterclockwise-18.png");
 pub const SYMBOLE_QUITTER_18: &[u8] =
     include_bytes!("../../assets/atelier/symboles/log-out-18.png");
 pub const SYMBOLE_DIAGNOSTIC_18: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/activity-18.png");
-pub const SYMBOLE_ECRAN_18: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/monitor-18.png");
-
-/// Fichiers Atelier (increment D) : glyphes 16 px de la barre laterale, de la
-/// navigation et du menu contextuel (masques teintables).
-pub const SYMBOLE_ACCUEIL_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/house-16.png");
-pub const SYMBOLE_DOCUMENTS_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/file-text-16.png");
-pub const SYMBOLE_IMAGES_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/image-16.png");
-pub const SYMBOLE_TELECHARGEMENTS_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/download-16.png");
-pub const SYMBOLE_RACINE_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/hard-drive-16.png");
-pub const SYMBOLE_DOSSIER_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/folder-16.png");
-pub const SYMBOLE_GRILLE_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/layout-grid-16.png");
-pub const SYMBOLE_LISTE_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/list-16.png");
-pub const SYMBOLE_PRECEDENT_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/chevron-left-16.png");
+    include_bytes!("../../assets/atelier/symboles/fluent-pulse-18.png");
 pub const SYMBOLE_SUIVANT_16: &[u8] =
     include_bytes!("../../assets/atelier/symboles/chevron-right-16.png");
-pub const SYMBOLE_PARENT_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/arrow-up-16.png");
-pub const SYMBOLE_COPIER_16: &[u8] =
-    include_bytes!("../../assets/atelier/symboles/copy-16.png");
-
-/// Icones de types de fichiers : 48 px (grille, page + badge) et 20 px (liste,
-/// glyphe colore). Index : `fichiers::Genre as usize`.
-macro_rules! type_fichier {
-    ($nom:literal) => {
-        [include_bytes!(concat!("../../assets/atelier/fichiers/", $nom, "-20.png")) as &[u8],
-         include_bytes!(concat!("../../assets/atelier/fichiers/", $nom, "-48.png")) as &[u8]]
-    };
-}
-pub const TYPES_FICHIERS: [[&[u8]; 2]; 8] = [
-    type_fichier!("dossier"),
-    type_fichier!("fichier"),
-    type_fichier!("texte"),
-    type_fichier!("image"),
-    type_fichier!("code"),
-    type_fichier!("archive"),
-    type_fichier!("executable"),
-    type_fichier!("corbeille"),
-];
+pub const SYMBOLE_ECRAN_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-desktop-18.png");
+pub const SYMBOLE_WIFI_16: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-wifi_1-16.png");
+pub const SYMBOLE_WIFI_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-wifi_1-18.png");
+pub const SYMBOLE_BLUETOOTH_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-bluetooth-18.png");
+pub const SYMBOLE_SON_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-speaker_2-18.png");
+pub const SYMBOLE_MUET_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-speaker_mute-18.png");
+pub const SYMBOLE_LUNE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-weather_moon-18.png");
+pub const SYMBOLE_SOLEIL_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-weather_sunny-18.png");
+pub const SYMBOLE_MUSIQUE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-music_note_2-18.png");
+pub const SYMBOLE_MOUVEMENT_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-sparkle-18.png");
+pub const SYMBOLE_VERIFIER_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-arrow_sync-18.png");
+pub const SYMBOLE_IMAGE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-image-18.png");
+pub const SYMBOLE_ENERGIE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-flash-18.png");
+pub const SYMBOLE_REGLAGES_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-settings-18.png");
+pub const SYMBOLE_PROCESSEUR_16: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-developer_board-16.png");
+pub const SYMBOLE_RECHERCHE_16: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-search-16.png");
+pub const SYMBOLE_RECHERCHE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-search-18.png");
+pub const SYMBOLE_CLOCHE_18: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-alert-18.png");
+pub const SYMBOLE_FERMER_16: &[u8] =
+    include_bytes!("../../assets/atelier/symboles/fluent-dismiss-16.png");
 
 /// Fond « summer 1am » (Risto Saukonpää, LGPLv3, KDE), recadre « cover ».
 pub const FOND_1280X720: &[u8] =

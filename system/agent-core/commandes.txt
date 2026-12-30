@@ -118,14 +118,8 @@ http | réseau | action | <adresse web> | Récupérer une page et l'afficher
 https | réseau | action | <adresse web> | Récupérer une page par une connexion chiffrée
 tls | réseau | lecture | [machine] | Tester une connexion chiffrée
 git | développement | action | <commande> | Gérer les versions d'un projet
-python | développement | action | <fichier.py ou -c "code"> | Exécuter du Python
-python3 | développement | action | <fichier.py ou -c "code"> | Exécuter du Python
-pip | développement | action | <install paquet, ou list> | Les bibliothèques Python
-pip3 | développement | action | <install paquet, ou list> | Les bibliothèques Python
 rustc | développement | action | <fichier.rs> | Exécuter un petit programme Rust
 cargo | développement | action | <commande> | Exécuter un petit projet Rust
-wasm | développement | action | <fichier.wasm> | Exécuter un module WebAssembly
-pybrowser | développement | action | [adresse web] | Le navigateur texte en Python
 run | développement | action | <script> | Exécuter un script du shell
 source | développement | action | <script> | Exécuter un script du shell
 echo | développement | lecture | <texte> | Afficher un texte
@@ -176,7 +170,6 @@ ordo-variante | essais | banc | [options] | Variante de l'ordonnanceur
 panic-test | essais | banc | | Arrêter volontairement le noyau
 poll-selftest | essais | banc | | Vérifier les attentes de programmes
 profil-rip | essais | banc | <on ou off> | Profil d'exécution du noyau
-python-selftest | essais | banc | | Vérifier Python
 resource-selftest | essais | banc | | Vérifier les ressources du noyau
 reveil-precis | essais | banc | [options] | Mesure des réveils
 rust-selftest | essais | banc | | Vérifier l'interpréteur Rust
@@ -195,4 +188,3 @@ tls-selftest | essais | banc | | Vérifier le chiffrement
 usbfault | essais | banc | [options] | Panne USB provoquée
 usbvolume | essais | banc | [options] | Essai de volume USB
 usermode | essais | banc | | Vérifier l'exécution des programmes
-wasm-selftest | essais | banc | | Vérifier WebAssembly

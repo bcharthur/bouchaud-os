@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [health, primitives, mm]
+        suite: [health, primitives, mm, commandes]
     steps:
       - uses: actions/checkout@v4
       - name: Dependances
@@ -73,6 +73,7 @@ jobs:
             health) tools/ci/run_system_health.sh image/bootimage-bouchaud-os.bin ;;
             primitives) tools/ci/run_os_primitives.sh image/bootimage-bouchaud-os.bin ;;
             mm) tools/ci/run_mm_ng6.sh image/bootimage-bouchaud-os.bin ;;
+            commandes) tools/ci/balaie_commandes.py --boot image/bootimage-bouchaud-os.bin ;;
           esac
       - uses: actions/upload-artifact@v4
         if: always()
@@ -86,6 +87,37 @@ jobs:
             mm-ng6.log
             mmstress.readelf.txt
             mmstress.sha256
+            target/balayage/serie-*.log
+          if-no-files-found: ignore
+
+  # BOUCHAUD_ASSAUT_APPELS_V1 : aucun programme n'arrete la machine par ses appels.
+  appels-hostiles:
+    name: nightly / appels hostiles
+    needs: kernel-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependances
+        run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 musl-tools build-essential
+      - uses: actions/download-artifact@v4
+        with:
+          name: nightly-bootimage
+          path: image
+      # Des graines nouvelles chaque nuit ; celle qui echoue est au journal et se rejoue.
+      - name: Assaut, une manche puis quatre a la fois
+        run: |
+          graine=$((GITHUB_RUN_NUMBER * 10000))
+          tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$graine" --manches 1000 --sortie assaut/un
+          tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$((graine + 5000))" --manches 2000 --ensemble 4 --sortie assaut/quatre
+          for f in fichiers cadres; do
+            tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$graine" --manches 1000 --ensemble 4 --famille "$f" --sortie "assaut/$f"
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: nightly-appels-hostiles-logs
+          path: assaut/*/serie-*.log
           if-no-files-found: ignore
 
   dns:
@@ -261,25 +293,26 @@ jobs:
   nightly-gate:
     name: nightly-gate
     if: always()
-    needs: [kernel-build, qemu-core, dns, resolve-ladybird, ladybird-smoke, windows-debt]
+    needs: [kernel-build, qemu-core, appels-hostiles, dns, resolve-ladybird, ladybird-smoke, windows-debt]
     runs-on: ubuntu-24.04
     steps:
       - name: Verdict
         env:
           KERNEL: ${{ needs.kernel-build.result }}
           CORE: ${{ needs.qemu-core.result }}
+          APPELS: ${{ needs.appels-hostiles.result }}
           DNS: ${{ needs.dns.result }}
           RESOLVE: ${{ needs.resolve-ladybird.result }}
           LADYBIRD: ${{ needs.ladybird-smoke.result }}
           WINDOWS_ASCII: ${{ needs.windows-debt.outputs.ascii }}
           WINDOWS_SYNTAX: ${{ needs.windows-debt.outputs.syntax }}
         run: |
-          printf '%-12s %s\n' kernel "$KERNEL" core "$CORE" dns "$DNS" resolve "$RESOLVE" ladybird "$LADYBIRD"
+          printf '%-12s %s\n' kernel "$KERNEL" core "$CORE" appels "$APPELS" dns "$DNS" resolve "$RESOLVE" ladybird "$LADYBIRD"
           printf '%-12s %s\n' win-ascii "$WINDOWS_ASCII" win-syntax "$WINDOWS_SYNTAX"
 
           # Aucune validation facultative ou skipped : sans artefact
           # Ladybird compatible, Nightly DOIT rester rouge (fail-closed).
-          for r in "$KERNEL" "$CORE" "$DNS" "$RESOLVE" "$LADYBIRD"; do
+          for r in "$KERNEL" "$CORE" "$APPELS" "$DNS" "$RESOLVE" "$LADYBIRD"; do
             [ "$r" = success ] || { echo "::error::Nightly invalide : resultat=$r"; exit 1; }
           done
 

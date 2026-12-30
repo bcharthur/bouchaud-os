@@ -2569,20 +2569,31 @@ pages_refus={} plus_grand_contigu={} frames_used={} frames_total={} dalles={} vi
         d.manques, d.saturations, d.sous_flux, d.surallocations,
     );
     let _ = append(KIND_FATAL, out.as_bytes(), now, crate::drivers::serial::trace_total_bytes());
+    vide_en_panique();
+}
 
-    // Le journal serie porte tout le releve de panique qui vient d'etre
-    // imprime -- sur une machine sans COM1, c'est la SEULE copie.
+/// Pose sur le support ce que la panique vient d'ajouter. Appelee deux fois :
+/// des que le lieu et le message sont connus, puis apres les releves, dont
+/// l'un peut ne jamais rendre la main. Sur une machine sans COM1, le journal
+/// serie copie ici est la SEULE trace.
+pub fn vide_en_panique() {
+    let now = now_ns();
     STOPPING.store(false, Ordering::Release);
     flush_serial(now, true);
 
-    if !crate::drivers::xhci_active::blackbox_storage_ready() {
-        return;
-    }
+    let pret = crate::drivers::xhci_active::blackbox_storage_ready();
     let echeance = now.saturating_add(BUDGET_FATAL_NS);
-    while now_ns() < echeance {
-        if !vidange(echeance).reste {
-            break;
-        }
+    let (mut poses, mut reste, mut tours) = (0u64, true, 0u32);
+    while pret && reste && now_ns() < echeance {
+        let bilan = vidange(echeance);
+        poses += bilan.poses;
+        reste = bilan.reste;
+        tours += 1;
     }
-    crate::drivers::xhci_active::blackbox_force_sync();
+    let sync = pret && crate::drivers::xhci_active::blackbox_force_sync();
+    crate::serial_println!(
+        "BOUCHAUD_BLACKBOX_PANIQUE pret={} poses={} reste={} tours={} sync={} duree_ms={}",
+        pret as u8, poses, reste as u8, tours, sync as u8,
+        now_ns().saturating_sub(now) / 1_000_000,
+    );
 }

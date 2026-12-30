@@ -4,7 +4,8 @@ Fabriqués par `tools/assets/fabrique-atelier.py`. Empreintes dans `src/assets/a
 
 | Asset | Auteur / source | Licence | Fichiers |
 |---|---|---|---|
-| Glyphes **Lucide** (sous-ensemble de 34 icônes : tuiles, barre haute, centre de contrôle, Fichiers ; liste dans `sources/lucide/`) | Lucide Icons et contributeurs, `lucide-static` 1.67.0 (npm) | **ISC** — texte dans `sources/lucide/LICENSE` ; chaque SVG garde son en-tête `@license` | `sources/lucide/*.svg`, glyphes des tuiles, `symboles/*` |
+| Glyphes **Lucide** (sous-ensemble de 34 icônes : tuiles, Fichiers ; liste dans `sources/lucide/`) | Lucide Icons et contributeurs, `lucide-static` 1.67.0 (npm) | **ISC** — texte dans `sources/lucide/LICENSE` ; chaque SVG garde son en-tête `@license` | `sources/lucide/*.svg`, glyphes des tuiles, `symboles/*` |
+| Glyphes **Fluent System Icons** (sous-ensemble de 24 icônes : îlots, réglages rapides) | Microsoft, `@fluentui/svg-icons` 1.1.348 (npm) | **MIT** — texte dans `sources/fluent/LICENSE` | `sources/fluent/*.svg`, `symboles/fluent-*` |
 | Fond **« summer 1am »** | **Risto Saukonpää**, dépôt KDE `plasma-workspace-wallpapers` (`summer_1am`, image 2560×1600) | **LGPL-3.0** (déclarée dans `sources/fond/metadata.json`) — texte dans `sources/fond/LICENSE-LGPL-3.0.txt` (+ GPL-3.0 référencée) | `sources/fond/summer_1am-2560x1600.jpg` (source), `fond/summer_1am-*.png` (recadrages « cover ») |
 | Icônes d'application, du lanceur, de la corbeille et des images | Projet Bouchaud OS, dessins vectoriels originaux écrits par `tools/assets/icones.py` | projet | `sources/apps/*.svg`, `apps/*.png`, `fichiers/{corbeille,image}-*.png` (lettrage DOOM : ligne dédiée) |
 | Fond **« Soie »** | Projet Bouchaud OS, calculé à chaque démarrage par `src/gui/atelier/soie.rs` | projet | image d'épreuve des tests : `sources/fond/soie.png` (`tools/assets/fond-soie.py`) |

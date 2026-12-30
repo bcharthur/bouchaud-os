@@ -41,6 +41,7 @@
 #define BO_GUI_CONFIGURE 0x101u
 #define BO_GUI_KEY 0x103u
 #define BO_GUI_POINTER 0x104u
+#define BO_GUI_WHEEL 0x105u
 #define BO_GUI_CLOSE 0x106u
 #define BO_GUI_ETAT_RR 0x109u
 enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS };
@@ -253,7 +254,7 @@ static struct { uint32_t x, w; const char *t; } bt[4] = { {10, 110, "Installer"}
 #define BY (vh > 78 ? vh - 78 : 0)
 enum { ABSENT, DISPONIBLE, CHARGEMENT, MONTE, FENETRE, REFUS, INTERROMPU };
 static uint32_t rr, blocs, total;
-static int premier;
+static int premier, vu = -1; /* la premiere ligne montree, le choix deja amene a la vue */
 
 /* Logiciels exterieurs fournis avec le systeme : une entree = une carte avec
  * le logo OFFICIEL de l'editeur (build.sh). `demande` part au bureau, qui
@@ -267,9 +268,9 @@ static const struct externe {
     int (*present)(void);
 } externes[] = {
 #ifdef BO_RR_LOGO
-    { "RustRover", "Environnement de developpement Rust", "x11:rustrover", logo_rustrover, rr_present },
+    { "RustRover", "Environnement de développement Rust", "x11:rustrover", logo_rustrover, rr_present },
 #else
-    { "RustRover", "Environnement de developpement Rust", "x11:rustrover", 0, rr_present },
+    { "RustRover", "Environnement de développement Rust", "x11:rustrover", 0, rr_present },
 #endif
     { "DOOM", "Jeu de tir, avec les niveaux libres Freedoom", "x11:doom", logo_doom, doom_present },
 };
@@ -301,10 +302,10 @@ static void dessine_carte(const struct externe *e, uint32_t y)
             snprintf(detail, sizeof detail, "Chargement  %u / %u blocs vérifiés", blocs, total);
             action = "En cours";
         } else if (rr == INTERROMPU) {
-            snprintf(detail, sizeof detail, "Transfert interrompu apres %u blocs", blocs);
+            snprintf(detail, sizeof detail, "Transfert interrompu après %u blocs", blocs);
             action = "Reprendre";
         } else if (rr == REFUS) {
-            snprintf(detail, sizeof detail, "Acces refuse ou volume invalide");
+            snprintf(detail, sizeof detail, "Accès refusé ou volume invalide");
             action = "Indisponible";
         } else if (rr == FENETRE) action = "Afficher";
         else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement chargé en mémoire");
@@ -329,10 +330,14 @@ static void dessine(void)
     for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
     ecrit(&p12, 12, debut() - 24, "Programmes et téléchargements", AT_DOUCE, (int)vw - 12);
     int visibles = lignes();
+    /* Un nouveau choix vient a la vue ; la molette, elle, peut s'en eloigner. */
+    if (choix != vu && visibles) {
+        if (choix < premier) premier = choix;
+        if (choix >= premier + visibles) premier = choix - visibles + 1;
+        vu = choix;
+    }
     if (premier > n - visibles) premier = n - visibles;
     if (premier < 0) premier = 0;
-    if (choix < premier) premier = choix;
-    if (visibles && choix >= premier + visibles) premier = choix - visibles + 1;
     for (int i = premier; i < n && i < premier + visibles; i++) {
         uint32_t y = debut() + (uint32_t)(i - premier) * 24;
         if (i == choix) at_choisie(&t, 8, (int)y - 2, (int)vw - 16, 22);
@@ -340,6 +345,10 @@ static void dessine(void)
         ecrit(&p14, 16, (int)y, l, AT_ENCRE, (int)vw - 150);
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
               i == choix ? AT_ENCRE : liste[i].installe ? AT_SUCCES : AT_DOUCE, (int)vw - 8);
+    }
+    if (visibles && n > visibles) {
+        int h = visibles * 24, l = h * visibles / n;
+        at_pave(&t, (int)vw - 6, debut() + (h - l) * premier / (n - visibles), 3, l, 1, AT_TENUE, 255);
     }
     if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Nautile.", AT_TENUE, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
@@ -420,7 +429,7 @@ static void prepare_opengl(void)
     static const char *const liste = "/usr/share/bouchaud/opengl.liste", *const garde = "/home/atelier/.opengl";
     static int fait;
     if (fait || access(liste, F_OK) || access("/home/atelier", W_OK)) return;
-    occupe("Préparation d'OpenGL (110 Mo la première fois)...");
+    occupe("Préparation de l'affichage 3D (125 Mo la première fois)...");
     appui("/usr/lib/dri/swrast_dri.so", serveur);
     char *f[] = { "/bin/bopkg", "fige", (char *)liste, (char *)garde, NULL };
     int rc = lance(f);
@@ -566,6 +575,7 @@ static int pompe(int lit)
             if (at_survol(x, y)) redessine = 1;
             prec = b;
         }
+        if (genre == BO_GUI_WHEEL && len >= 16) { premier -= (int32_t)get32(c + 4); redessine = 1; }
         if (genre == BO_GUI_CONFIGURE && len >= 16) {
             uint32_t w = get32(c + 4), h = get32(c + 8);
             if (w && h && w <= aw && h <= ah && (w != vw || h != vh)) { vw = w; vh = h; redessine = 1; }

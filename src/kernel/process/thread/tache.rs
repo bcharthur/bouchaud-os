@@ -106,6 +106,9 @@ pub struct Task {
     /// Voir `usermode::pose_gs_programme`.
     pub gs_base: u64,
     pub clear_child_tid: u64,
+    /// `set_robust_list` : la liste des verrous robustes tenus, dans l'espace du
+    /// programme (`abi::robuste`). Lue et ecrite par ce seul fil.
+    pub liste_robuste: u64,
     pub futex_key: EcheanceAtomique,
     pub wait_queue_key: CleAtomique,
     pub wake_deadline_ns: EcheanceAtomique,
@@ -119,7 +122,14 @@ pub struct Task {
     /// BOUCHAUD_SIGNAL_CIBLE_V1 : signaux adresses a CE fil (`tkill`,
     /// `tgkill`), bit n-1 pour le signal n. Lui seul les livre. Pose par
     /// n'importe quel fil (`fetch_or`), retire par le sien (`fetch_and`).
+    ///
+    /// Ce qu'ils disent est dans `infos_fil` ; un bit ne change que sous ce
+    /// verrou, et se lit sans lui.
     pub signaux_fil: AtomicU64,
+    pub infos_fil: SpinLock<crate::kernel::signal::FileSignaux>,
+    /// Pile de signal alternative (`sigaltstack`) : propre au fil, perdue a
+    /// l'`execve`, heritee par `fork`. Lue et ecrite par lui seul.
+    pub pile_signaux: crate::kernel::signal::PileSignaux,
     /// Attente `futex` en cours : le parking relit `signaux_fil` apres s'etre
     /// publie. Ecrit par son seul fil.
     pub attente_futex: DrapeauAtomique,

@@ -227,8 +227,7 @@ fn construit_fils(
     let nom_journal = name.clone();
     let mut child_signals = signals;
     // Les signaux en attente ne sont pas herites : ils appartenaient au parent.
-    child_signals.pending = 0;
-    child_signals.leve_ns = 0;
+    child_signals.oublie_en_attente();
 
     let child = Arc::new(Process {
         pid,
@@ -286,6 +285,11 @@ fn construit_fils(
         usermode::fs_base()
     };
     child_task.gs_base = task::current().gs_base;
+    // La pile de signal alternative suit la copie de la memoire ; un fils qui
+    // PARTAGE celle du pere (`posix_spawn`) ne doit pas y ecrire ses trames.
+    if demande.flags & CLONE_VM == 0 {
+        child_task.pile_signaux = task::current().pile_signaux;
+    }
     // `pthread_join` et `fork` de la glibc : a la mort du fils, le noyau
     // remet ce mot a zero et reveille ses attendants.
     if demande.flags & CLONE_CHILD_CLEARTID != 0 {
@@ -426,34 +430,14 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // avec (interpreteur, argument, chemin du script, arguments d'origine...).
     // Quatre niveaux au plus (un script dont l'interpreteur est un script).
     let mut scripts: Vec<String> = Vec::new();
-    for _ in 0..4 {
-        let mut tete = [0u8; 160];
-        let lu = crate::fs::backing::read_at(node, 0, &mut tete);
-        if lu < 3 || &tete[0..2] != b"#!" {
-            break;
-        }
-        let fin = tete[..lu].iter().position(|&b| b == b'\n').unwrap_or(lu);
-        let ligne = match core::str::from_utf8(&tete[2..fin]) {
-            Ok(texte) => texte.trim(),
-            Err(_) => return Err(-errno::ENOEXEC),
-        };
-        let (interp, arg) = match ligne.split_once(|c: char| c == ' ' || c == '\t') {
-            Some((i, a)) => (i, a.trim()),
-            None => (ligne, ""),
-        };
-        if interp.is_empty() {
-            return Err(-errno::ENOEXEC);
-        }
-        let mut nouveau: Vec<String> = Vec::new();
-        nouveau.push(String::from(interp));
-        if !arg.is_empty() {
-            nouveau.push(String::from(arg));
-        }
-        nouveau.push(path.clone());
-        scripts.push(path.clone());
-        nouveau.extend(argv.iter().skip(1).cloned());
+    for _ in 0..crate::kernel::exec::SCRIPTS_MAX {
+        let lu = crate::kernel::exec::script(node, &path, &argv).map_err(|_| -errno::ENOEXEC)?;
+        let Some((interp, nouveau)) = lu else { break };
         argv = nouveau;
-        path = sans_liens(interp)?;
+        scripts.push(core::mem::replace(&mut path, sans_liens(&interp)?));
+        // L'interpreteur est un programme lance comme un autre : il lui faut les
+        // memes droits (Linux verifie son bit d'execution).
+        crate::kernel::security::execution::authorize_user_path(&path).map_err(|_| -errno::EACCES)?;
         node = {
             let fs = crate::fs::ramfs::fs();
             match fs.resolve(&path, cwd) {
@@ -609,7 +593,13 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     crate::kernel::fd::ferme_hors_verrou(fermes);
     crate::kernel::security::filesystem::retire_descripteurs_secrets(&process);
     process.signals.lock().reset_for_exec();
-    task::current().signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
+    {
+        let mut fil = task::current_exclusif();
+        fil.infos_fil.lock().vide();
+        fil.signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
+        fil.pile_signaux = signal::PileSignaux::AUCUNE;
+    }
+    super::robuste::libere_verrous_robustes();
     {
         // Nouvelle image, un seul fil : le groupe est rendu.
         let mut lifecycle = process.lifecycle.lock();
@@ -971,7 +961,7 @@ pub fn sys_rt_sigprocmask(how: i32, set: u64, oldset: u64) -> i64 {
 /// Ne renvoie pas de valeur : la trame entiere est ecrasee par l'etat
 /// sauvegarde au moment de la livraison.
 pub fn sys_rt_sigreturn(frame: &mut TrapFrame) -> i64 {
-    match signal::restore(frame) {
+    match signal::restore(frame, &mut task::current_exclusif().pile_signaux) {
         Some(mask) => {
             task::current().masque_signaux.range(signal::SignalState::masque_permis(mask));
             frame.rax as i64
@@ -988,7 +978,19 @@ pub fn sys_rt_sigreturn(frame: &mut TrapFrame) -> i64 {
 /// SIGKILL poses par condamnation immediate (BOUCHAUD_SIGKILL_CALCUL_PUR_V1).
 pub static SIGKILL_IMMEDIATS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+/// Un signal qu'un programme envoie : `siginfo` dit qui, et par quel appel.
+fn de_l_appelant(signal: u32, code: i32) -> signal::InfoSignal {
+    let moi = super::processus_courant();
+    let uid = moi.metadata.lock().uid as u32;
+    signal::InfoSignal::emetteur(signal, code, moi.pid, uid)
+}
+
 pub fn send_signal(pid: u32, signal: u32) -> i64 {
+    envoie_signal(pid, de_l_appelant(signal, signal::SI_USER))
+}
+
+fn envoie_signal(pid: u32, info: signal::InfoSignal) -> i64 {
+    let signal = info.signal;
     if signal == 0 {
         // Signal 0 : simple test d'existence du processus.
         return if task::process_by_pid(pid).is_some() {
@@ -1020,7 +1022,9 @@ pub fn send_signal(pid: u32, signal: u32) -> i64 {
             0
         }
         Some(process) => {
-            process.signals.lock().raise(signal);
+            if !process.signals.lock().leve(info) {
+                return -errno::EAGAIN;
+            }
             // Un signal doit reveiller une tache endormie, sinon un `SIGTERM`
             // sur un processus bloque resterait sans effet -- y compris en
             // `poll` (BOUCHAUD_SIGNAL_INTERROMPT_POLL_V1).
@@ -1152,7 +1156,7 @@ pub fn sys_setsid() -> i64 {
 /// tout `raise` en `ESRCH`, donc `abort()`, `assert()` et tout gestionnaire
 /// declenche depuis le programme lui-meme.
 pub fn sys_tkill(tid: u32, signal: u32) -> i64 {
-    signale_fil(None, tid, signal)
+    signale_fil(None, tid, de_l_appelant(signal, signal::SI_TKILL))
 }
 
 /// `tgkill(pid, tid, sig)` : comme `tkill`, le fil devant appartenir a `pid`.
@@ -1160,22 +1164,83 @@ pub fn sys_tgkill(pid: i32, tid: i32, signal: u32) -> i64 {
     if pid <= 0 || tid <= 0 {
         return -errno::EINVAL;
     }
-    signale_fil(Some(pid as u32), tid as u32, signal)
+    signale_fil(Some(pid as u32), tid as u32, de_l_appelant(signal, signal::SI_TKILL))
 }
 
-fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> i64 {
+/// `rt_sigqueueinfo(pid, sig, info)` et `rt_tgsigqueueinfo(pid, tid, sig, info)` :
+/// comme `kill` et `tgkill`, avec la valeur que l'emetteur joint (`sigqueue`).
+pub fn sys_sigqueueinfo(pid: i32, tid: Option<i32>, signal: u32, info: u64) -> i64 {
+    if pid <= 0 || tid.is_some_and(|t| t <= 0) || signal as usize > signal::NSIG {
+        return -errno::EINVAL;
+    }
+    let Some(info) = signal::InfoSignal::lit(signal, info) else { return -errno::EFAULT };
+    // Seul le noyau, ou soi-meme, peut se dire l'auteur d'un `kill`.
+    if (info.code >= 0 || info.code == signal::SI_TKILL) && pid as u32 != super::processus_courant().pid {
+        return -errno::EPERM;
+    }
+    match tid {
+        Some(tid) => signale_fil(Some(pid as u32), tid as u32, info),
+        None => envoie_signal(pid as u32, info),
+    }
+}
+
+/// `rt_sigtimedwait(set, info, timeout)` : prend un signal de `set` sans passer
+/// par un gestionnaire (`sigwait`, `sigwaitinfo`).
+pub fn sys_sigtimedwait(set: u64, info: u64, delai: u64) -> i64 {
+    let Some(voulus) = user_read_u64(set) else { return -errno::EFAULT };
+    let voulus = signal::SignalState::masque_permis(voulus);
+    let echeance = if delai == 0 {
+        None
+    } else {
+        let (Some(s), Some(ns)) = (user_read_u64(delai), user_read_u64(delai.wrapping_add(8))) else {
+            return -errno::EFAULT;
+        };
+        if s as i64 >= 0 && ns < 1_000_000_000 {
+            let duree = s.saturating_mul(1_000_000_000).saturating_add(ns);
+            Some(crate::kernel::timer::monotonic_ns().saturating_add(duree))
+        } else {
+            return -errno::EINVAL;
+        }
+    };
+    let process = super::processus_courant();
+    loop {
+        let pris = task::prend_signal_cible(voulus).or_else(|| {
+            let mut signals = process.signals.lock();
+            signals.next_deliverable(!voulus).map(|signal| signals.retire(signal))
+        });
+        if let Some(pris) = pris {
+            if info != 0 && !user_write(info, &pris.octets()) {
+                return -errno::EFAULT;
+            }
+            return pris.signal as i64;
+        }
+        if task::condamnee_courante() || task::signal_interrompt_attente() {
+            return -errno::EINTR;
+        }
+        if echeance.is_some_and(|e| crate::kernel::timer::monotonic_ns() >= e) {
+            return -errno::EAGAIN;
+        }
+        task::yield_now();
+        task::attends_interruption();
+    }
+}
+
+fn signale_fil(pid: Option<u32>, tid: u32, info: signal::InfoSignal) -> i64 {
+    let signal = info.signal;
     if signal as usize > signal::NSIG {
         return -errno::EINVAL;
     }
     // SIGKILL tue le processus entier, quel que soit le fil vise.
     if signal == signal::SIGKILL {
         return match task::process_of_tid(tid) {
-            Some(p) if pid.map_or(true, |voulu| voulu == p.pid) => send_signal(p.pid, signal),
+            Some(p) if pid.map_or(true, |voulu| voulu == p.pid) => envoie_signal(p.pid, info),
             _ => -errno::ESRCH,
         };
     }
-    if !task::signale_fil(pid, tid, signal) {
-        return -errno::ESRCH;
+    match task::signale_fil(pid, tid, info) {
+        task::ResultatSignal::Pose => {}
+        task::ResultatSignal::Absent => return -errno::ESRCH,
+        task::ResultatSignal::FilePleine => return -errno::EAGAIN,
     }
     if signal != 0 {
         // Un `poll` entre son balayage et son parking doit le voir aussi.
@@ -1186,8 +1251,9 @@ fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> i64 {
 
 /// Livre au plus un signal en attente avant le retour en ring 3.
 ///
-/// Appele depuis le dispatch d'appel systeme, seul endroit ou la trame ring 3
-/// est a la fois accessible et modifiable.
+/// Appele en fin d'appel systeme et au retour d'une interruption qui a coupe du
+/// code utilisateur (`idt/signaux.rs`) : la trame ring 3 y est accessible et
+/// modifiable.
 pub fn deliver_pending(frame: &mut TrapFrame) {
     deliver_with_mask(frame, None);
 }
@@ -1225,20 +1291,18 @@ pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> b
         if cibles == 0 && task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
             return false;
         }
-        let (signal, action) = if cibles != 0 {
-            let signal = cibles.trailing_zeros() + 1;
-            fil.signaux_fil.fetch_and(!(1 << (signal - 1)), core::sync::atomic::Ordering::SeqCst);
-            (signal, process.signals.lock().actions[signal as usize - 1])
+        let (info, action) = if let Some(info) = task::prend_signal_cible(!blocked) {
+            (info, process.signals.lock().actions[info.signal as usize - 1])
         } else {
             let mut signals = process.signals.lock();
             match signals.next_deliverable(blocked) {
                 None => return false,
                 Some(signal) => {
-                    signals.clear(signal);
-                    (signal, signals.actions[signal as usize - 1])
+                    (signals.retire(signal), signals.actions[signal as usize - 1])
                 }
             }
         };
+        let signal = info.signal;
 
         if action.handler == SIG_IGN {
             continue;
@@ -1266,7 +1330,8 @@ pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> b
             task::exit_group_par_signal(signal as i32);
         }
 
-        if !signal::deliver(frame, signal, &action, retour.unwrap_or(blocked)) {
+        let pile = &mut task::current_exclusif().pile_signaux;
+        if !signal::deliver(frame, &info, &action, retour.unwrap_or(blocked), pile) {
             crate::serial_println!("[signal] pile utilisateur inaccessible : processus termine");
             drop(process);
             task::exit_group_par_signal(signal::SIGSEGV as i32);

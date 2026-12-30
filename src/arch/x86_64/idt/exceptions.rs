@@ -419,7 +419,7 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
     let mut adr = rsp & !7;
     let fin = adr.saturating_add(OCTETS);
     'balayage: while adr < fin {
-        let fin_page = ((adr | 0xfff) + 1).min(fin).min(adr + tampon.len() as u64);
+        let fin_page = (adr | 0xfff).saturating_add(1).min(fin).min(adr.saturating_add(tampon.len() as u64));
         let longueur = (fin_page - adr) as usize;
         if !tache.process.mm.lock().space.read(adr, &mut tampon[..longueur]) {
             break;
@@ -548,7 +548,7 @@ fn opcode_invalide(stack: InterruptStackFrame, regs: Option<&mut crate::arch::x8
     let _gs = GsGuard::enter(&stack);
     if from_user(&stack) && crate::kernel::task::in_user_task() {
         if let Some(r) = regs {
-            const ILL_ILLOPN: u64 = 2;
+            const ILL_ILLOPN: i32 = 2;
             let rip = r.rip;
             if livre_faute(r, crate::kernel::signal::SIGILL, ILL_ILLOPN, rip) {
                 crate::platform::pc::ecran_faute::sort_exception_resolue();
@@ -653,7 +653,7 @@ extern "C" fn page_fault_utilisateur(regs: &mut crate::arch::x86_64::usermode::T
 /// Livre une faute synchrone au gestionnaire du processus si un existe et n'est pas masque
 /// (comme Linux : sinon la faute est mortelle). `true` : la tache reprendra dans
 /// le gestionnaire.
-fn livre_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, signal: u32, code: u64, addr: u64) -> bool {
+fn livre_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, signal: u32, code: i32, addr: u64) -> bool {
     use crate::kernel::signal as sig;
     let process = crate::kernel::task::current_process();
     let fil = crate::kernel::task::current();
@@ -673,7 +673,8 @@ fn livre_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, signal: u32,
             );
         }
     }
-    if !sig::deliver_avec_info(regs, signal, &action, bloques, code, addr) {
+    let info = sig::InfoSignal::faute(signal, code, addr);
+    if !sig::deliver(regs, &info, &action, bloques, &mut crate::kernel::task::current_exclusif().pile_signaux) {
         return false;
     }
     let mut masque = bloques | action.mask;
@@ -780,7 +781,7 @@ fn page_fault_corps(
         // Faute fatale mais le programme a un gestionnaire SIGSEGV (JVM : detection des
         // references nulles) : on le lui livre et on reprend dans son gestionnaire.
         if let Some(r) = regs.as_deref_mut() {
-            const SEGV_MAPERR: u64 = 1;
+            const SEGV_MAPERR: i32 = 1;
             if outcome != crate::kernel::task::FaultOutcome::Retired
                 && livre_faute(r, crate::kernel::signal::SIGSEGV, SEGV_MAPERR, addr)
             {

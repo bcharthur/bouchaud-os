@@ -2,6 +2,40 @@
 
 Branche `claude/atelier-experience-20261103`, partie de `main@69e179a4` (Atomic Platform fusionnée). Rien ici ne touche à P13, à la mise à jour A/B, à l'ordonnanceur ni à la sécurité.
 
+## 0. Le bureau en îlots (BOUCHAUD_ILOTS_V1)
+
+L'interface vient de Smooth (`third_party/smooth/PROVENANCE.md`). Les sections suivantes
+racontent les étapes précédentes ; là où elles parlent d'une barre du haut, d'une photo de
+fond ou de DejaVu, celle-ci fait foi.
+
+- **Une seule rangée, en bas** : processeur, mémoire, état (réseau, date, heure), pastille
+  (application active, recherche), puis les applications. Rien n'est réservé en haut.
+  Géométrie : `ilots.rs`, `dock.rs` ; bande commune : `disposition::ilots`.
+- **Deux panneaux** : la carte des applications (`lanceur.rs`) et les réglages rapides
+  (`centre.rs`). Chacun sort de l'îlot qui l'ouvre.
+- **Verre** : fond flouté et ravivé, teinte en dégradé, liseré blanc d'un pixel qui
+  s'éteint vers le bas, ombre qui tombe de six pixels (`matiere.rs`, `ombre.rs`). Ce qu'une
+  plaque peint tient dans `disposition::empreinte_verre`.
+- **Mouvement** : des ressorts (`ressort.rs`), au plus critique en partant ; le mode réduit
+  n'en garde aucun déplacement.
+- **Couleur** : l'accent est tiré du fond d'écran, ou choisi (`couleur.rs`).
+- **Police** : Selawik. **Symboles** : Fluent.
+
+### Personnalisation (BOUCHAUD_PERSONNALISATION_V1)
+
+`/bin/personnalisation-gui` (anneau 3) envoie « perso:clé=valeur » ; le bureau n'écoute que
+ce programme, vérifie la valeur (`personnalisation.rs`), l'applique aussitôt et l'écrit une
+seconde après le dernier geste dans `/home/atelier/.config/personnalisation`. L'état se lit
+dans `/proc/bouchaud/personnalisation`. Épreuve : `tools/ci/banc_personnalisation.py`.
+
+| Page | Choix |
+|---|---|
+| Apparence | clair ou sombre, couleur, fond d'écran |
+| Verre | opacité, flou, ombres, reflet du bord, coins |
+| Mouvement | mouvement des fenêtres, vitesse, souplesse, bond au lancement |
+| Barre et bureau | loupe, processeur, mémoire, date, horloge et calendrier |
+| Applications | celles de la barre, douze au plus, dans l'ordre d'ajout |
+
 ## 1. Cartographie du rendu existant
 
 Tout le bureau est un **fil noyau** (`gui::window_manager`) qui compose par **dégâts** dans un double tampon logiciel (`drivers::display::bochs`, BGA 1280×720 en QEMU BIOS, GOP sur matériel). Il ne redessine que sur événement, et au plus `PERIODE_TRAME_MS` par seconde.
@@ -416,7 +450,9 @@ Sous-ensemble Lucide : 34 glyphes sur 40 autorisés. Le type vient de l'extensio
 - **Échap** est proposé à l'application native avant de fermer la fenêtre ;
 - **survol** dans l'application active : l'ancienne et la nouvelle cible sont recomposées, rien d'autre.
 
-**Géométrie pure** : `atelier::fichiers`, avec `Geometrie`, `Cible`, `segments`, `actions`, `Historique`, `trie`, `genre` et `taille_lisible`.
+**Depuis BOUCHAUD_FICHIERS_RING3_V1**, Fichiers est une application ring 3 (`userland/apps/fichiers`) : ce qui suit décrit l'incrément d'origine, quand elle vivait dans le noyau. Les raccourcis, les boîtes et les couleurs sont restés les mêmes.
+
+**Géométrie pure** : `userland/apps/fichiers/src/modele.rs`, avec `Geometrie`, `Cible`, `segments`, `actions`, `Historique`, `trie`, `genre` et `taille_lisible`.
 
 **Preuves.**
 - `test_atelier` : **88 tests** (+15) :
@@ -451,7 +487,7 @@ Sous-ensemble Lucide : 34 glyphes sur 40 autorisés. Le type vient de l'extensio
 | Avant (`cefad34a`) | 414×284 | 15,5 ms | 26,4 ms | 0,13 µs |
 | Après | 774×434 | **9,4 ms** | 25,5 ms | **0,028 µs** |
 
-La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des PNG pré-rendus, posés en blit, au lieu d'une couverture calculée pixel par pixel. La mesure reste dans le noyau : `BOUCHAUD_ATELIER_FICHIERS_PEINTURE`, toutes les 8 peintures complètes.
+La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des PNG pré-rendus, posés en blit, au lieu d'une couverture calculée pixel par pixel.
 
 **Limites.**
 - Pas de recherche : aucun index n'existe, donc aucun champ factice.

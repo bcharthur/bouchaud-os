@@ -493,11 +493,8 @@ pub fn persist_test(argc: usize, argv: &[&str; 12]) {
                 // « ok » sur une relecture de la memoire -- c'est-a-dire le faux
                 // positif exact que cette commande existe pour eviter.
                 POSE_CETTE_SESSION.store(true, core::sync::atomic::Ordering::Release);
-                let ecrits = crate::fs::persistance::synchronise();
-                // `synchronise` rend -1 sur ECHEC, pas sur « rien a ecrire » :
-                // une zone vide rend zero. Presenter -1 comme un compte de
-                // fichiers ferait passer une panne d'ecriture pour un succes.
-                if ecrits < 0 {
+                let ecriture = crate::fs::persistance::synchronise();
+                let Ok(ecrits) = ecriture else {
                     crate::println!(
                         "pose      ECHEC de synchronisation : /persist n'a PAS ete ecrit sur le disque."
                     );
@@ -505,10 +502,10 @@ pub fn persist_test(argc: usize, argv: &[&str; 12]) {
                         "          Le temoin existe en memoire et disparaitra au redemarrage."
                     );
                     crate::serial_println!(
-                        "H10_PERSIST verdict=echec phase=synchronisation code={}", ecrits,
+                        "H10_PERSIST verdict=echec phase=synchronisation code={}", crate::fs::durabilite::code(&ecriture),
                     );
                     return;
-                }
+                };
                 crate::println!("pose      {} ecrit, synchronise={} fichier(s)", TEMOIN, ecrits);
                 crate::println!("          contenu : {}", contenu.trim_end());
                 crate::println!("          REDEMARRER, puis : persist-test --verifie");

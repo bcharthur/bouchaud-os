@@ -91,8 +91,7 @@ src/
 │   └── stack.rs         assemblage
 ├── drivers/             VGA, serie, clavier, souris, framebuffer
 ├── gui/                 gestionnaire de fenetres, widgets, polices
-├── wasm/                interpreteur WebAssembly (wasmi)
-├── lang/                interpreteurs embarques
+├── lang/                mini-Rust et expressions (Python : anneau 3)
 ├── shell/               shell interactif
 ├── git/                 client git minimal
 └── users/               sessions

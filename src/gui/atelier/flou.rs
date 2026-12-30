@@ -159,13 +159,27 @@ pub struct CacheFlou {
     pub entrees: alloc::vec::Vec<EntreeCache>,
     pub succes: u64,
     pub echecs: u64,
+    /// Couleur rendue au fond floute, en 256es au-dela de la sienne : un flou
+    /// seul delave.
+    pub vivacite: u32,
+}
+
+/// Eloigne chaque pixel de son gris, de `plus` 256es.
+fn ravive(px: &mut [u32], plus: u32) {
+    let k = 256 + plus as i32;
+    for p in px.iter_mut() {
+        let (r, v, b) = ((*p >> 16 & 255) as i32, (*p >> 8 & 255) as i32, (*p & 255) as i32);
+        let gris = (54 * r + 183 * v + 19 * b) >> 8;
+        let c = |x: i32| (gris + ((x - gris) * k >> 8)).clamp(0, 255) as u32;
+        *p = c(r) << 16 | c(v) << 8 | c(b);
+    }
 }
 
 impl CacheFlou {
-    pub const CAPACITE: usize = 6;
+    pub const CAPACITE: usize = 12;
 
     pub const fn neuf() -> Self {
-        CacheFlou { entrees: alloc::vec::Vec::new(), succes: 0, echecs: 0 }
+        CacheFlou { entrees: alloc::vec::Vec::new(), succes: 0, echecs: 0, vivacite: 0 }
     }
 
     /// Floute `px` (rectangle `cle` = x, y, l, h) ; rend `true` si le cache a servi.
@@ -173,13 +187,15 @@ impl CacheFlou {
         let (_, _, l, h) = cle;
         if l == 0 || h == 0 || px.len() < l * h { return false; }
         let (w2, h2, mut petit) = reduit(px, l, h, f);
-        let e = empreinte(&petit);
+        // Le meme fond, floute ou ravive autrement, n'est pas le meme verre.
+        let e = empreinte(&petit) ^ ((self.vivacite as u64) << 32 | rayon_reduit as u64);
         if let Some(i) = self.entrees.iter().position(|x| x.cle == cle && x.empreinte == e) {
             px[..l * h].copy_from_slice(&self.entrees[i].pixels);
             self.succes += 1;
             return true;
         }
         floute_pixels(&mut petit, w2, h2, rayon_reduit, 2);
+        if self.vivacite != 0 { ravive(&mut petit, self.vivacite); }
         agrandit(&petit, w2, h2, px, l, h, f);
         match self.entrees.iter().position(|x| x.cle == cle) {
             Some(i) => {

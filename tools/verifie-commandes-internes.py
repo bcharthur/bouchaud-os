@@ -27,7 +27,7 @@ RACINE = Path(__file__).resolve().parent.parent
 MOD = "src/shell/mod.rs"
 REGISTRE = "system/agent-core/commandes.txt"
 DEBUT = "fn dispatch(line: &str, cwd: &mut usize) -> i32 {"
-REPLI = "        _ => c::execute_programme(line, argc, &argv, *cwd),"
+REPLI = "        _ => c::execute_programme(line, *cwd),"
 
 
 def motifs(s: str) -> set[str] | None:

@@ -21,6 +21,7 @@
  *   NOTES_GUI_SAUVE fichier= octets= durable= fsync=
  *   NOTES_GUI_RECHARGE octets=
  *   NOTES_GUI_FERMEE sale=
+ *   NOTES_GUI_ESSAI statut= octets=   (programme .rs execute par /bin/essai-rust)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -34,6 +35,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -90,7 +92,7 @@ enum dialogue { D_AUCUN, D_OUVRIR, D_SOUS, D_PERDRE };
 static enum dialogue dialogue;
 enum action { A_RIEN, A_NOUVEAU, A_OUVRIR, A_RECHARGER, A_ENREGISTRER, A_SOUS, A_QUITTER, A_ANNULER, A_RETABLIR,
               A_COUPER, A_COPIER, A_COLLER, A_SUPPRIMER, A_CHERCHER, A_SUIVANT, A_PRECEDENT, A_REMPLACER,
-              A_TOUT, A_DATE, A_PLUS, A_MOINS, A_NEUTRE, A_ETAT, A_RENVOI };
+              A_TOUT, A_DATE, A_PLUS, A_MOINS, A_NEUTRE, A_ETAT, A_RENVOI, A_EXECUTER };
 static enum action apres;               /* ce que la question a interrompu */
 static void agit(enum action a);
 
@@ -252,17 +254,71 @@ static void brouillon(void)
 
 static volatile sig_atomic_t finir;
 static void sur_sigterm(int s) { (void)s; finir = 1; }
+static void ferme_sortie(void);
 static void quitte(void)
 {
+    ferme_sortie();
     brouillon();
     fprintf(stderr, "NOTES_GUI_FERMEE sale=%d\n", sale());
     exit(0);
 }
 
+/* --- executer un programme .rs ----------------------------------------------------- */
+
+/* Le programme tourne dans un autre processus (/bin/essai-rust) : s'il plante ou
+ * ne finit pas, le texte ouvert ici ne risque rien. Fermer le panneau l'arrete. */
+#define SORTIE_MAX 65536
+static char sortie[SORTIE_MAX];
+static size_t sortie_n;
+static int sortie_ouverte, sortie_haut, sortie_fd = -1, sortie_statut;
+static pid_t essai;
+
+static int executable(void) { size_t n = strlen(chemin); return n > 3 && !strcmp(chemin + n - 3, ".rs"); }
+
+static void finit_essai(int arrete)
+{
+    int st = 0;
+    if (sortie_fd < 0) return;
+    if (arrete) kill(essai, SIGKILL);
+    close(sortie_fd); sortie_fd = -1;
+    while (waitpid(essai, &st, 0) < 0 && errno == EINTR) ;
+    sortie_statut = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    fprintf(stderr, "NOTES_GUI_ESSAI statut=%d octets=%zu\n", sortie_statut, sortie_n);
+}
+
+static void ferme_sortie(void) { finit_essai(1); sortie_ouverte = 0; }
+
+static void execute(void)
+{
+    int p[2];
+    if (sale() && !enregistre()) return;
+    ferme_sortie();
+    if (pipe2(p, O_CLOEXEC) != 0) { snprintf(message, sizeof message, "Ex\xc3\xa9""cution impossible : %s", strerror(errno)); return; }
+    essai = fork();
+    if (essai == 0) {
+        dup2(p[1], 1); dup2(p[1], 2);
+        execl("/bin/essai-rust", "essai-rust", chemin, (char *)NULL);
+        dprintf(1, "Ex\xc3\xa9""cution impossible : %s\n", strerror(errno));
+        _exit(127);
+    }
+    close(p[1]);
+    if (essai < 0) { close(p[0]); snprintf(message, sizeof message, "Ex\xc3\xa9""cution impossible : %s", strerror(errno)); return; }
+    sortie_fd = p[0]; sortie_n = 0; sortie_haut = 0; sortie_statut = 0; sortie_ouverte = 1;
+}
+
+static void lit_sortie(void)
+{
+    ssize_t n = read(sortie_fd, sortie + sortie_n, sizeof sortie - sortie_n);
+    if (n > 0) sortie_n += (size_t)n;
+    if (n <= 0 || sortie_n == sizeof sortie) finit_essai(n > 0);
+}
+
 /* --- mise en page ---------------------------------------------------------------- */
 
 static int page_y(void) { return MENU_H + (cherche_ouvert ? CHERCHE_H * (remplace_ouvert ? 2 : 1) : 0); }
-static int page_h(void) { int h = vh - page_y() - (barre_etat ? ETAT_H : 0) - 8; return h > 0 ? h : 0; }
+static int sortie_h(void) { return sortie_ouverte ? vh * 2 / 5 : 0; }
+static int sortie_y(void) { return vh - (barre_etat ? ETAT_H : 0) - sortie_h(); }
+static int page_h(void) { int h = sortie_y() - page_y() - 8; return h > 0 ? h : 0; }
 static int ligne_h(void) { return tailles[zoom] * 10 / 7; }
 static size_t visibles(void) { int n = page_h() / ligne_h(); return n > 1 ? (size_t)n : 1; }
 static int page_l(void) { int l = vw - 2 * MARGE - ASCENSEUR; return l > 20 ? l : 20; }
@@ -425,15 +481,15 @@ static void boite(int x, int y, int l, int h, uint32_t c)
 static void mot(const struct atelier_police *p, int x, int y, const char *s, uint32_t c)
 { struct at_toile t = toile(); at_ecrit(&t, p, x, y, s, c, 0, vw); }
 
-static const uint32_t choix_sombre = 0x264f78, choix_clair = 0xadd6ff;
-
 struct entree { const char *texte, *touches; enum action action; };
 #define TRAIT { 0, 0, A_RIEN }
 #define FIN { 0, 0, A_NOUVEAU }
-static const struct entree m_fichier[] = {
-    { "Nouveau", "Ctrl+N", A_NOUVEAU }, { "Ouvrir...", "Ctrl+O", A_OUVRIR }, { "Recharger du disque", "Ctrl+R", A_RECHARGER }, TRAIT,
-    { "Enregistrer", "Ctrl+S", A_ENREGISTRER }, { "Enregistrer sous...", "Ctrl+Maj+S", A_SOUS }, TRAIT,
-    { "Quitter", "Ctrl+Q", A_QUITTER }, FIN };
+#define FICHIER_DEBUT \
+    { "Nouveau", "Ctrl+N", A_NOUVEAU }, { "Ouvrir...", "Ctrl+O", A_OUVRIR }, { "Recharger du disque", "Ctrl+R", A_RECHARGER }, TRAIT, \
+    { "Enregistrer", "Ctrl+S", A_ENREGISTRER }, { "Enregistrer sous...", "Ctrl+Maj+S", A_SOUS }, TRAIT
+#define FICHIER_FIN { "Quitter", "Ctrl+Q", A_QUITTER }, FIN
+static const struct entree m_fichier[] = { FICHIER_DEBUT, FICHIER_FIN };
+static const struct entree m_fichier_rs[] = { FICHIER_DEBUT, { "Ex\xc3\xa9""cuter le programme", "F9", A_EXECUTER }, TRAIT, FICHIER_FIN };
 static const struct entree m_modifier[] = {
     { "Annuler", "Ctrl+Z", A_ANNULER }, { "R\xc3\xa9tablir", "Ctrl+Y", A_RETABLIR }, TRAIT,
     { "Couper", "Ctrl+X", A_COUPER }, { "Copier", "Ctrl+C", A_COPIER }, { "Coller", "Ctrl+V", A_COLLER },
@@ -453,7 +509,7 @@ static const struct { const char *nom; const struct entree *m; } menus[3] = {
 static int menu = -1, menu_x, menu_y, menu_survol = -1;  /* 0..2 : la barre, 3 : contexte */
 static int sx, sy;
 
-static const struct entree *menu_ouvert(void) { return menu == 3 ? m_contexte : menu >= 0 ? menus[menu].m : NULL; }
+static const struct entree *menu_ouvert(void) { return menu == 3 ? m_contexte : menu == 0 && executable() ? m_fichier_rs : menu >= 0 ? menus[menu].m : NULL; }
 static int fin_menu(const struct entree *e) { return !e->texte && e->action == A_NOUVEAU; }
 static int menu_l(void) { return 260; }
 static int menu_h(const struct entree *e) { int h = 12; for (; !fin_menu(e); e++) h += e->texte ? 30 : 9; return h; }
@@ -471,6 +527,7 @@ static int possible(enum action a)
     case A_SUIVANT: case A_PRECEDENT: return quoi.n > 0;
     case A_PLUS: return zoom < 4;
     case A_MOINS: return zoom > 0;
+    case A_EXECUTER: return executable();
     default: return 1;
     }
 }
@@ -539,7 +596,7 @@ static void dessine_champ(struct ed_texte *e, int x, int y, int l, const char *i
         size_t de = ed_debut(e) < d ? d : ed_debut(e);
         int a = atelier_largeur_n(&p13, e->t + d, de - d), b = atelier_largeur_n(&p13, e->t + d, ed_fin(e) - d);
         if (b > l - 20) b = l - 20;
-        boite(x + 10 + a, y + 5, b - a, 20, at__claire ? choix_clair : choix_sombre);
+        boite(x + 10 + a, y + 5, b - a, 20, AT_SURLIGNE);
     }
     if (e->n) at_ecrit(&t, &p13, x + 10, y + 7, e->t + d, AT_ENCRE, 0, x + l - 8);
     else at_ecrit(&t, &p13, x + 10, y + 7, invite, AT_TENUE, 0, x + l - 8);
@@ -707,7 +764,7 @@ static void dessine_dialogue(void)
         const struct fiche *f = &fiches[fiche_haut + i];
         int fy = ly + i * 28;
         if (fiche_haut + i == fiche_choisie) at_pave(&t, x + 22, fy + 1, l - 44, 26, 5, AT_ACCENT, 90);
-        at_pave(&t, x + 32, fy + (f->dossier ? 9 : 7), f->dossier ? 14 : 11, f->dossier ? 11 : 14, 2, f->dossier ? 0xffb340 : AT_TENUE, 255);
+        at_pave(&t, x + 32, fy + (f->dossier ? 9 : 7), f->dossier ? 14 : 11, f->dossier ? 11 : 14, 2, f->dossier ? AT_ALERTE : AT_TENUE, 255);
         at_ecrit_court(&t, &p13, x + 56, fy + 6, f->nom, AT_ENCRE, 0, x + l - 30);
     }
     dessine_champ(&nom, x + 20, y + h - 46, l - 40 - 240, "Nom du fichier");
@@ -723,7 +780,7 @@ static void dessine_page(void)
 {
     struct at_toile t = toile();
     int y = page_y() + 6, h = ligne_h();
-    uint32_t choix = at__claire ? choix_clair : choix_sombre;
+    uint32_t choix = AT_SURLIGNE;
     size_t de = ed_debut(&doc), a = ed_fin(&doc), n = visibles();
     met_en_page();
     if (haut > haut_max()) haut = haut_max();
@@ -801,6 +858,42 @@ static void dessine_etat(void)
     mot(&p12, vw - 60, y + 7, "UTF-8", AT_DOUCE);
 }
 
+static int sortie_rangs(void) { int n = (sortie_h() - 36) / 18; return n > 1 ? n : 1; }
+static int sortie_max(void)
+{
+    int n = 0;
+    for (size_t i = 0; i < sortie_n; i++) n += sortie[i] == '\n' || i + 1 == sortie_n;
+    return n > sortie_rangs() ? n - sortie_rangs() : 0;
+}
+
+static void dessine_sortie(void)
+{
+    struct at_toile t = toile();
+    int y = sortie_y(), fin = y + sortie_h(), rang = 0;
+    char s[512];
+    boite(0, y, vw, fin - y, AT_LATERAL);
+    at_pave(&t, 0, y, vw, 1, 0, AT_VOILE, 28);
+    if (sortie_fd >= 0) snprintf(s, sizeof s, "Programme en cours");
+    else if (!sortie_statut) snprintf(s, sizeof s, "Programme termin\xc3\xa9");
+    else if (sortie_statut < 128) snprintf(s, sizeof s, "Programme termin\xc3\xa9 avec une erreur");
+    else snprintf(s, sizeof s, "Programme arr\xc3\xaat\xc3\xa9");
+    mot(&p13, 14, y + 8, s, sortie_fd < 0 && sortie_statut ? AT_ACCENT : AT_ENCRE);
+    const char *aide = "\xc3\x89""chap : fermer";
+    mot(&p12, vw - 14 - atelier_largeur(&p12, aide), y + 9, aide, AT_TENUE);
+    y += 30;
+    if (sortie_fd < 0 && !sortie_n) mot(&p13, 14, y, "Rien n'a \xc3\xa9t\xc3\xa9 affich\xc3\xa9.", AT_DOUCE);
+    for (size_t i = 0; i < sortie_n && y + 18 <= fin; rang++) {
+        size_t d = i;
+        while (i < sortie_n && sortie[i] != '\n') i++;
+        if (rang >= sortie_haut) {
+            snprintf(s, sizeof s, "%.*s", (int)(i - d), sortie + d);
+            at_ecrit_court(&t, &p13, 14, y, s, AT_ENCRE, 0, vw - 14);
+            y += 18;
+        }
+        i++;
+    }
+}
+
 static void publie(int x, int y, int l, int h)
 {
     if (x < 0) { l += x; x = 0; }
@@ -831,6 +924,7 @@ static void dessine(int curseur_seul)
     }
     at_pave(&t, 0, MENU_H - 1, vw, 1, 0, AT_VOILE, 28);
     if (cherche_ouvert) dessine_recherche();
+    if (sortie_ouverte) dessine_sortie();
     if (barre_etat) dessine_etat();
     dessine_menu();
     if (dialogue != D_AUCUN) dessine_dialogue();
@@ -914,6 +1008,7 @@ static void agit(enum action a)
     case A_NEUTRE: zoom = 2; break;
     case A_ETAT: barre_etat = !barre_etat; break;
     case A_RENVOI: renvoi = !renvoi; gauche = 0; break;
+    case A_EXECUTER: execute(); break;
     default: return;
     }
     suit();
@@ -949,6 +1044,7 @@ static enum action raccourci(uint32_t code, uint32_t u, uint32_t m)
         if (u == 2) return A_ENREGISTRER;
         if (u == 3) return !quoi.n ? A_CHERCHER : m & M_MAJ ? A_PRECEDENT : A_SUIVANT;
         if (u == 5) return A_DATE;
+        if (u == 9) return A_EXECUTER;
     }
     if (code != T_CAR || !(m & M_CTRL) || (m & (M_ALT | M_ALTGR))) return A_RIEN;
     if (u >= 'A' && u <= 'Z') u += 32;
@@ -1041,7 +1137,7 @@ static void touche(uint32_t code, uint32_t u, uint32_t mods)
             ed_ferme(&doc); ed_va(&doc, replie ? ed_prec(&doc, q->f) : q->f, etend);
         }
         break;
-    case T_ECHAP: if (cherche_ouvert) cherche_ouvert = 0; else ed_va(&doc, doc.c, 0); return;
+    case T_ECHAP: if (sortie_ouverte) ferme_sortie(); else if (cherche_ouvert) cherche_ouvert = 0; else ed_va(&doc, doc.c, 0); return;
     case T_MENU: ouvre_menu(3, cx > 0 ? cx : MARGE, cy + ch); return;
     default: r = ed_touche(&doc, code, u, mods); break;
     }
@@ -1112,7 +1208,7 @@ static void clic(int x, int y, int droit)
     if (dialogue != D_AUCUN) { clic_dialogue(x, y, clics == 2); return; }
     int o = sur_onglet(x, y);
     if (o >= 0) { ouvre_menu(o, onglet_x(o), MENU_H); return; }
-    if (y < MENU_H || (barre_etat && y >= vh - ETAT_H)) return;
+    if (y < MENU_H || y >= sortie_y()) return;
     if (y < page_y()) {
         int bx = 12 + champ_l() + 8, y0 = MENU_H;
         if (dans(x, y, 12, y0, champ_l(), CHERCHE_H)) { champ = &quoi; ed_va(champ, champ_sous(champ, x - 22), 0); if (clics == 2) { quoi.a = 0; quoi.c = quoi.n; } }
@@ -1167,6 +1263,12 @@ static void molette(int delta)
         fiche_haut -= delta * 3;
         if (fiche_haut > m) fiche_haut = m;
         if (fiche_haut < 0) fiche_haut = 0;
+        return;
+    }
+    if (sy >= sortie_y() && sortie_ouverte) {
+        sortie_haut -= delta * 3;
+        if (sortie_haut > sortie_max()) sortie_haut = sortie_max();
+        if (sortie_haut < 0) sortie_haut = 0;
         return;
     }
     met_en_page();
@@ -1267,9 +1369,10 @@ int main(void)
          * reste fixe : une fenetre au repos ne reveille plus la machine. */
         uint64_t t = ms();
         int clignote = foyer && t - derniere_entree < 20000, a_garder = doc.version != version_brouillon;
-        f.revents = 0;
-        int r = poll(&f, 1, clignote ? 530 : a_garder ? 1500 : -1);
+        struct pollfd deux[2] = { { gui_fd, POLLIN, 0 }, { sortie_fd, POLLIN, 0 } };  /* -1 : ignore */
+        int r = poll(deux, 2, clignote ? 530 : a_garder ? 1500 : -1);
         if (finir) quitte();
+        if (r > 0 && deux[1].revents) { lit_sortie(); dessine(0); if (!deux[0].revents) continue; }
         if (a_garder && ms() - derniere_edition >= 1500) brouillon();
         if (r > 0) { if (pompe()) dessine(0); }
         else if (r == 0 && foyer) { curseur_visible = clignote ? !curseur_visible : 1; dessine(1); }

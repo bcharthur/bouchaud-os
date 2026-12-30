@@ -65,7 +65,6 @@ fn du_shell_texte(cmd: &str) -> bool {
     match m.next().unwrap_or("") {
         "edit" | "nano" | "desktop" | "gui" | "su" | "passwd" | "useradd" | "login" => true,
         "session" => m.next() == Some("pose"),
-        "python" | "python3" => m.next().is_none(),
         _ => false,
     }
 }
@@ -78,18 +77,31 @@ fn sur_place(cmd: &str) -> bool {
 
 /// Le programme et ses arguments, si la ligne n'est que cela.
 fn programme(cmd: &str, cwd: usize) -> Option<Vec<String>> {
-    if cmd.contains([';', '&', '|', '>', '<', '$', '\\', '`']) { return None }
-    let mut m = [""; 12];
-    let n = crate::shell::tokenize(cmd, &mut m);
-    let args = if m[0] == "exec" { &m[1..n] } else { &m[..n] };
+    // Une ligne a operateur ou a variable va au shell ; entre guillemets, c'est
+    // du texte (`python3 -c "import os; print(1)"`).
+    if crate::shell::octets(cmd).any(|(_, b, p)| match p {
+        crate::shell::Protection::Aucune => matches!(b, b';' | b'&' | b'|' | b'>' | b'<' | b'$' | b'\\' | b'`'),
+        crate::shell::Protection::Double => b == b'$',
+        crate::shell::Protection::Simple => false,
+    }) { return None }
+    let m = crate::shell::mots_de(cmd);
+    let exec = m.first() == Some(&"exec");
+    let args = &m[exec as usize..];
     let nom = *args.first()?;
-    if m[0] != "exec" && crate::shell::INTERNES.contains(&nom) { return None }
+    if !exec && crate::shell::INTERNES.contains(&nom) { return None }
     let chemin = crate::shell::commands::resout_programme(nom, cwd)?;
     let fs = ramfs::fs();
     if !fs.resolve(&chemin, cwd).is_some_and(|i| crate::shell::commands::executable(&fs, i)) { return None }
     let mut v = vec![chemin];
     v.extend(args[1..].iter().map(|a| a.to_string()));
     Some(v)
+}
+
+/// La fenetre fermee n'attend plus : ce que sa ligne a lance s'arrete avec elle.
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        if matches!(self.travail, Some((Travail::Shell(_), _))) { terminal_exec::interromps() }
+    }
 }
 
 impl Terminal {
@@ -289,7 +301,8 @@ impl Terminal {
         match self.travail.as_ref().map(|t| &t.0) {
             None => return,
             Some(Travail::Shell(_)) => {
-                self.pousse(Genre::Note, "Cette commande ne s'interrompt pas ; elle rend la main dès qu'elle a fini.");
+                // Un programme meurt ; une commande du shell finit, sans la suite de la ligne.
+                terminal_exec::interromps();
                 return;
             }
             // Le programme meurt avec sa `Commande`.
@@ -353,7 +366,8 @@ impl Terminal {
             Travail::Shell(n) => {
                 let Some(r) = terminal_exec::resultat(*n) else { return bat };
                 self.cwd = r.cwd;
-                self.pousse(Genre::Sortie, &r.sortie);
+                self.recoit(r.sortie.as_bytes(), Genre::Sortie);
+                if !self.partiel.is_empty() { self.publie(Genre::Sortie) }
                 self.termine(r.code == 0);
                 true
             }
@@ -501,8 +515,7 @@ impl Terminal {
         let quoi = self.travail.as_ref().map(|(t, debut)| {
             let s = monotonic_ns().saturating_sub(*debut) / 1_000_000_000;
             match t {
-                Travail::Shell(_) => format!("Exécution… ({} s)", s),
-                Travail::Programme(_) => format!("Exécution… ({} s · Échap pour interrompre)", s),
+                Travail::Shell(_) | Travail::Programme(_) => format!("Exécution… ({} s · Échap pour interrompre)", s),
                 Travail::Question => format!("Réflexion… ({} s · Échap pour interrompre)", s),
             }
         });

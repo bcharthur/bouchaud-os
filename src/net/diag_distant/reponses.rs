@@ -137,6 +137,11 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = write!(t, ",\"accepted\":true,\"action\":\"reboot\",\"delay_ms\":250");
             true
         }
+        Commande::SystemPanique => {
+            let armee = crate::kernel::panique_voulue::demande();
+            let _ = write!(t, ",\"accepted\":{},\"action\":\"panique\"", armee);
+            armee
+        }
         Commande::SystemShutdown => {
             let _ = write!(t, ",\"accepted\":true,\"action\":\"shutdown\",\"delay_ms\":250");
             true

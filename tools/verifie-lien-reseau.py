@@ -417,7 +417,9 @@ def main():
                 "Deux mises en page pour une seule barre, et tout element "
                 "ajoute a droite finit dessous." % quoi
             )
-    topbar = corps(widgets, "fn draw_topbar(")
+    # BOUCHAUD_ILOTS_V1 : la barre est la rangee d'ilots du bas ; l'ilot d'etat
+    # garde le curseur, la pastille porte le compteur a la place du nom.
+    topbar = corps(widgets, "fn draw_ilots(")
     if topbar is None or "let mut droite" not in topbar \
             or topbar.count("droite = droite.saturating_sub") < 2:
         fautes.append(
@@ -436,10 +438,10 @@ def main():
     # le jour ou on le montre, il prend sa place au lieu de se poser dessus.
     if topbar is not None and "frame_clock::snapshot()" in topbar:
         bloc_fps = topbar[topbar.index("frame_clock::snapshot()") - 200:topbar.index("frame_clock::snapshot()") + 600]
-        if "reglages::diagnostic()" not in bloc_fps or "droite = droite.saturating_sub" not in bloc_fps:
+        if "reglages::diagnostic()" not in bloc_fps or "(place - w) / 2" not in bloc_fps:
             fautes.append(
                 "widgets.rs : le compteur de trames n'est plus soumis au mode "
-                "diagnostic, ou ne recule plus le curseur de droite."
+                "diagnostic, ou sort de la place du nom qu'il remplace."
             )
 
     # --- LE NAVIGATEUR DOIT RECEVOIR LE VRAI RESOLVEUR ---------------------

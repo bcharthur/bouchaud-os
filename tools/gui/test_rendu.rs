@@ -839,18 +839,15 @@ fn aucun_libelle_n_est_tronque_au_nombre_de_caracteres() {
 #[test]
 fn les_peintres_couteux_sont_precedes_d_un_test_de_decoupe() {
     const APPS: &str = include_str!("../../src/gui/apps/mod.rs");
-    const EXPLORATEUR: &str = include_str!("../../src/gui/apps/file_explorer.rs");
     const WIDGETS: &str = include_str!("../../src/gui/widgets.rs");
 
     assert!(
         APPS.contains("decoupe_touche("),
         "draw_app doit sortir quand le degat ne touche pas la zone utile"
     );
-    assert!(
-        EXPLORATEUR.matches("decoupe_touche(").count() >= 4,
-        "les trois bandes de l'explorateur et ses cellules doivent chacune \
-         etre gardees : chacune coute un parcours du RAMFS ou une allocation"
-    );
+    // BOUCHAUD_FICHIERS_RING3_V1 : l'explorateur, qui parcourait le RAMFS a
+    // chaque trame, n'est plus peint par le noyau. Il ne doit pas y revenir.
+    assert!(!APPS.contains("file_explorer") && !APPS.contains("App::Files"));
     assert!(
         WIDGETS.contains("decoupe_touche("),
         "un bouton de la barre des taches ne doit pas etre peint pour un degat \

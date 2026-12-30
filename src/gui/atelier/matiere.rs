@@ -172,7 +172,11 @@ pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
         if ligne.len() < l { return; }
         tampon[y * l..(y + 1) * l].copy_from_slice(&ligne[..l]);
     }
-    CACHE_FLOU.lock().floute((x0, y0, l, h), &mut tampon, 4, (flou / 3).max(1));
+    {
+        let mut cache = CACHE_FLOU.lock();
+        cache.vivacite = if sombre() { 141 } else { 90 };
+        cache.floute((x0, y0, l, h), &mut tampon, 4, (flou / 3).max(1));
+    }
     let (bx0, by0) = (cadre.x as i64, cadre.y as i64);
     let (bw, bh) = (cadre.width as i32, cadre.height as i32);
     let r = (rayon as i32).min(bw / 2).min(bh / 2);
@@ -207,47 +211,104 @@ pub fn rond(cx: i32, cy: i32, r: i32, couleur: u32, opacite: u32) {
     }
 }
 
-/// Plaque de verre flottante (dock, menu, centre) : ombre, verre, liseré,
-/// filet -- aux couleurs de l'apparence courante.
+/// Rayon d'un ilot ou d'un panneau, a la rondeur choisie.
+pub fn rayon_verre(rayon: u32) -> u32 { super::reglages::choix().rayon(rayon) }
+
+/// Panneau de verre flottant : ombre, verre, lisere, aux couleurs de
+/// l'apparence courante.
 pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
+    ombre_verre(cadre, rayon, i32::MIN);
+    verre(cadre, rayon, opacite, 7);
+}
+
+/// Un ilot, sans son ombre : la rangee peint les siennes d'abord, sinon chacune
+/// salirait l'ilot voisin.
+pub fn plaque_dock(cadre: Rect, rayon: u32) {
+    verre(cadre, rayon, super::reglages::palette().verre_dock, 12);
+}
+
+fn sombre() -> bool { super::reglages::apparence() == super::theme::Apparence::Sombre }
+
+fn verre(cadre: Rect, rayon: u32, opacite: u8, flou: usize) {
     let p = super::reglages::palette();
-    flou_arriere(cadre, rayon, 7);
-    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
-    pave(cadre, rayon, p.verre, opacite);
-    // Le meme bord de lumiere que le Dock et les widgets.
-    lisere_visuels(cadre, rayon);
+    let c = super::reglages::choix();
+    let rayon = c.rayon(rayon);
+    flou_arriere(cadre, rayon, match c.flou { 0 => flou / 2, 2 => flou * 2, _ => flou });
+    // Un peu plus de corps en bas : la lumiere vient du haut.
+    let bas = if sombre() { 20 } else { 15 };
+    let h = cadre.height.max(1) as i32;
+    crate::gui::graphics::spans_rounded_rect_aa(cadre, rayon, decoupe(), |x, y, largeur, couverture| {
+        let t = (y - cadre.y).clamp(0, h);
+        let corps = (opacite as i32 + bas * t / h).min(247) as u32;
+        fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, largeur as usize,
+            super::echelle::mix(p.verre, p.verre_bas, (t * 256 / h) as u32),
+            ((couverture as u32 * corps + 127) / 255) as u8)
+    });
+    lisere(cadre, rayon, c.contour);
 }
 
-// BOUCHAUD_VISUELS_VERRE_V1
-//
-// Portage de `rust-teste/comum/src/vidro.rs::borda` de BouchaudVisuels (l auteur), verre
-// « clair » en apparence sombre : un fil blanc faible tout autour (0,24), un
-// eclat sur le coin haut gauche et un plus faible sur le coin oppose, chacun
-// en degrade (1 a 0, 0,28 a 45 %, 0 au bout), sur deux anneaux d'un pixel
-// (0,85 puis 0,10). Direct2D est remplace par un contour peint segment par
-// segment.
-const ECLAT_AVANT: f32 = 0.42 * 0.75;
-const ECLAT_ARRIERE: f32 = 0.20 * 0.75;
-const FIL_AMBIANT: f32 = 0.24;
+// BOUCHAUD_ILOTS_V1 : l'ombre et le lisere du verre viennent de Smooth
+// (`crates/compose/src/glass.rs`, `crates/shapes/src/color.rs`).
 
-fn degrade_eclat(t: f32) -> f32 {
-    if t <= 0.0 { 1.0 }
-    else if t < 0.45 { 1.0 - t / 0.45 * 0.72 }
-    else if t < 1.0 { 0.28 * (1.0 - (t - 0.45) / 0.55) }
-    else { 0.0 }
-}
+type Coins = Vec<((u32, u32), super::ombre::Coin)>;
+static COINS: crate::kernel::sync::SpinLock<Coins> = crate::kernel::sync::SpinLock::new(Vec::new());
 
-/// Le contour du verre BouchaudVisuels sur la plaque `cadre`.
-pub fn lisere_visuels(cadre: Rect, rayon: u32) {
-    if cadre.width < 4 || cadre.height < 4 {
-        return;
+/// L'ombre de la plaque `cadre`, autour d'elle seulement et a droite de
+/// `depuis` : elle ne tombe pas sur l'ilot d'a cote.
+pub fn ombre_verre(cadre: Rect, rayon: u32, depuis: i32) {
+    use super::ombre::{Coin, DEBORD, DEBORD_HAUT, PEINTE, RAYON_MAX};
+    let c = super::reglages::choix();
+    // Sur un fond clair, la meme ombre parait deux fois plus lourde.
+    let force = c.ombres as u32 * if sombre() { 100 } else { 55 } / 100;
+    if force == 0 || cadre.width < 2 || cadre.height < 2 { return; }
+    let rayon = c.rayon(rayon).min(cadre.width / 2).min(cadre.height / 2).clamp(1, RAYON_MAX as u32);
+    let mut coins = COINS.lock();
+    if !coins.iter().any(|(k, _)| *k == (rayon, force)) {
+        if coins.len() >= 12 { coins.remove(0); }
+        coins.push(((rayon, force), Coin::neuf(rayon as i32, force)));
     }
-    // Le noyau calcule ses flottants en logiciel : le contour d'une taille est garde.
-    let cle = (cadre.width, cadre.height, rayon);
+    let Some((_, coin)) = coins.iter().find(|(k, _)| *k == (rayon, force)) else { return };
+    let teinte = super::reglages::palette().ombre;
+    let clip = decoupe();
+    let (milieu, droite) = (cadre.x + rayon as i32, cadre.right() - rayon as i32);
+    let depuis = depuis.max(clip.x).max(0);
+    let pose = |x: i32, y: i32, rampe: &[u8]| {
+        let saut = (depuis - x).max(0);
+        if (saut as usize) < rampe.len() {
+            fb::melange_rampe((x + saut) as usize, y as usize, teinte, &rampe[saut as usize..]);
+        }
+    };
+    let mut miroir = [0u8; (PEINTE + RAYON_MAX) as usize];
+    for y in (cadre.y - DEBORD_HAUT).max(clip.y).max(0)..(cadre.bottom() + DEBORD).min(clip.bottom()) {
+        let ligne = coin.ligne(y - cadre.y, cadre.height as i32);
+        let Some(&plein) = ligne.last() else { continue };
+        for (m, a) in miroir.iter_mut().zip(ligne.iter().rev()) { *m = *a; }
+        pose(cadre.x - PEINTE, y, ligne);
+        let x = milieu.max(depuis);
+        if plein != 0 && droite > x {
+            fb::blend_rect_rgb(x as usize, y as usize, (droite - x) as usize, teinte, plein);
+        }
+        pose(droite, y, &miroir[..ligne.len()]);
+    }
+}
+
+/// Un segment du lisere : place dans le cadre, longueur, opacite.
+type Segment = (u16, u16, u16, u8);
+/// Largeur, hauteur, rayon, force.
+type Trace = ((u32, u32, u32, u8), Vec<Segment>);
+static LISERES: crate::kernel::sync::SpinLock<Vec<Trace>> = crate::kernel::sync::SpinLock::new(Vec::new());
+
+/// Le bord de lumiere du verre : un pixel de blanc, vif en haut, presque
+/// eteint en bas.
+fn lisere(cadre: Rect, rayon: u32, contour: u8) {
+    if contour == 0 || cadre.width < 4 || cadre.height < 4 { return; }
+    // 0,16 puis 0,048 en sombre ; 0,70 puis 0,21 en clair.
+    let haut = (if sombre() { 41 } else { 179 } * contour as u32).min(255) as u8;
+    let cle = (cadre.width, cadre.height, rayon, haut);
     let mut gardes = LISERES.lock();
     if !gardes.iter().any(|g| g.0 == cle) {
         if gardes.len() >= 8 { gardes.remove(0); }
-        gardes.push((cle, contour(cadre, rayon)));
+        gardes.push((cle, trace_lisere(cadre, rayon, haut)));
     }
     let Some((_, points)) = gardes.iter().find(|g| g.0 == cle) else { return };
     let (_, y0, _, y1) = fb::clip_rect();
@@ -256,58 +317,28 @@ pub fn lisere_visuels(cadre: Rect, rayon: u32) {
         if y < y0 || y >= y1 { continue; }
         // Ce qui sort a gauche de l'ecran n'est pas peint.
         let coupe = (-x).max(0) as usize;
-        if coupe < n as usize { fb::blend_rect_rgb((x + coupe as i32) as usize, y, n as usize - coupe, 0xffffff, a); }
+        if coupe < n as usize {
+            fb::blend_rect_rgb((x + coupe as i32) as usize, y, n as usize - coupe, 0xffffff, a);
+        }
     }
 }
 
-/// Un segment du lisere : place dans le cadre, longueur, opacite.
-type Segment = (u16, u16, u16, u8);
-static LISERES: crate::kernel::sync::SpinLock<Vec<((u32, u32, u32), Vec<Segment>)>> = crate::kernel::sync::SpinLock::new(Vec::new());
-
-fn contour(cadre: Rect, rayon: u32) -> Vec<Segment> {
+fn trace_lisere(cadre: Rect, rayon: u32, haut: u8) -> Vec<Segment> {
     let cadre = Rect::new(0, 0, cadre.width, cadre.height);
+    let h = cadre.height as i32;
     let mut points: Vec<Segment> = Vec::new();
-    let (w, h) = (cadre.width as f32, cadre.height as f32);
-    // `span` : jusqu'ou porte l'eclat de chaque coin ; `d = span / √2`.
-    let portee = (w.min(h) * 0.5 + w.max(h) * 0.18) * core::f32::consts::FRAC_1_SQRT_2;
-    for (anneau, force) in [(1u32, 0.85f32), (2, 0.10)] {
-        let interieur = Rect::new(cadre.x + anneau as i32, cadre.y + anneau as i32,
-            cadre.width.saturating_sub(2 * anneau), cadre.height.saturating_sub(2 * anneau));
-        crate::gui::graphics::spans_stroke_rounded_rect_aa(interieur,
-            rayon.saturating_sub(anneau), 1, cadre, |x, y, largeur, couverture| {
-                for px in x..x + largeur as i32 {
-                    let (dx, dy) = (px as f32, y as f32);
-                    let diagonale = core::f32::consts::FRAC_1_SQRT_2 / portee;
-                    let avant = degrade_eclat((dx + dy) * diagonale);
-                    let arriere = degrade_eclat((w - dx + h - dy) * diagonale);
-                    let ambiant = if anneau == 1 { FIL_AMBIANT } else { 0.0 };
-                    let a = 1.0 - (1.0 - ambiant)
-                        * (1.0 - force * ECLAT_AVANT * avant)
-                        * (1.0 - force * ECLAT_ARRIERE * arriere);
-                    let a = (a * couverture as f32) as u8;
-                    match points.last_mut() {
-                        Some(p) if (p.0 + p.2) as i32 == px && p.1 as i32 == y && p.3 == a => p.2 += 1,
-                        _ => points.push((px as u16, y as u16, 1, a)),
-                    }
-                }
-            });
-    }
+    crate::gui::graphics::spans_stroke_rounded_rect_aa(cadre, rayon, 1, cadre, |x, y, largeur, couverture| {
+        let force = haut as i32 * (10 * h - 7 * y) / (10 * h);
+        let a = (force as u32 * couverture as u32 / 255) as u8;
+        if a != 0 { points.push((x as u16, y as u16, largeur as u16, a)); }
+    });
     points
-}
-
-/// La plaque du Dock : flou, ombre, teinte et contour de BouchaudVisuels.
-pub fn plaque_dock(cadre: Rect, rayon: u32) {
-    let p = super::reglages::palette();
-    flou_arriere(cadre, rayon, 12);
-    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
-    pave(cadre, rayon, p.verre, p.verre_dock);
-    lisere_visuels(cadre, rayon);
 }
 
 /// BOUCHAUD_VISUELS_BARRE_V1 : la barre du haut Tahoe de BouchaudVisuels
 /// (`shell/src/menubar.rs`) -- un voile presque transparent sur le fond
 /// floute (0,06 0,06 0,07 a 18 % x 0,35) et un seul fil clair en bas (8 %).
-/// Le meme dans les deux apparences, comme `reglages::palette_barre`.
+/// Le meme dans les deux apparences.
 pub fn barre_visuels(largeur: usize, hauteur: usize) {
     let (voile, a, fil) = (0x0f0f12, 16, 20);
     flou_arriere(Rect::new(0, 0, largeur as u32, hauteur as u32), 0, 6);

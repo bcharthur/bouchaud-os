@@ -9,7 +9,7 @@ use crate::kernel::{
     task,
 };
 use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 // --- Une commande du shell ------------------------------------------------------
 
@@ -22,11 +22,19 @@ static RESULTATS: SpinLock<Vec<Resultat>> = SpinLock::new(Vec::new());
 /// Le shell n'a qu'une sortie capturee : une commande a la fois.
 static OCCUPE: AtomicBool = AtomicBool::new(false);
 static NUMERO: AtomicU64 = AtomicU64::new(1);
+/// Le fil qui execute la ligne (0 : aucun) ; lui seul a le droit d'attendre.
+static FIL: AtomicU32 = AtomicU32::new(0);
+/// Ctrl+C, ou la fenetre fermee : le programme meurt, la suite de la ligne aussi.
+static ARRET: AtomicBool = AtomicBool::new(false);
+/// Une sortie plus longue n'est plus gardee : la fenetre n'en montre que la fin
+/// d'une page, et la garder entiere viderait le tas du noyau.
+const SORTIE_MAX: usize = 1 << 20;
 
 /// Lance `ligne` sur un fil noyau ; `None` si une autre fenetre en execute une.
 pub(crate) fn lance_shell(ligne: &str, cwd: usize) -> Option<u64> {
     if OCCUPE.swap(true, Ordering::AcqRel) { return None }
     let numero = NUMERO.fetch_add(1, Ordering::Relaxed);
+    ARRET.store(false, Ordering::Release);
     *DEMANDE.lock() = Some(Demande { numero, ligne: String::from(ligne), cwd });
     if !task::spawn_noyau_volume(fil, "commande") {
         *DEMANDE.lock() = None;
@@ -41,7 +49,9 @@ fn fil() -> ! {
         let demande = DEMANDE.lock().take();
         if let Some(d) = demande {
             let mut cwd = d.cwd;
+            FIL.store(task::current().tid, Ordering::Release);
             let sortie = crate::shell::run_capture(&d.ligne, &mut cwd);
+            FIL.store(0, Ordering::Release);
             let r = Resultat { numero: d.numero, sortie, cwd, code: crate::shell::last_status() };
             let mut v = RESULTATS.lock();
             // Une fenetre fermee ne vient jamais chercher le sien.
@@ -58,6 +68,48 @@ pub(crate) fn resultat(numero: u64) -> Option<Resultat> {
     let mut v = RESULTATS.lock();
     let i = v.iter().position(|r| r.numero == numero)?;
     Some(v.remove(i))
+}
+
+/// Le code appelant tourne-t-il sur le fil de commande ?
+pub(crate) fn sur_son_fil() -> bool {
+    let fil = FIL.load(Ordering::Acquire);
+    fil != 0 && task::try_current().is_some_and(|t| t.tid == fil)
+}
+
+pub(crate) fn interromps() { ARRET.store(true, Ordering::Release) }
+
+pub(crate) fn ligne_interrompue() -> bool { ARRET.load(Ordering::Acquire) && sur_son_fil() }
+
+/// Un programme au milieu d'une ligne (`cd x ; make`, `ls | sort`) : sa sortie
+/// rejoint celle de la ligne, `entree` est ce que l'etage d'avant a ecrit.
+pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<String>) -> Result<i32, String> {
+    if crate::users::session().uid() != 0 {
+        return Err(String::from("seul root lance un programme depuis cette fenêtre"));
+    }
+    let mut c = Commande::lance(args, cwd, entree.is_some())?;
+    if let Some(e) = entree { c.dit(&e); }
+    c.ecrivain = None; // fin de l'entree
+    let (mut reste, mut total) = (Vec::new(), 0usize);
+    let code = loop {
+        if ARRET.load(Ordering::Acquire) { break 130 }
+        let (octets, code) = c.releve();
+        let recu = !octets.is_empty();
+        if total < SORTIE_MAX {
+            reste.extend_from_slice(&octets);
+            total += octets.len();
+            // Par lignes entieres : un caractere n'est jamais coupe en deux.
+            let fin = if total >= SORTIE_MAX { reste.len() } else { reste.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1) };
+            if fin > 0 {
+                crate::print!("{}", String::from_utf8_lossy(&reste[..fin]));
+                reste.drain(..fin);
+            }
+            if total >= SORTIE_MAX { crate::println!("\n(sortie coupée à 1 Mio)"); }
+        }
+        if let Some(code) = code { break code }
+        if !recu { task::sleep_ticks(1) }
+    };
+    if !reste.is_empty() { crate::println!("{}", String::from_utf8_lossy(&reste)) }
+    Ok(code)
 }
 
 // --- Un programme ----------------------------------------------------------------

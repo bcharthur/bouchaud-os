@@ -1,23 +1,20 @@
-//! Deplacer et copier un noeud du RAMFS (BOUCHAUD_FICHIERS_OPERATIONS_V1).
+//! Copier et supprimer un arbre du RAMFS (BOUCHAUD_FICHIERS_OPERATIONS_V1).
 //!
-//! Les operations de l'application Fichiers : couper-coller, copier-coller,
-//! corbeille. Elles s'appliquent sous UNE prise du RAMFS (l'appelant tient le
-//! verrou) et rendent une raison lisible plutot qu'un errno.
+//! Pour `cp` du Terminal et le retrait d'une cle USB. L'application Fichiers, elle,
+//! passe par les appels du systeme (`userland/apps/fichiers`). Tout s'applique sous
+//! UNE prise du RAMFS (l'appelant tient le verrou) et rend une raison lisible
+//! plutot qu'un errno.
 //!
-//! * `deplace` rattache le noeud a un autre parent, sous un autre nom. Un
-//!   dossier ne peut pas entrer dans lui-meme ni dans un de ses descendants,
-//!   la destination ne doit pas deja porter ce nom (rien n'est ecrase), et
-//!   les deux dossiers doivent etre inscriptibles.
-//! * `copie` duplique un fichier, ou un dossier et tout ce qu'il contient.
-//!   Elle verifie d'avance qu'il reste assez de noeuds pour tout l'arbre : une
-//!   copie ne s'arrete jamais a moitie.
+//! `copie` duplique un fichier, ou un dossier et tout ce qu'il contient. Elle
+//! verifie d'avance qu'il reste assez de noeuds pour tout l'arbre : une copie ne
+//! s'arrete jamais a moitie.
 //!
-//! Un noeud adosse au disque ou a la memoire (image systeme, lecture seule)
-//! ne se deplace ni ne se copie ici : sa lecture passe par la couche `backing`,
-//! qui reprend le verrou du RAMFS -- la lire sous ce verrou se bloquerait.
+//! Un noeud adosse au disque ou a la memoire (image systeme, lecture seule) ne se
+//! copie pas ici : sa lecture passe par la couche `backing`, qui reprend le verrou
+//! du RAMFS -- la lire sous ce verrou se bloquerait.
 //!
 //! L'ecriture differee est avertie par `touche` des qu'un dossier sous
-//! `/persist` change : la corbeille et les documents restent durables.
+//! `/persist` change.
 
 use super::backing;
 use super::ramfs::{FileSystem, Node, NodeKind, MAX_NODES, PERM_W};
@@ -48,42 +45,6 @@ impl FileSystem {
 
     fn dossier_valide(&self, idx: usize) -> bool {
         self.nodes.get(idx).is_some_and(|n| n.used && n.kind == NodeKind::Dir)
-    }
-
-    /// Deplace `src` sous `parent`, avec le nom `nom`.
-    pub fn deplace(&mut self, src: usize, parent: usize, nom: &str) -> Result<(), &'static str> {
-        if !self.noeud_valide(src) {
-            return Err("element introuvable");
-        }
-        if !self.dossier_valide(parent) {
-            return Err("destination introuvable");
-        }
-        if backing::est_systeme(src) {
-            return Err("element en lecture seule (image syst\u{e8}me)");
-        }
-        if self.est_sous(parent, src) {
-            return Err("un dossier ne peut pas entrer dans lui-m\u{ea}me");
-        }
-        let ancien_parent = self.nodes[src].parent;
-        if !self.can(ancien_parent, PERM_W) || !self.can(parent, PERM_W) {
-            return Err("permission refus\u{e9}e");
-        }
-        if !Node::nom_acceptable(nom) {
-            return Err("nom invalide");
-        }
-        match self.find_child(parent, nom) {
-            Some(existant) if existant == src => return Ok(()),
-            Some(_) => return Err("un \u{e9}l\u{e9}ment de ce nom existe d\u{e9}j\u{e0}"),
-            None => {}
-        }
-        // Les listes d'enfants suivent : jamais d'ecriture directe de `parent`.
-        if !self.nodes[src].set_name(nom) {
-            return Err("nom invalide");
-        }
-        self.change_parent(src, parent);
-        self.touche(ancien_parent);
-        self.touche(parent);
-        Ok(())
     }
 
     /// Les noeuds de l'arbre de `src`, racine comprise, parents avant enfants.

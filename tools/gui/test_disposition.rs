@@ -24,6 +24,11 @@ mod protocole;
 #[path = "../../src/gui/disposition.rs"]
 mod disposition;
 
+#[path = "../../src/gui/atelier/dock.rs"]
+mod dock;
+#[path = "../../src/gui/atelier/ilots.rs"]
+mod ilots;
+
 use disposition::*;
 use protocole::Rect;
 
@@ -45,11 +50,9 @@ fn se_touchent(a: Rect, b: Rect) -> bool {
 // ─── Les deux barres ───────────────────────────────────────────────────────
 
 #[test]
-fn la_barre_haute_est_en_haut() {
-    let haute = barre_haute(L);
-    assert_eq!(haute.y, 0, "la barre du haut commence a la ligne 0");
-    assert_eq!(haute.largeur, L);
-    assert_eq!(haute.hauteur, HAUTEUR_BARRE);
+fn rien_n_est_reserve_en_haut() {
+    assert_eq!(HAUTEUR_BARRE, 0, "BOUCHAUD_ILOTS_V1 : tout vit dans la rangee du bas");
+    assert_eq!(disposition::ilots(L, H), barre_taches(L, H), "les ilots partagent la bande du dock");
 }
 
 #[test]
@@ -61,49 +64,71 @@ fn la_barre_des_taches_est_en_bas() {
     assert_eq!(basse.hauteur, HAUTEUR_ZONE_DOCK);
 }
 
+/// Les ilots tels que `window::rangee` les pose.
+fn rangees() -> impl Iterator<Item = (u32, u32, ilots::Rangee, dock::Contenu)> {
+    [(640u32, 480u32), (1280, 720), (1920, 1080), (3840, 2160)].into_iter().flat_map(|(l, h)| {
+        (0..6).map(move |autres| {
+            let c = dock::Contenu { epingles: 8, autres };
+            (l, h, ilots::agence(l, h, [144, 144, 196, 216], c), c)
+        })
+    })
+}
+
 /// LE test qui aurait echoue.
 ///
-/// Le tic d'horloge invalidait la barre des taches. Si les deux barres se
-/// touchaient, l'erreur se serait rattrapee toute seule. Elles ne se touchent
-/// pas : le degat annonce et les pixels qui changent etaient DISJOINTS.
+/// Le tic d'horloge invalidait une bande ou rien n'avait change. L'heure, la
+/// charge et la memoire doivent etre, ombre comprise, dans ce qu'il invalide.
 #[test]
-fn les_deux_barres_sont_disjointes() {
-    let haute = barre_haute(L);
-    let basse = barre_taches(L, H);
-    assert!(
-        !se_touchent(haute, basse),
-        "invalider l'une ne peut donc RIEN repeindre de l'autre : \
-         haute={:?} basse={:?}",
-        (haute.x, haute.y, haute.largeur, haute.hauteur),
-        (basse.x, basse.y, basse.largeur, basse.hauteur),
-    );
+fn le_tic_d_horloge_couvre_chaque_ilot_et_son_ombre() {
+    for (l, h, rangee, _) in rangees() {
+        let bande = disposition::ilots(l, h);
+        for i in ilots::ILOTS {
+            let b = rangee.boite(i);
+            if b.w == 0 { continue; }
+            let peint = empreinte_verre(Rect::neuf(b.x, b.y, b.w as u32, b.h as u32))
+                .intersecte(&Rect::neuf(0, 0, l, h));
+            // L'ombre du verre ne monte que de `DEBORD_VERRE` moins sa chute.
+            let peint = Rect::neuf(peint.x, b.y - 14, peint.largeur, (h as i32 - b.y + 14) as u32);
+            assert_eq!(peint.intersecte(&bande), peint, "{l}x{h} {i:?}");
+        }
+    }
 }
 
-/// L'heure est peinte a `y = 1` (voir `widgets::draw_topbar`). Le rectangle
-/// invalide chaque seconde doit la contenir.
 #[test]
-fn le_rectangle_de_l_horloge_contient_les_pixels_de_l_heure() {
-    let haute = barre_haute(L);
-    // `draw_text_prop(fb::WIDTH - cw - 4, 1, ...)` : coin haut droit.
-    let heure = Rect::neuf(L as i32 - 60, 1, 56, 9);
-    assert_eq!(
-        heure.intersecte(&haute),
-        heure,
-        "la barre du haut couvre entierement l'horloge"
-    );
-    assert!(
-        !se_touchent(heure, barre_taches(L, H)),
-        "la barre du BAS n'en couvre pas un seul pixel"
-    );
+fn les_ilots_se_suivent_sans_se_toucher_ni_toucher_le_dock() {
+    for (l, h, rangee, c) in rangees() {
+        let d = dock::agence(l, h, rangee.gauche, c, None, 256).cadre;
+        let vus: Vec<_> = ilots::ILOTS.iter().map(|i| rangee.boite(*i)).filter(|b| b.w > 0).collect();
+        for paire in vus.windows(2) {
+            assert_eq!(paire[0].x + paire[0].w + ilots::ECART, paire[1].x, "{l}x{h}");
+        }
+        let dernier = vus.last().unwrap();
+        assert_eq!(dernier.x + dernier.w + ilots::ECART, d.x, "{l}x{h} {c:?}");
+        assert!(vus[0].x >= 0 && d.x + d.w <= l as i32, "{l}x{h} {c:?} : hors de l'ecran");
+        // L'ensemble est centre.
+        assert!((vus[0].x - (l as i32 - d.x - d.w)).abs() <= 1, "{l}x{h} {c:?}");
+    }
 }
 
-/// Idem pour les statistiques CPU/RAM/Disque, centrees a `y = 1`.
 #[test]
-fn le_rectangle_de_l_horloge_contient_aussi_les_statistiques() {
-    let haute = barre_haute(L);
-    let stats = Rect::neuf(L as i32 / 2 - 200, 1, 400, HAUTEUR_BARRE - 2);
-    assert_eq!(stats.intersecte(&haute), stats);
-    assert!(!se_touchent(stats, barre_taches(L, H)));
+fn faute_de_place_la_memoire_puis_le_processeur_s_effacent() {
+    let c = dock::Contenu { epingles: 8, autres: 0 };
+    let voulus = [144, 144, 196, 216];
+    let mut avant = 4;
+    for l in (640..1600).rev() {
+        let r = ilots::agence(l, H, voulus, c);
+        let vu = |i| r.boite(i).w > 0;
+        assert!(vu(ilots::Ilot::Etat) && vu(ilots::Ilot::Pastille), "l={l}");
+        assert!(vu(ilots::Ilot::Processeur) || !vu(ilots::Ilot::Memoire), "l={l} : la memoire s'efface d'abord");
+        let n = ilots::ILOTS.iter().filter(|i| vu(**i)).count();
+        assert!(n <= avant, "l={l}");
+        avant = n;
+    }
+    assert_eq!(avant, 2);
+    // Un ilot non voulu ne laisse pas de trou.
+    let r = ilots::agence(1920, H, [0, 144, 196, 216], c);
+    assert_eq!(r.boite(ilots::Ilot::Processeur).w, 0);
+    assert_eq!(r.gauche, 144 + 196 + 216 + 3 * ilots::ECART);
 }
 
 #[test]
@@ -117,7 +142,7 @@ fn une_barre_reste_dans_l_ecran() {
         // le plus petit ecran ou les deux barres tiennent.
         for hauteur in [HAUTEUR_ZONE_DOCK, 200, 720] {
             let ecran = Rect::neuf(0, 0, largeur, hauteur);
-            let haute = barre_haute(largeur);
+            let haute = disposition::ilots(largeur, hauteur);
             let basse = barre_taches(largeur, hauteur);
             assert_eq!(haute.intersecte(&ecran), haute, "{largeur}x{hauteur}");
             assert_eq!(basse.intersecte(&ecran), basse, "{largeur}x{hauteur}");

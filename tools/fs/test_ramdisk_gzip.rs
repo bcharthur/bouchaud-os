@@ -10,11 +10,6 @@ extern crate alloc;
 #[allow(dead_code)]
 pub mod inflate_reel;
 
-pub mod brotli {
-    pub fn decode(_body: &[u8]) -> Option<alloc::vec::Vec<u8>> { None }
-}
-pub mod net { pub mod encoding { pub use crate::brotli; } }
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 

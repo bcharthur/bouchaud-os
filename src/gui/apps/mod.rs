@@ -6,8 +6,6 @@
 //! Le navigateur ne figure plus ici : il vit en ring 3, dans
 //! `tools/userland/navigateur/`, et s'affiche par Qt sur `/dev/fb0`.
 
-pub mod file_explorer;
-pub mod rustpad;
 pub(crate) mod releve;
 pub mod insights;
 pub mod services;
@@ -29,7 +27,8 @@ fn journal_gui_special(cmd: &str, cwd: usize, status: i32, sortie: Option<&str>)
 
 // ── Demandes d'ouverture ──────────────────────────────────────────────────────
 //
-// BOUCHAUD_NOTES_OUVRIR_V1 : Fichiers demande qu'un fichier s'ouvre dans Notes.
+// BOUCHAUD_NOTES_OUVRIR_V1 : le Terminal et Fichiers demandent qu'un fichier
+// s'ouvre dans Notes.
 // Une application n'a pas acces a la liste des fenetres : elle depose la
 // demande, le bureau la prend a son prochain tour et ouvre la fenetre.
 
@@ -44,17 +43,6 @@ pub(crate) fn prends_demande_notes() -> Option<alloc::string::String> {
     DEMANDE_NOTES.lock().take()
 }
 
-/// Un programme telecharge s'installe dans Logiciels, qui en montre la liste.
-static DEMANDE_LOGICIELS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-pub(crate) fn demande_logiciels() {
-    DEMANDE_LOGICIELS.store(true, core::sync::atomic::Ordering::Release);
-}
-
-pub(crate) fn prends_demande_logiciels() -> bool {
-    DEMANDE_LOGICIELS.swap(false, core::sync::atomic::Ordering::AcqRel)
-}
-
 // ── Clavier ───────────────────────────────────────────────────────────────────
 
 /// Transmet une touche à l'application de la fenêtre active.
@@ -62,15 +50,9 @@ pub(crate) fn prends_demande_logiciels() -> bool {
 pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::KeyEvent, _home: usize) -> bool {
     let ctrl = evenement.modificateurs.ctrl;
     let new_title: Option<alloc::string::String> = None;
-    let (files_l, files_h) = zone_files(w.w, w.h);
 
     let close = match &mut w.app {
         App::Terminal(t) => t.touche(k, evenement),
-        App::Files { cur, scroll, selected, history, ui } => {
-            file_explorer::touche_clavier(cur, scroll, selected, history, ui, files_l, files_h, k, evenement);
-            false
-        }
-        App::Rustpad { state } => rustpad::on_key(state, k),
 
         _ => false,
     };
@@ -98,46 +80,12 @@ pub(crate) fn geste(e: &crate::gui::event::KeyEvent) -> Option<crate::gui::ateli
 // ── Souris : clic ─────────────────────────────────────────────────────────────
 
 pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
-    if matches!(w.app, App::Services) {
-        services::click(mx - w.x - 3, my - w.y - TITLE_H - 2);
-        return;
-    }
-    let win_w = w.w;
-    let win_h = w.h;
-    let bx    = (w.x + 3).max(0) as usize;
-    let by    = (w.y + TITLE_H + 2).max(0) as usize;
-
-    let window_x = w.window.x;
-    let window_y = w.window.y;
-    if let App::Rustpad { state } = &mut w.app {
-        rustpad::clic(state, mx - window_x - 3, my - window_y - TITLE_H - 2);
-        return;
-    }
-    if let App::Terminal(t) = &mut w.app {
-        t.clic(mx - window_x - 3, my - window_y - TITLE_H - 2, win_w - 6, win_h - TITLE_H - 4);
-        return;
-    }
-    if let App::Files { cur, scroll, selected, history, ui } = &mut w.app {
-        let (bw, bh) = zone_files(win_w, win_h);
-        let bx = window_x + 3;
-        let by = window_y + TITLE_H + 2;
-        file_explorer::clic(cur, scroll, selected, history, ui, bw, bh, mx - bx, my - by);
-    }
-}
-
-/// Taille de la zone utile d'une fenetre Fichiers (celle que `draw_app` passe
-/// au peintre).
-fn zone_files(win_w: i32, win_h: i32) -> (i32, i32) {
-    ((win_w - 6).max(1), (win_h - TITLE_H - 4).max(1))
-}
-
-/// Clic droit dans une application native. Seul Fichiers a un menu
-/// contextuel ; les autres l'ignorent.
-pub(crate) fn app_clic_droit(w: &mut Win, mx: i32, my: i32) {
-    let (win_w, win_h, x0, y0) = (w.w, w.h, w.window.x + 3, w.window.y + TITLE_H + 2);
-    if let App::Files { cur, scroll, selected, ui, .. } = &mut w.app {
-        let (bw, bh) = zone_files(win_w, win_h);
-        file_explorer::clic_droit(*cur, *scroll, selected, ui, bw, bh, mx - x0, my - y0);
+    let (x, y) = (mx - w.window.x - 3, my - w.window.y - TITLE_H - 2);
+    let (l, h) = (w.w - 6, w.h - TITLE_H - 4);
+    match &mut w.app {
+        App::Services => services::click(x, y),
+        App::Terminal(t) => t.clic(x, y, l, h),
+        _ => {}
     }
 }
 
@@ -145,9 +93,6 @@ pub(crate) fn app_clic_droit(w: &mut Win, mx: i32, my: i32) {
 /// (un menu contextuel s'est ferme). Sinon le bureau ferme la fenetre, comme
 /// avant.
 pub(crate) fn app_echap(w: &mut Win) -> bool {
-    if let App::Files { ui, .. } = &mut w.app {
-        return file_explorer::echap(ui);
-    }
     if let App::Terminal(t) = &mut w.app {
         t.echap();
         return true;
@@ -155,36 +100,11 @@ pub(crate) fn app_echap(w: &mut Win) -> bool {
     false
 }
 
-/// Survol dans une application native : rend les rectangles ECRAN a
-/// recomposer (ancienne et nouvelle cible) quand la cible survolee change.
-pub(crate) fn app_survol(w: &mut Win, mx: i32, my: i32) -> Option<(crate::gui::protocole::Rect, crate::gui::protocole::Rect)> {
-    let (win_w, win_h, x0, y0) = (w.w, w.h, w.window.x + 3, w.window.y + TITLE_H + 2);
-    if let App::Files { cur, scroll, ui, .. } = &mut w.app {
-        let (bw, bh) = zone_files(win_w, win_h);
-        let (a, b) = file_explorer::survol(*cur, *scroll, ui, bw, bh, mx - x0, my - y0)?;
-        let ecran = |r: crate::gui::atelier::dock::Boite| crate::gui::protocole::Rect::neuf(
-            r.x + x0 - 1, r.y + y0 - 1, (r.w.max(0) + 2) as u32, (r.h.max(0) + 2) as u32);
-        return Some((ecran(a), ecran(b)));
-    }
-    None
-}
-
-// ── Souris : molette ──────────────────────────────────────────────────────────
-
 pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
     if delta == 0 { return; }
-    let (win_w, win_h) = (w.w, w.h);
-    if let App::Files { cur, scroll, ui, .. } = &mut w.app {
-        let (bw, bh) = zone_files(win_w, win_h);
-        file_explorer::molette(*cur, scroll, ui, bw, bh, delta);
-        return;
-    }
-    if let App::Terminal(t) = &mut w.app {
-        t.molette(delta);
-        return;
-    }
-    if let App::Rustpad { state } = &mut w.app {
-        rustpad::on_wheel(state, delta);
+    match &mut w.app {
+        App::Terminal(t) => t.molette(delta),
+        _ => {}
     }
 }
 
@@ -200,8 +120,7 @@ pub(crate) fn draw_app(w: &Win) {
     // Le compositeur rappelle ce peintre pour CHAQUE rectangle de degat qui
     // touche la fenetre -- y compris un degat limite a la barre de titre, a une
     // bordure ou a l'ombre. Les peintres d'application ne se contentent pas de
-    // poser des pixels : l'explorateur parcourt le RAMFS et alloue une chaine
-    // par ligne, le moniteur lit l'horloge par ports d'E/S et prend les verrous
+    // poser des pixels : le moniteur lit l'horloge par ports d'E/S et prend les verrous
     // du tas et de l'ordonnanceur -- le tout sous le gros verrou du noyau.
     //
     // La decoupe jetait les pixels ; elle ne pouvait rien contre le travail qui
@@ -221,11 +140,8 @@ pub(crate) fn draw_app(w: &Win) {
     }
     match &w.app {
         App::Terminal(t) => t.dessine(bx, by, bw, bh),
-        App::Files { cur, scroll, selected, history, ui } =>
-            file_explorer::draw(*cur, *scroll, *selected, history, ui, bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),
         App::Insights                       => insights::draw(bx, by, bw, bh),
-        App::Rustpad { state }              => rustpad::draw(state, bx, by, bw, bh),
         // Le contenu d'un client ring 3 n'est pas dessine : il est *compose*.
         // Les pixels existent deja, dans la surface partagee.
         App::Navigateur { client }          => crate::gui::widgets::compose_client(w, client),

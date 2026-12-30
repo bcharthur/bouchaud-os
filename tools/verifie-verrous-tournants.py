@@ -33,7 +33,8 @@ ATTENTE = re.compile(
     r"|attente_cedante"
     r"|park_current_on"
     r"|\.wait\("
-    r"|shootdown_tlb"
+    r"|attend_shootdown"
+    r"|barriere_cr3"
     r"|block::read_blocks"
 )
 

@@ -81,8 +81,7 @@ fn enregistre_maintenant() -> Result<(), &'static str> {
         fs.write_node(fichier, &contenu);
     }
     CHARGE.store(true, Ordering::Release);
-    if crate::fs::persistance::synchronise() != 0 { return Err("synchronisation du disque en echec"); }
-    Ok(())
+    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
 }
 
 fn fil_enregistre() -> ! {
@@ -158,12 +157,15 @@ pub fn permise_chemin(security: Snapshot, chemin: &str) -> bool {
         || permissions::pour_chemin(chemin).map_or(true, |p| REGISTRE.lock().permise(security.application, p))
 }
 
+pub fn accordee(application: u16, permission: Permission) -> bool { REGISTRE.lock().permise(application, permission) }
+
 /// Une application se desinstalle : son dossier s'en va, ses droits aussi.
 pub fn dossier_retire(chemin: &str) {
     let Some(nom) = permissions::application_de(chemin) else { return };
     if nom != permissions::WINDOWS && chemin.ends_with(nom) && chemin.rsplit('/').next() == Some(nom)
         && REGISTRE.lock().oublie(nom)
     {
+        super::retrait::coupe_tout(numero(nom));
         enregistre();
     }
 }
@@ -190,6 +192,7 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
     };
     crate::serial_println!("BOUCHAUD_PERMISSION_DECIDEE application=\"{}\" permission={} permise={}",
         nom, permission.cle(), permise as u8);
+    if neuf && !permise { super::retrait::coupe(application, permission); }
     if neuf { enregistre(); }
     change();
 }

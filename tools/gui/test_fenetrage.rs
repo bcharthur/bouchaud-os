@@ -500,3 +500,14 @@ fn plein_ecran_demande_par_le_programme() {
         assert_eq!((w.rect(), w.placement, w.plein_ecran()), (depart, placement, false));
     }
 }
+
+/// Un appui sur une fenetre agrandie la remontait a y = -80 : barre de titre
+/// hors de l'ecran, puis panique du noyau a la capture suivante.
+#[test]
+fn une_fenetre_trop_haute_garde_sa_barre_de_titre() {
+    let zone = WorkArea(Rect::new(0, 0, 1920, 1000));
+    for r in [Rect::new(0, 0, 1920, 1080), Rect::new(-40, -300, 900, 2000), Rect::new(1900, 990, 640, 480)] {
+        let c = zone.constrain(r, 90, 50);
+        assert!(c.x >= 0 && c.y >= 0 && c.right() <= 1920 && c.bottom() <= 1000, "{r:?} -> {c:?}");
+    }
+}

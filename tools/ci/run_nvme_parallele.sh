@@ -96,11 +96,21 @@ if [[ ${BO_NVME_RETARD:-0} == 1 ]]; then
     support="nbd:unix:$socket_dir/nbd,readonly=on"
 fi
 
+moniteur=()
+if [[ ${BO_NVME_FIGE:-0} == 1 ]]; then
+    [[ ${BO_NVME_MESURE:-0} == 1 ]] || { echo 'Le figement demande le profil de charge' >&2; exit 1; }
+    fige_dir=$(mktemp -d) || exit 1
+    moniteur=(-monitor "unix:$fige_dir/m,server,nowait")
+    python3 tools/ci/stockage/nvme_fige.py "$fige_dir/m" "$LOG" >"$RACINE/fige.log" 2>&1 &
+    figeur=$!
+    trap 'kill "$figeur" 2>/dev/null; rm -rf -- "$fige_dir"' EXIT
+fi
+
 echo "=== QEMU NVMe : profondeur de file ==="
 timeout 240 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" \
   -drive format=raw,file="$SCENARIO" \
-  -m 2048 -smp 4 -display none -no-reboot \
+  -m 2048 -smp 4 -display none -no-reboot "${moniteur[@]}" \
   -drive if=none,id=nvm,format=raw,file="$support" \
   -device nvme,serial=bouchaud0,drive=nvm \
   -serial file:"$LOG" || { echo "QEMU en échec ou expiré" >&2; exit 1; }
@@ -121,6 +131,22 @@ NETTOYE="$RACINE/propre.log"
 sed -e 's/\x1b\[[0-9;]*m//g' "$LOG" > "$NETTOYE"
 grep -aE 'BOUCHAUD_NVME_EMPLACEMENTS|NVME_PARALLELE' "$NETTOYE" || true
 echo "--- fin du releve ---"
+
+if [[ ${BO_NVME_FIGE:-0} == 1 ]]; then
+    # Un seul silence de deux secondes, plusieurs lectures en vol : elles
+    # echouent, le disque reste en service et rend tous ses emplacements.
+    cat "$RACINE/fige.log"
+    grep -q NVME_FIGE_LIBERE "$RACINE/fige.log" || exit 1
+    n=$(grep -ac 'NVME_IO_DELAI cid=' "$NETTOYE")
+    [ "$n" -ge 2 ] || { echo "NVME_FIGE_NON_CONVAINCANT echeances=$n" >&2; exit 1; }
+    if grep -aq BOUCHAUD_NVME_HORS_SERVICE "$NETTOYE"; then
+        echo "NVME_FIGE_ECHEC un seul silence a retire le disque du service" >&2; exit 1
+    fi
+    [ "$(grep -acE 'NVME_PARALLELE lecteurs=8 fini=1 reussies=1024 echecs=0 emplacements=4 libres=4' "$NETTOYE")" = 2 ] \
+        || { echo "NVME_FIGE_ECHEC le disque n'a pas repris" >&2; exit 1; }
+    echo "NVME_FIGE_OK echeances=$n"
+    exit 0
+fi
 
 if [[ ${BO_NVME_RETARD:-0} == 1 ]]; then
     python3 tools/ci/stockage/verifie_nvme_tardif.py "$NETTOYE" "$RACINE/nbdkit.log"

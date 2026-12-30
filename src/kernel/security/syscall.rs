@@ -59,8 +59,10 @@ const SETDOMAINNAME: u64 = 171;
 const IOPL: u64 = 172;
 const IOPERM: u64 = 173;
 const CONNECT: u64 = 42;
+const RT_SIGQUEUEINFO: u64 = 129;
 const TKILL: u64 = 200;
 const TGKILL: u64 = 234;
+const RT_TGSIGQUEUEINFO: u64 = 297;
 const OPENAT: u64 = 257;
 const MKDIRAT: u64 = 258;
 const MKNODAT: u64 = 259;
@@ -615,6 +617,10 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
         }
         TKILL => signal_thread_allowed(args[0] as u32),
         TGKILL => signal_process_allowed(args[0] as u32, "tgkill-other-uid"),
+        // Une valeur jointe ne donne aucun droit de plus que `kill`.
+        RT_SIGQUEUEINFO | RT_TGSIGQUEUEINFO => {
+            signal_process_allowed(args[0] as u32, "sigqueue-other-uid")
+        }
 
         PTRACE => require(Capabilities::DEBUG, "ptrace", args[0])
             .unwrap_or(GateDecision::Allow),

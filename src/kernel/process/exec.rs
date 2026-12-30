@@ -100,6 +100,23 @@ fn resolve_file_node(path: &str, cwd: usize) -> Result<usize, String> {
     Ok(node)
 }
 
+/// Niveaux d'un script dont l'interpreteur est lui-meme un script.
+pub(crate) const SCRIPTS_MAX: usize = 4;
+
+/// L'interpreteur d'un script `#!`, et les arguments sous lesquels le lancer :
+/// comme Linux, (interpreteur, argument, chemin du script, arguments d'origine).
+/// La meme lecture pour `execve` et pour un lancement par le noyau.
+pub(crate) fn script(node: usize, path: &str, argv: &[String]) -> Result<Option<(String, Vec<String>)>, ()> {
+    let mut tete = [0u8; crate::kernel::loader::format::TETE_SCRIPT];
+    let lu = crate::fs::backing::read_at(node, 0, &mut tete).min(tete.len());
+    let Some((interprete, argument)) = crate::kernel::loader::format::shebang(&tete[..lu])? else { return Ok(None) };
+    let mut neuf = alloc::vec![interprete.to_string()];
+    if !argument.is_empty() { neuf.push(argument.to_string()); }
+    neuf.push(path.to_string());
+    neuf.extend(argv.iter().skip(1).cloned());
+    Ok(Some((interprete.to_string(), neuf)))
+}
+
 #[derive(Clone, Copy)]
 enum ImageSource<'a> {
     Node(usize),
@@ -374,6 +391,23 @@ fn construit_tache(
     ),
     String,
 > {
+    // BOUCHAUD_SCRIPT_DEPUIS_LE_SHELL_V1 : `pip3` tape au shell repondait
+    // « signature ELF absente ». Seul `execve` savait suivre un `#!`.
+    let (mut nom_image, mut arguments, mut source) = (name.to_string(), argv.to_vec(), source);
+    let mut scripts: Vec<String> = Vec::new();
+    while let ImageSource::Node(node) = source {
+        let lu = script(node, &nom_image, &arguments)
+            .map_err(|_| alloc::format!("{} : premiere ligne #! illisible", nom_image))?;
+        let Some((interprete, neufs)) = lu else { break };
+        if scripts.len() == SCRIPTS_MAX {
+            return Err(alloc::format!("{} : trop de scripts imbriques", name));
+        }
+        let suivant = resolve_file_node(&interprete, cwd)
+            .map_err(|motif| alloc::format!("{} : interpreteur refuse, {}", nom_image, motif))?;
+        scripts.push(core::mem::replace(&mut nom_image, interprete));
+        (arguments, source) = (neufs, ImageSource::Node(suivant));
+    }
+    let (name, argv) = (nom_image.as_str(), &arguments[..]);
     crate::kernel::perf::exec_start(name);
     // BOUCHAUD_C24_COUT_DE_L_EXEC
     //
@@ -428,6 +462,9 @@ fn construit_tache(
         None => envp.to_vec(),
     };
     let envp = &envp[..];
+    // Apres `prepare`, qui pose l'heritage de securite : un script appartient a
+    // son application, pas a celle de son interpreteur.
+    for s in &scripts { crate::kernel::security::policy::script_de(&process, s); }
 
     let mut noeuds = Vec::new();
     if let ImageSource::Node(node) = source {

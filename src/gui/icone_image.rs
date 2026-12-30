@@ -304,16 +304,17 @@ impl Cache {
     }
 
     /// L'icone `cle`, calculee par `fabrique` au premier appel. `None` si la
-    /// fabrique echoue ou si l'icone depasse a elle seule le budget (elle est
+    /// fabrique echoue (retenu : une icone illisible n'est decodee qu'une fois,
+    /// pas a chaque image affichee) ou si l'icone depasse a elle seule le budget (elle est
     /// alors refusee plutot que de vider tout le cache pour rien).
     pub fn obtient(&mut self, cle: Cle, fabrique: impl FnOnce() -> Option<Vec<u32>>) -> Option<&[u32]> {
         self.horloge += 1;
         let tick = self.horloge;
         if let Some(i) = self.entrees.iter().position(|e| e.0 == cle) {
             self.entrees[i].1 = tick;
-            return Some(&self.entrees[i].2);
+            return Some(self.entrees[i].2.as_slice()).filter(|p| !p.is_empty());
         }
-        let pixels = fabrique()?;
+        let pixels = fabrique().unwrap_or_default();
         if pixels.len() > self.budget {
             return None;
         }
@@ -323,6 +324,6 @@ impl Cache {
         }
         self.utilise += pixels.len();
         self.entrees.push((cle, tick, pixels));
-        self.entrees.last().map(|e| e.2.as_slice())
+        self.entrees.last().map(|e| e.2.as_slice()).filter(|p| !p.is_empty())
     }
 }

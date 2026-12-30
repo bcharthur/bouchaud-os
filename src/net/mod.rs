@@ -5,7 +5,7 @@
 //!   internet/    L3  reseau        ipv4, icmp
 //!   transport/   L4  transport     tcp, udp
 //!   security/    L5/6 session+pres tls (1.3 : handshake, record, crypto, x509)
-//!   encoding/    L6  presentation  inflate (deflate/gzip), brotli
+//!   encoding/    L6  presentation  inflate (deflate/gzip)
 //!   application/ L7  application   dns, dhcp, http, http2, hpack, html
 //!   stack.rs         moteur de pile (loopback) + ce module : interface,
 //!                    routage, fetch HTTP(S), commandes (ping, ifconfig...).
@@ -48,7 +48,7 @@ pub use link::{ethernet, arp};
 pub use internet::{ipv4, icmp};
 pub use transport::{tcp, udp};
 pub use security::tls;
-pub use encoding::{inflate, brotli};
+pub use encoding::inflate;
 pub use application::{dns, dhcp, http, http2, hpack, html};
 
 use crate::arch::x86_64::pci;

@@ -294,7 +294,7 @@ impl Client {
             processus.metadata.lock().ecran = Some(ecran);
             let surface = FileDesc::fichier_partage_inscriptible(surface_node);
             let gui = FileDesc::new(FdKind::SocketPair(canal_client.clone(), canal_wm.clone()));
-            let (fd_surface, fd_gui) = {
+            {
                 let mut files = processus.files.lock();
                 // Le binaire Ladybird de référence imprime les URL complètes.
                 // Éviter la fuite des paramètres de connexion sur COM1.
@@ -305,8 +305,9 @@ impl Client {
                         }
                     }
                 }
-                (files.insert(surface), files.insert(gui))
-            };
+            }
+            let fd_surface = processus.files.installe(surface);
+            let fd_gui = processus.files.installe(gui);
             alloc::vec![
                 alloc::format!("BO_SURFACE_FD={}", fd_surface),
                 alloc::format!("BO_SURFACE_WIDTH={}", largeur_px),
@@ -984,9 +985,20 @@ impl Client {
                 false
             }
             Genre::OuvreApplication => {
-                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_ASSISTANT
-                    && core::str::from_utf8(charge).is_ok_and(crate::gui::recherche::demande_application);
+                use crate::gui::window_manager::{CHEMIN_ASSISTANT, CHEMIN_FICHIERS};
+                let nom = core::str::from_utf8(charge).unwrap_or_default();
+                // Fichiers n'ouvre que Logiciels, pour un programme telecharge.
+                let permis = self.image == CHEMIN_ASSISTANT || (self.image == CHEMIN_FICHIERS && nom == "Logiciels");
+                let acceptee = self.a_le_focus && permis && crate::gui::recherche::demande_application(nom);
                 crate::serial_println!("BOUCHAUD_ASSISTANT_OUVRE acceptee={}", acceptee as u8);
+                false
+            }
+            Genre::OuvreDocument => {
+                let chemin = core::str::from_utf8(charge).ok()
+                    .filter(|_| self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_FICHIERS)
+                    .and_then(|c| crate::fs::vfs_chemins::normalise_absolu(c).ok());
+                crate::serial_println!("BOUCHAUD_FICHIERS_OUVRE acceptee={}", chemin.is_some() as u8);
+                if let Some(c) = chemin { crate::gui::apps::demande_notes(c); }
                 false
             }
             Genre::ReglageRadio => {

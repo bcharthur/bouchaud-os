@@ -143,7 +143,7 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
 
 - **Ladybird** (BSD 2-Clause), épinglé et patché, ainsi que ses dépendances (ICU, OpenSSL, Skia, HarfBuzz, FreeType…) : voir [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) et [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/).
 - **DOOM**, **frame-rust** (GPL-3.0, fond du bureau) et **VirtualGL** (wxWindows, image de laboratoire) : programmes séparés du noyau. Ce que la diffusion d'une image oblige à fournir est listé dans [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-- **Crates Rust** du noyau (fontdue, smoltcp, wasmi, hashbrown, x86_64…) : licences permissives, recensées dans les notices.
+- **Crates Rust** du noyau (fontdue, smoltcp, hashbrown, x86_64…) : licences permissives, recensées dans les notices.
 - **Modèle de vision des fonds d'écran** : EfficientViT-Seg B1 (Apache-2.0).
 - **Photo des captures** : « Turn Basin and VAB at sunset », KSC-2010-5144, NASA/Troy Cryder.
 - **Polices DejaVu** : licence Bitstream Vera / DejaVu.

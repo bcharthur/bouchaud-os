@@ -237,7 +237,7 @@ static void dessine(void)
         at_contour(&toile, (int)x, (int)y, (int)l, (int)h, 12, AT_VOILE, 20);
         /* Les signes montres ; le libelle interne reste celui du clavier. */
         const char *vu = !police.octets ? t : t[0] == '*' ? "\u00d7" : t[0] == '/' ? "\u00f7" : t[0] == '-' ? "\u2013" : t[0] == '<' ? "\u232b" : t;
-        texte_dans(x, y, l, h, vu, 0, operation ? 0xffffff : AT_ENCRE);
+        texte_dans(x, y, l, h, vu, 0, operation ? AT_SUR_ACCENT : AT_ENCRE);
     }
     trame();
 }

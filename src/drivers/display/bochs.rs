@@ -1719,21 +1719,21 @@ pub fn draw_text_rgb(x: usize, y: usize, s: &str, rgb_color: u32, scale: usize) 
 }
 
 /// Dessine `s` en mode **proportionnel** via le rasterizer TTF from-scratch
-/// (DejaVu Sans, antialiasé, BTreeMap cache). Repli bitmap si indisponible.
+/// (Selawik, repli DejaVu Sans, antialiasé). Repli bitmap si indisponible.
 /// Retourne la position X finale.
 pub fn draw_text_prop(x: usize, y: usize, s: &str, rgb_color: u32, px: f32, bold: bool) -> usize {
     use crate::gui::font as ftf;
-    // La police DejaVu Sans est embarquee et possede deux rasteriseurs
+    // Les polices sont embarquees et possedent deux rasteriseurs
     // anticreneles. Ne jamais substituer silencieusement la police bitmap :
     // un echec total doit rester visible dans les diagnostics, pas degrader
     // l'interface en glyphes 8x8.
     let _ = ftf::draw_text(x as i32, y as i32, s, rgb_color, px as i32, bold);
-    x + ftf::text_width(s, px as i32) as usize
+    x + ftf::text_width(s, px as i32, bold) as usize
 }
 
 /// Largeur en pixels d'une chaîne proportionnelle (sans dessin).
-pub fn text_width(s: &str, px: f32, _bold: bool) -> usize {
-    crate::gui::font::text_width(s, px as i32) as usize
+pub fn text_width(s: &str, px: f32, bold: bool) -> usize {
+    crate::gui::font::text_width(s, px as i32, bold) as usize
 }
 
 pub mod font;

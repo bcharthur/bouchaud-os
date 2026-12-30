@@ -25,6 +25,7 @@ pub mod cache_jetable;
 pub mod inotify;
 pub mod inotify_core;
 pub mod dossiers;
+pub mod durabilite;
 pub mod dossiers_politique;
 pub mod ecriture_differee;
 pub mod ecriture_differee_politique;
@@ -32,6 +33,7 @@ pub mod gpt;
 /// BOUCHAUD_FIND_PARCOURS_V1 : parcours pur et borne (find).
 pub mod parcours;
 pub mod persistance;
+pub mod noms;
 pub mod operations;
 pub mod liens;
 pub mod ramfs;

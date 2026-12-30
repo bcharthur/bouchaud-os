@@ -615,7 +615,7 @@ pub fn publie_les_indicateurs() {
             );
         }
     }
-    for protocole in ["net.tls", "net.http1", "net.http2", "net.hpack", "net.gzip", "net.brotli"] {
+    for protocole in ["net.tls", "net.http1", "net.http2", "net.hpack", "net.gzip"] {
         if etat_de(protocole) == Etat::Inconnu {
             etat_car(
                 protocole,

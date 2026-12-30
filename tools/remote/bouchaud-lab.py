@@ -185,6 +185,7 @@ COMMANDES = [
 
     # BOUCHAUD_P0_REMOTE_CONTROL_V1
     Commande("system-reboot", "system reboot", 100),
+    Commande("system-panique", "system panique", 102),
     Commande("system-shutdown", "system shutdown", 101),
     Commande("browser-start", "browser start", 110),
     Commande("browser-stop", "browser stop", 111),

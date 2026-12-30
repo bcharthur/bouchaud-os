@@ -113,8 +113,9 @@ const DEXT: [u16; 30] = [
     7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 ];
 
-/// Ou va le flux decompresse. `Vec` : sans borne (corps HTTP, PNG).
-/// `SortieBornee` : une tranche fixe -- deborder est une ERREUR, jamais une
+/// Ou va le flux decompresse. `SortiePlafonnee` : un `Vec` qui ne depasse
+/// jamais son plafond (corps HTTP, PNG). `Vec` : seulement quand la taille
+/// annoncee a deja ete jugee (`gzip_decode_verifie`). `SortieBornee` : une tranche fixe -- deborder est une ERREUR, jamais une
 /// reallocation (BOUCHAUD_RAMDISK_GZIP_V1 : la tranche n'est pas au tas).
 pub trait Sortie {
     fn pousse(&mut self, octet: u8) -> Result<(), ()>;
@@ -128,6 +129,31 @@ impl Sortie for Vec<u8> {
     fn etend(&mut self, octets: &[u8]) -> Result<(), ()> { self.extend_from_slice(octets); Ok(()) }
     fn longueur(&self) -> usize { self.len() }
     fn octet(&self, i: usize) -> u8 { self[i] }
+}
+
+/// BOUCHAUD_DECOMPRESSION_BORNEE_V1 : quelques Kio peuvent se decompresser en
+/// plusieurs Gio. Au-dela du plafond, ou sans memoire, c'est une erreur ; une
+/// allocation infaillible arretait la machine.
+struct SortiePlafonnee {
+    octets: Vec<u8>,
+    plafond: usize,
+}
+
+impl Sortie for SortiePlafonnee {
+    fn pousse(&mut self, octet: u8) -> Result<(), ()> {
+        if self.octets.len() == self.plafond { return Err(()); }
+        if self.octets.len() == self.octets.capacity() { self.octets.try_reserve(1).map_err(|_| ())?; }
+        self.octets.push(octet);
+        Ok(())
+    }
+    fn etend(&mut self, octets: &[u8]) -> Result<(), ()> {
+        if octets.len() > self.plafond - self.octets.len() { return Err(()); }
+        self.octets.try_reserve(octets.len()).map_err(|_| ())?;
+        self.octets.extend_from_slice(octets);
+        Ok(())
+    }
+    fn longueur(&self) -> usize { self.octets.len() }
+    fn octet(&self, i: usize) -> u8 { self.octets[i] }
 }
 
 pub struct SortieBornee<'a> {
@@ -266,10 +292,13 @@ fn dynamic<S: Sortie>(br: &mut BitReader, out: &mut S) -> Result<(), ()> {
     codes(br, out, &lencode2, &distcode)
 }
 
-/// Decompresse un flux DEFLATE brut (sans en-tete).
-pub fn inflate(data: &[u8]) -> Result<Vec<u8>, ()> {
+/// Plafond d'un corps HTTP ou d'un fichier d'archive decompresse.
+pub const PLAFOND: usize = 64 << 20;
+
+/// Decompresse un flux DEFLATE brut (sans en-tete), `plafond` octets au plus.
+pub fn inflate(data: &[u8], plafond: usize) -> Result<Vec<u8>, ()> {
     let mut br = BitReader::new(data);
-    let mut out = Vec::new();
+    let mut out = SortiePlafonnee { octets: Vec::new(), plafond };
     loop {
         let last = br.bits(1)?;
         let btype = br.bits(2)?;
@@ -281,21 +310,21 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, ()> {
         }
         if last == 1 { break; }
     }
-    Ok(out)
+    Ok(out.octets)
 }
 
 /// Decompresse un flux zlib (RFC 1950) : 2 octets d'en-tete + DEFLATE + Adler32.
-pub fn zlib_decode(data: &[u8]) -> Result<Vec<u8>, ()> {
+pub fn zlib_decode(data: &[u8], plafond: usize) -> Result<Vec<u8>, ()> {
     if data.len() < 2 { return Err(()); }
     // CMF/FLG ; bit FDICT (0x20 de FLG) non gere.
     if data[1] & 0x20 != 0 { return Err(()); }
-    inflate(&data[2..])
+    inflate(&data[2..], plafond)
 }
 
 /// Decompresse un flux gzip (RFC 1952) : en-tete variable + DEFLATE + CRC.
 pub fn gzip_decode(data: &[u8]) -> Result<Vec<u8>, ()> {
     let pos = gzip_debut(data)?;
-    inflate(&data[pos..])
+    inflate(&data[pos..], PLAFOND)
 }
 
 /// CRC32 IEEE par table (celui du gzip). La table est calculee une fois par
@@ -411,10 +440,7 @@ pub fn decode_content(encoding: &str, body: &[u8]) -> Option<Vec<u8>> {
     } else if enc.contains("deflate") {
         // "deflate" HTTP = zlib en theorie ; certains serveurs envoient du DEFLATE
         // brut. On tente zlib puis brut.
-        zlib_decode(body).ok().or_else(|| inflate(body).ok())
-    } else if enc.contains("br") {
-        // Brotli (RFC 7932) : decodeur complet avec dictionnaire statique.
-        super::brotli::decode(body)
+        zlib_decode(body, PLAFOND).ok().or_else(|| inflate(body, PLAFOND).ok())
     } else {
         None
     }
@@ -427,7 +453,7 @@ pub fn selftest() -> Result<(), &'static str> {
     // Bloc DEFLATE "stored" contenant "abc" :
     //   01 (last, type=00) 03 00 (len=3) fc ff (~len) 'a' 'b' 'c'
     let stored = [0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
-    let out = inflate(&stored).map_err(|_| "inflate stored")?;
+    let out = inflate(&stored, PLAFOND).map_err(|_| "inflate stored")?;
     if out != b"abc" { return Err("stored != abc"); }
     Ok(())
 }

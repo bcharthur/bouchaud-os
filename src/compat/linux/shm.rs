@@ -207,7 +207,7 @@ pub fn sys_shmctl(id: i32, ordre: u32, tampon: u64) -> i64 {
             }
             IPC_SET => {
                 // `shm_perm.mode`, seul champ qui ait un sens ici.
-                let Some(mode) = user_read(tampon + 20, 4) else { return -errno::EFAULT };
+                let Some(mode) = user_read(tampon.wrapping_add(20), 4) else { return -errno::EFAULT };
                 s.mode = u32::from_le_bytes([mode[0], mode[1], mode[2], mode[3]]) & 0o777;
                 return 0;
             }

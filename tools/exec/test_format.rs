@@ -540,3 +540,17 @@ fn test_pe_hello_exe_passe_la_validation() {
         "hello.exe doit etre accepte",
     );
 }
+
+#[test]
+fn un_shebang_se_lit_comme_sous_linux() {
+    assert_eq!(format::shebang(b"#!/bin/sh\necho"), Ok(Some(("/bin/sh", ""))));
+    assert_eq!(format::shebang(b"#! /usr/bin/env  python3 -u \n"), Ok(Some(("/usr/bin/env", "python3 -u"))));
+    assert_eq!(format::shebang(b"#!/bin/sh"), Ok(Some(("/bin/sh", ""))));
+    assert_eq!(format::shebang(b"\x7fELF"), Ok(None));
+    assert_eq!(format::shebang(b""), Ok(None));
+    assert_eq!(format::shebang(b"#!\n"), Err(()));
+    assert_eq!(format::shebang(b"#!\xff\n"), Err(()));
+    let mut long = b"#!/".to_vec();
+    long.resize(format::TETE_SCRIPT, b'a');
+    assert_eq!(format::shebang(&long), Err(()), "un chemin coupe n'est pas un interpreteur");
+}

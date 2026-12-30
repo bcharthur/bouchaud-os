@@ -23,7 +23,7 @@
 #define CYAN AT_CYAN
 #define VERT AT_SUCCES
 #define VIOLET AT_VIOLET
-#define ORANGE 0xf08a5d
+#define CORAIL AT_CORAIL
 
 struct valeur { uint64_t v; int ok; };
 
@@ -223,7 +223,7 @@ static void carte_graphique(int x, int y, int l, int h)
     /* Six lignes de chiffres dessous ; la courbe prend le reste. */
     int g = h - 32 - 10 - 6 * 19 - 8;
     if (g < 44) g = 44;
-    courbe(x + 10, y + 32, l - 20, g, &h_gpu, ORANGE);
+    courbe(x + 10, y + 32, l - 20, g, &h_gpu, CORAIL);
     int xm = x + l / 2, ly = y + 32 + g + 10, d1 = xm - 12, d2 = x + l - 12;
     ligne_kv(x + 12, ly, d1, "Occupation", nombre(s, sizeof s, gpu.occupation, " %"), ENCRE);
     ligne_kv(xm + 4, ly, d2, "Fréquence", nombre(s, sizeof s, gpu.mhz, " MHz"), ENCRE);
@@ -267,7 +267,7 @@ static void dessine(uint32_t l, uint32_t h)
     int m = 10, y = 50, ht = 84, lt = (W - 5 * m) / 4;
     mes_pm(p, sizeof p, charge_globale);
     tuile(m, y, lt, ht, "Processeur", p, nombre(a, sizeof a, cpu_mhz, " MHz"), &h_cpu, CYAN);
-    tuile(m + (lt + m), y, lt, ht, "Carte graphique", nombre(b, sizeof b, gpu.occupation, " %"), nombre(a, sizeof a, gpu.mhz, " MHz"), &h_gpu, ORANGE);
+    tuile(m + (lt + m), y, lt, ht, "Carte graphique", nombre(b, sizeof b, gpu.occupation, " %"), nombre(a, sizeof a, gpu.mhz, " MHz"), &h_gpu, CORAIL);
     if (ram_ok) snprintf(p, sizeof p, "%llu %%", (unsigned long long)(ram_utilisee * 100 / ram_totale)); else snprintf(p, sizeof p, "N/A");
     if (ram_ok) mes_octets(a, sizeof a, ram_utilisee); else snprintf(a, sizeof a, "N/A");
     tuile(m + 2 * (lt + m), y, lt, ht, "Mémoire", p, a, &h_ram, VIOLET);

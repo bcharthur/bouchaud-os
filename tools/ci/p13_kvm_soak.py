@@ -3,6 +3,11 @@
 
 N'édite pas les critères P13 ; aucun `NON_QUALIFIANT` ne compte comme cycle réussi.
 Le scénario est créé par fabrique-scenario-endurance.sh et doit être fourni.
+
+BOUCHAUD_P13_ENDURANCE_REELLE_V1 : `--cycle-seconds` est le délai maximal d'un
+cycle, pas sa durée. Sur une vraie machine il finit en 24 s, et « 30 min »
+n'étaient que 6 x 24 s. Les cycles se répètent donc jusqu'à `--minutes` de temps
+réellement passé dans la machine virtuelle ; ce temps mesuré fait le verdict.
 """
 from __future__ import annotations
 
@@ -54,22 +59,39 @@ def run_one(qemu: str, boot: Path, disk: Path, log: Path, sec: int, required: li
                '-serial', f'file:{log}']
     timed_out = False
     rc = None
+    debut = time.monotonic()
     try:
         proc = subprocess.run(command, timeout=sec, check=False)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
         timed_out = True
+    ecoule = time.monotonic() - debut
     scanned = scan_file(log, required_markers=required)
     text = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
     strict, missing = markers_ok(text, required + ['ENDURANCE_ORDONNANCEUR_OK', '=== AUTORUN FIN === statut=0'])
     findings = [{'kind': f.kind, 'line': f.line, 'text': f.text} for f in scanned.findings]
-    result = {'log': str(log), 'seconds': sec, 'timed_out': timed_out,
+    result = {'log': str(log), 'limit_s': sec, 'elapsed_s': round(ecoule, 1), 'timed_out': timed_out,
               'qemu_rc': rc, 'required_missing': list(scanned.required_markers_missing) + missing,
               'findings': findings, 'kvm_requested': True,
               'ok': (timed_out or rc == 0) and scanned.ok and strict}
     if result['ok']:
         image.unlink(missing_ok=True)
     return result
+
+
+def endure(cycle, total: float, minimum: int) -> tuple[list[dict], float, bool]:
+    """Rejoue `cycle(n)` jusqu'à `total` secondes réelles et `minimum` cycles.
+
+    Un cycle raté condamne le verdict ; on finit le minimum pour le diagnostic,
+    sans tenir la machine plus longtemps.
+    """
+    results: list[dict] = []
+    temps = 0.0
+    while len(results) < minimum or (temps < total and all(r['ok'] for r in results)):
+        r = cycle(len(results) + 1)
+        results.append(r)
+        temps += r['elapsed_s']
+    return results, temps, temps >= total and len(results) >= minimum and all(r['ok'] for r in results)
 
 
 def main() -> int:
@@ -96,20 +118,19 @@ def main() -> int:
     total = ns.minutes * 60
     # Nombre de cycles entiers, pas budget tronqué par le coût des redémarrages.
     expected_min = (total + ns.cycle_seconds - 1) // ns.cycle_seconds
-    results = []
-    for _ in range(expected_min):
-        idx = len(results) + 1
+    def cycle(idx: int) -> dict:
         log = ns.output / f'cycle-{idx:04d}' / 'smp8.log'
         r = run_one(qemu, ns.bootimage, ns.disk, log, ns.cycle_seconds, required)
-        results.append(r)
-        print(f"SMP8_KVM_CYCLE n={idx} verdict={'QUALIFIE' if r['ok'] else 'NON_QUALIFIANT'} missing={len(r['required_missing'])} fatals={len(r['findings'])}", flush=True)
-    # Aucun cycle tronqué ou ignoré ne contribue à la preuve.
-    qualified = len(results) >= expected_min and all(r['ok'] for r in results)
+        print(f"SMP8_KVM_CYCLE n={idx} verdict={'QUALIFIE' if r['ok'] else 'NON_QUALIFIANT'} missing={len(r['required_missing'])} fatals={len(r['findings'])} duree_s={r['elapsed_s']}", flush=True)
+        return r
+
+    results, temps, qualified = endure(cycle, total, expected_min)
     payload = {'schema': 1, 'mode': 'kvm_host_8cpu', 'boot_sha256': hashlib.sha256(ns.bootimage.read_bytes()).hexdigest(),
                'cycles': results, 'expected_min_cycles': expected_min,
+               'required_s': total, 'elapsed_s': round(temps, 1),
                'result': 'QUALIFIE' if qualified else 'NOT_ESTABLISHED'}
     (ns.output / 'summary.json').write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
-    print(f"SMP8_KVM_ENDURANCE verdict={payload['result']} cycles={len(results)}/{expected_min}")
+    print(f"SMP8_KVM_ENDURANCE verdict={payload['result']} cycles={len(results)}/{expected_min} duree_s={temps:.0f}/{total}")
     return 0 if qualified else 1
 
 

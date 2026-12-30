@@ -876,6 +876,7 @@ class TableDuProtocole(unittest.TestCase):
             "internet-start": ("internet proof start", 19),
             "internet": ("internet proof status", 20),
             "system-reboot": ("system reboot", 100),
+            "system-panique": ("system panique", 102),
             "system-shutdown": ("system shutdown", 101),
             "browser-start": ("browser start", 110),
             "browser-stop": ("browser stop", 111),

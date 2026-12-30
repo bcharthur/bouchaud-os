@@ -601,6 +601,11 @@ pub fn process_of_tid(tid: u32) -> Option<Arc<Process>> {
         .map(|t| t.process.clone())
 }
 
+/// Un fil de ce numero peut-il encore s'executer ?
+pub fn fil_vivant(tid: u32) -> bool {
+    tasks().iter().any(|t| t.tid == tid && t.state != TaskState::Zombie)
+}
+
 /// Alloue un identifiant de tache.
 pub fn alloc_tid() -> u32 {
     NEXT_TID.fetch_add(1, Ordering::Relaxed)
@@ -840,10 +845,12 @@ fn clear_current_process_local() {
 pub fn fault_retry_yield() {
     FAULT_RETRY_YIELDS.fetch_add(1, Ordering::Relaxed);
     if !schedule() {
-        // With no local peer, schedule() deliberately does not HLT a Ready
-        // task. A continuously mutating remote mapping would otherwise leave
-        // this fault in an unbounded busy loop; wait for the next IRQ instead.
-        cpu::wait_for_interrupt();
+        // BOUCHAUD_REESSAI_DORT_V1 : personne d'autre n'est pret. Dormir un
+        // tick, avec une ECHEANCE. Un `hlt` nu declarait le coeur au repos,
+        // tache prete installee : plus aucun battement ne lui etait destine et
+        // le fil y restait pour toujours (endurance SMP8 native, Trigkey, 2
+        // gels sur 22 demarrages, a2c9d49a).
+        sleep_ticks_noyau(1);
     }
 }
 

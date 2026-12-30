@@ -28,6 +28,8 @@
  *
  * Niveau 3 (REQUEUE) : voir niveau3() -- l'appel de musl pthread_cond_*.
  *
+ * Niveau 4 (barriere) : voir niveau4() -- seize fils, plusieurs coeurs.
+ *
  * Sortie : FUTEX_REVEIL niveau=1 tours=N ... reveils_perdus=V
  *          FUTEX_REVEIL niveau=2 tours=N x_expire=E pertes=P
  *          FUTEX_REVEIL_OK (V = 0 et P = 0) ou FUTEX_REVEIL_KO ; un gel du
@@ -362,10 +364,53 @@ static int niveau3(int tours)
     return pertes + eagain_manque;
 }
 
+/* --- Niveau 4 : FUTEX_WAKE(tous) reveille TOUS les dormeurs presents
+ *
+ * La barriere de la glibc, comme les fils de calcul de Mesa (llvmpipe) : seize
+ * fils, le dernier arrive reveille les quinze autres, et les premiers reveilles
+ * reviennent aussitot dormir sur le meme mot, a la ronde suivante. Un reveil
+ * fait d'un parcours PAR dormeur reveillait plusieurs fois ceux-la, et jamais
+ * les derniers : programme fige (vkcube, Trigkey). Aucun progres en 5 s = gel. */
+
+enum { FILS4 = 16 };
+static pthread_barrier_t barriere4;
+static _Atomic int ronde4;
+static int rondes4;
+
+static void *coureur4(void *arg)
+{
+    for (int i = 0; i < rondes4; i++) {
+        pthread_barrier_wait(&barriere4);
+        if (!arg) atomic_fetch_add(&ronde4, 1);
+    }
+    return 0;
+}
+
+static int niveau4(int rondes)
+{
+    pthread_t f[FILS4];
+    rondes4 = rondes;
+    pthread_barrier_init(&barriere4, 0, FILS4);
+    for (long i = 0; i < FILS4; i++) pthread_create(&f[i], 0, coureur4, (void *)i);
+    int vu = -1;
+    for (uint64_t depuis = ns_mono(); atomic_load(&ronde4) < rondes; dors_ms(20)) {
+        int r = atomic_load(&ronde4);
+        if (r != vu) { vu = r; depuis = ns_mono(); }
+        else if (ns_mono() - depuis > 5000000000ull) {
+            printf("FUTEX_REVEIL_GEL niveau=4 ronde=%d/%d\nFUTEX_REVEIL_KO gel_niveau4\n", r, rondes);
+            _exit(5);
+        }
+    }
+    for (int i = 0; i < FILS4; i++) pthread_join(f[i], 0);
+    printf("FUTEX_REVEIL niveau=4 fils=%d rondes=%d\n", FILS4, rondes);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int tours = argc > 1 ? atoi(argv[1]) : 40;
     setvbuf(stdout, 0, _IOLBF, 0);
+    niveau4(tours * 50); /* avant l'epinglage : il lui faut tous les coeurs */
     epingle_cpu0();
     int v = niveau1(tours);
     int p = niveau2(tours);

@@ -107,6 +107,32 @@ impl FileTable {
     }
     #[track_caller]
     pub fn lock(&self) -> RankedSpinLockGuard<'_, FdTable> { self.inner.lock() }
+
+    /// Installe un descripteur ; rend son numero, ou `-EMFILE`.
+    pub fn installe(&self, desc: crate::kernel::fd::FileDesc) -> i32 {
+        let refuse = match self.lock().insert(desc) {
+            Ok(fd) => return fd,
+            Err(desc) => desc,
+        };
+        crate::kernel::fd::ferme_hors_verrou([refuse]);
+        -(crate::kernel::abi::errno::EMFILE as i32)
+    }
+
+    /// Les deux, ou aucun.
+    pub fn installe_paire(&self, a: crate::kernel::fd::FileDesc, b: crate::kernel::fd::FileDesc) -> Result<(i32, i32), i64> {
+        let premier = self.installe(a);
+        if premier < 0 {
+            crate::kernel::fd::ferme_hors_verrou([b]);
+            return Err(premier as i64);
+        }
+        let second = self.installe(b);
+        if second < 0 {
+            let retire = self.lock().retire(premier);
+            crate::kernel::fd::ferme_hors_verrou(retire);
+            return Err(second as i64);
+        }
+        Ok((premier, second))
+    }
 }
 
 pub struct ProcessMetadata {

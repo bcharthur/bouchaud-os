@@ -1,6 +1,6 @@
 // Disk I/O for an immutable transaction snapshot. Runs at BKL depth 0.
 
-fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
+fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> Verdict {
     // AUCUNE ZONE N'EST PAS UN ECHEC D'ECRITURE.
     //
     // # Ce que la confusion a coute
@@ -20,10 +20,10 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
         Some(base) => base,
         None => {
             oublie_le_disque();
-            return SANS_ZONE;
+            return Err(Echec::SansZone);
         }
     };
-    if entrees.len() > ENTREES_MAX { oublie_le_disque(); return -1; }
+    if entrees.len() > ENTREES_MAX { oublie_le_disque(); return Err(Echec::Ecriture); }
 
     // BOUCHAUD_C5_COMMIT_AB_V1
     //
@@ -39,7 +39,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
         crate::kernel::dmesg::log(
             "persistance: contenu V1 trop grand pour une demi-zone, migration refusee");
         oublie_le_disque();
-        return -1;
+        return Err(Echec::Ecriture);
     };
 
     let secteurs_table = secteurs_table_utiles(entrees.len());
@@ -57,7 +57,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
 
     for (index, entree) in entrees.into_iter().enumerate() {
         let octets = entree.chemin.as_bytes();
-        if octets.len() >= CHEMIN_MAX { oublie_le_disque(); return -1; }
+        if octets.len() >= CHEMIN_MAX { oublie_le_disque(); return Err(Echec::Ecriture); }
         let longueur = entree.contenu.len();
         let debut_entree = index * TAILLE_ENTREE;
         table[debut_entree..debut_entree + octets.len()].copy_from_slice(octets);
@@ -65,7 +65,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
         entree.meta.encode(&mut table[debut_entree + DEBUT_META..debut_entree + TAILLE_ENTREE]);
 
         let secteurs = ((longueur + SECTOR_SIZE - 1) / SECTOR_SIZE) as u64;
-        if secteur + secteurs > fin_zone { oublie_le_disque(); return -1; }
+        if secteur + secteurs > fin_zone { oublie_le_disque(); return Err(Echec::Ecriture); }
 
         let comparaison = crate::kernel::timer::monotonic_ns();
         let identique = ancien.get(index).and_then(Option::as_ref).is_some_and(|connu| {
@@ -81,7 +81,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
                 let io_start = crate::kernel::timer::monotonic_ns();
                 let ok = ecrit_contenu(secteur, &entree.contenu, volume_ecrit);
                 TX_IO_NS.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(io_start), Ordering::Relaxed);
-                if !ok { oublie_le_disque(); return -1; }
+                if !ok { oublie_le_disque(); return Err(Echec::Ecriture); }
                 TX_BYTES.fetch_add(longueur as u64, Ordering::Relaxed);
                 ecrites += 1;
             }
@@ -100,7 +100,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
         let ok = volume_ecrit(base + debut_demi(demi), secteurs_table, &table)
             == secteurs_table;
         TX_IO_NS.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(io_start), Ordering::Relaxed);
-        if !ok { oublie_le_disque(); return -1; }
+        if !ok { oublie_le_disque(); return Err(Echec::Ecriture); }
     }
 
     // LA BARRIERE. L'ordre -- contenu, table, superbloc -- est le bon, et il ne
@@ -117,7 +117,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     let barrier_ns = crate::kernel::timer::monotonic_ns().saturating_sub(barrier_start);
     TX_BARRIER_NS.fetch_add(barrier_ns, Ordering::Relaxed);
     TX_BARRIER_MAX_NS.fetch_max(barrier_ns, Ordering::Relaxed);
-    if !contenu_durable { oublie_le_disque(); return -1; }
+    if !contenu_durable { oublie_le_disque(); return Err(Echec::Ecriture); }
 
     // LE COMMIT. Un seul secteur, ecrit dans l'emplacement de superbloc que le
     // montage courant n'utilise PAS. Tant qu'il n'a pas ete ecrit, le systeme
@@ -133,12 +133,12 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     };
     if !nouveau_superbloc.encode(&mut secteur_superbloc) {
         oublie_le_disque();
-        return -1;
+        return Err(Echec::Ecriture);
     }
     let io_start = crate::kernel::timer::monotonic_ns();
     let commit_ok = volume_ecrit(base + emplacement as u64, 1, &secteur_superbloc) == 1;
     TX_IO_NS.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(io_start), Ordering::Relaxed);
-    if !commit_ok { oublie_le_disque(); return -1; }
+    if !commit_ok { oublie_le_disque(); return Err(Echec::Ecriture); }
     // Et une seconde barriere APRES : sans elle, le superbloc lui-meme peut
     // rester en cache, et `fsync` rendrait la main en annoncant durable un
     // etat qui ne l'est pas encore. C'est la promesse que `fsync` fait a son
@@ -153,7 +153,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
         // Le superbloc a peut-etre atteint le disque : conserver cet etat
         // incertain, mais ne jamais annoncer un fsync durable.
         oublie_la_v1();
-        oublie_le_disque(); return -1;
+        oublie_le_disque(); return Err(Echec::Ecriture);
     }
     // Le commit a eu lieu : l'etat V1 vient d'etre remplace d'un seul secteur,
     // et il n'y a plus rien a preserver.
@@ -166,5 +166,5 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     }
     TX_WRITTEN.fetch_add(ecrites as u64, Ordering::Relaxed);
     TX_SKIPPED.fetch_add(sautees as u64, Ordering::Relaxed);
-    nombre_entrees as i64
+    Ok(nombre_entrees)
 }

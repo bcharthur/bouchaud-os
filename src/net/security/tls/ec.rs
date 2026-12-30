@@ -176,13 +176,14 @@ impl Curve {
     fn generator(&self) -> Point { Point::affine(self.gx.clone(), self.gy.clone()) }
 
     /// Decode une cle publique non compressee (0x04 || X || Y), chaque
-    /// coordonnee sur `coord_len` octets.
+    /// coordonnee sur `coord_len` octets. Un point hors de la courbe est refuse
+    /// (RFC 8446 4.2.8.2) : il vient du serveur.
     fn decode_pubkey(&self, data: &[u8]) -> Option<Point> {
         let total = 1 + 2 * self.coord_len;
         if data.len() != total || data[0] != 0x04 { return None; }
         let x = BigUint::from_bytes_be(&data[1..1 + self.coord_len]);
         let y = BigUint::from_bytes_be(&data[1 + self.coord_len..total]);
-        Some(Point::affine(x, y))
+        self.on_curve(&x, &y).then(|| Point::affine(x, y))
     }
 
     // Inverse modulaire mod n (ordre) via Fermat.
@@ -259,12 +260,16 @@ impl Curve {
 
     // --- briques d'auto-test (exposees aux modules de courbe concrets) ---
 
-    /// Verifie que G satisfait `y^2 = x^3 - 3x + b`.
-    pub fn generator_on_curve(&self) -> bool {
-        let y2 = self.f_sqr(&self.gy);
-        let x3 = self.f_mul(&self.f_sqr(&self.gx), &self.gx);
+    /// Verifie que G est sur la courbe.
+    pub fn generator_on_curve(&self) -> bool { self.on_curve(&self.gx, &self.gy) }
+
+    /// `x` et `y` sont dans le corps et satisfont `y^2 = x^3 - 3x + b`.
+    fn on_curve(&self, x: &BigUint, y: &BigUint) -> bool {
+        if x.cmp_pub(&self.p) != Ordering::Less || y.cmp_pub(&self.p) != Ordering::Less { return false; }
+        let y2 = self.f_sqr(y);
+        let x3 = self.f_mul(&self.f_sqr(x), x);
         let three = BigUint::from_bytes_be(&[3]);
-        let three_x = self.f_mul(&three, &self.gx);
+        let three_x = self.f_mul(&three, x);
         let rhs = self.f_add(&self.f_sub(&x3, &three_x), &self.b);
         y2.cmp_pub(&rhs) == Ordering::Equal
     }

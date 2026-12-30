@@ -207,6 +207,13 @@ fn decode_string(buf: &[u8], pos: usize) -> Option<(String, usize)> {
     Some((s, p + len))
 }
 
+/// Taille de la table dynamique : la valeur par defaut de la RFC, que nous
+/// n'annoncons jamais plus grande.
+const TABLE_MAX: usize = 4096;
+/// En-tetes decodes d'une reponse. Un octet peut designer une entree de 4 Kio :
+/// sans plafond, un petit bloc en faisait des Gio.
+const EN_TETES_MAX: usize = 256 * 1024;
+
 /// Decodeur HPACK avec table dynamique persistante sur la connexion.
 pub struct Decoder {
     dynamic: Vec<(String, String)>, // index 0 = entree la plus recente
@@ -216,7 +223,7 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new() -> Decoder {
-        Decoder { dynamic: Vec::new(), max_size: 4096, size: 0 }
+        Decoder { dynamic: Vec::new(), max_size: TABLE_MAX, size: 0 }
     }
 
     fn entry_size(name: &str, value: &str) -> usize {
@@ -266,7 +273,10 @@ impl Decoder {
     pub fn decode(&mut self, buf: &[u8]) -> Option<Vec<(String, String)>> {
         let mut out: Vec<(String, String)> = Vec::new();
         let mut pos = 0usize;
+        let mut total = 0usize;
         while pos < buf.len() {
+            total += out.last().map_or(0, |(n, v)| Self::entry_size(n, v));
+            if total > EN_TETES_MAX { return None; }
             let b = buf[pos];
             if b & 0x80 != 0 {
                 // Indexed Header Field.
@@ -289,6 +299,7 @@ impl Decoder {
             } else if b & 0x20 != 0 {
                 // Dynamic Table Size Update.
                 let (new_max, p) = decode_int(buf, pos, 5)?;
+                if new_max > TABLE_MAX { return None; }
                 self.set_max_size(new_max);
                 pos = p;
             } else {

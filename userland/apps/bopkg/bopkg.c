@@ -31,6 +31,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <netdb.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -709,6 +710,9 @@ static int execute(char *const a[]) {
     if (!p) { execv(a[0], a); _exit(127); }
     return p < 0 || waitpid(p, &st, 0) != p || st;
 }
+static int efface_un(const char *c, const struct stat *s, int genre, struct FTW *f) {
+    (void)s; (void)genre; (void)f; return remove(c);
+}
 static int cmd_fige(const char *liste, const char *dossier) {
     tampon l; char arbre[1024], partiel[1100], src[1400], vers[1400];
     if (lit_fichier(liste, &l)) { perror(liste); return 1; }
@@ -741,6 +745,8 @@ static int cmd_fige(const char *liste, const char *dossier) {
             size_t n = strlen(e->d_name);
             snprintf(src, sizeof src, "%s/%s", dossier, e->d_name);
             if (n > 4 && !strcmp(e->d_name + n - 4, ".deb")) unlink(src);
+            /* L'arbre d'une liste precedente : plus aucun lien n'y mene. */
+            if (!strncmp(e->d_name, "arbre-", 6) && strcmp(src, arbre)) nftw(src, efface_un, 16, FTW_DEPTH | FTW_PHYS);
         }
         if (d) closedir(d);
     }
@@ -748,6 +754,8 @@ static int cmd_fige(const char *liste, const char *dossier) {
     snprintf(vers, sizeof vers, "%s/lib/x86_64-linux-gnu", racine); relie(src, vers);
     snprintf(src, sizeof src, "%s/usr/share/glvnd/egl_vendor.d", arbre);
     snprintf(vers, sizeof vers, "%s/usr/share/glvnd/egl_vendor.d", racine); relie(src, vers);
+    snprintf(src, sizeof src, "%s/usr/share/vulkan/icd.d", arbre);
+    snprintf(vers, sizeof vers, "%s/usr/share/vulkan/icd.d", racine); relie(src, vers);
     return 0;
 }
 

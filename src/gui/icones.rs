@@ -62,7 +62,7 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("calculatrice"),
     tuile!("terminal"),
     tuile!("fichiers"),
-    tuile!("edition"),
+    tuile!("connexions"),
     tuile!("services"),
     tuile!("notes"),
     tuile!("insights"),
@@ -79,7 +79,7 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("assistant"),
     tuile!("energie"),
     tuile!("stockage"),
-    tuile!("connexions"),
+    tuile!("personnalisation"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
@@ -118,7 +118,8 @@ const PERMISSIONS: usize = 17;
 const ASSISTANT: usize = 18;
 const ENERGIE: usize = 19;
 const STOCKAGE: usize = 20;
-const CONNEXIONS: usize = 21;
+const CONNEXIONS: usize = 4;
+const PERSONNALISATION: usize = 21;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
 pub const LANCEUR: usize = 12;
 
@@ -224,7 +225,6 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         4 => Some(1), // Calculatrice
         0 => Some(2), // Terminal
         1 => Some(3), // Fichiers
-        5 => Some(4), // Rustpad
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_OSI => Some(RESEAU),
@@ -235,6 +235,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_ENERGIE => Some(ENERGIE),
         crate::gui::window::KIND_STOCKAGE => Some(STOCKAGE),
         crate::gui::window::KIND_CONNEXIONS => Some(CONNEXIONS),
+        crate::gui::window::KIND_PERSONNALISATION => Some(PERSONNALISATION),
         crate::gui::window::KIND_INSIGHTS => Some(7),
         crate::gui::window::KIND_LOGICIELS => Some(LOGICIELS),
         3 => Some(8), // Moniteur
@@ -257,6 +258,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         // le programme lance, pas par le titre que le client choisit.
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
+            crate::gui::window_manager::CHEMIN_FICHIERS => 3,
             crate::gui::window_manager::CHEMIN_LOGICIELS => LOGICIELS,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
@@ -269,6 +271,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_ENERGIE => ENERGIE,
             crate::gui::window_manager::CHEMIN_STOCKAGE => STOCKAGE,
             crate::gui::window_manager::CHEMIN_CONNEXIONS => CONNEXIONS,
+            crate::gui::window_manager::CHEMIN_PERSONNALISATION => PERSONNALISATION,
             crate::gui::window_manager::CHEMIN_TACHES => TACHES,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,
@@ -276,8 +279,6 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Navigateur { .. } => 0,
         App::Doom { .. } => 11,
         App::Terminal { .. } => 2,
-        App::Files { .. } => 3,
-        App::Rustpad { .. } => 4,
         App::Services => 5,
         App::Insights => 7,
     })

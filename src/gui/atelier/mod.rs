@@ -12,6 +12,8 @@
 //!
 //!   * [`jetons`]    valeurs pures (couleurs, rayons, espaces, corps, duree) ;
 //!   * [`mouvement`] courbes d'acceleration et interpolation, pures ;
+//!   * [`ressort`]   ressorts et bonds des panneaux, des icones et de la barre, purs ;
+//!   * [`couleur`]   accent tire du fond d'ecran, et les palettes qui en decoulent, pur ;
 //!   * [`dock`]      geometrie pure du dock flottant ;
 //!   * [`fond`]      fond d'ecran procedural (Atelier 2), calcule une fois puis recopie ;
 //!   * [`assets`]    logo, symboles et fond embarques (manifeste verifie) ;
@@ -37,7 +39,10 @@
 
 pub mod jetons;
 pub mod mouvement;
+pub mod ressort;
+pub mod couleur;
 pub mod dock;
+pub mod ilots;
 pub mod console;
 pub mod fond;
 pub mod fond_anime;
@@ -48,6 +53,8 @@ pub mod menu_fenetre;
 pub mod notification;
 pub mod question;
 pub mod matiere;
+pub mod ombre;
+pub mod personnalisation;
 pub mod composants;
 pub mod assets;
 pub mod echelle;
@@ -55,7 +62,6 @@ pub mod centre;
 pub mod reglages;
 pub mod animations;
 pub mod effets;
-pub mod fichiers;
 pub mod saisie;
 pub mod session;
 pub mod theme;

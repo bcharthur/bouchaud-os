@@ -26,7 +26,6 @@ EXCEPTIONS = {
     "arch::x86_64::eoi_pv::active_ce_coeur": "EOI paravirtualise KVM du BSP, sans effet sur le materiel ; AP : smp.rs",
     "platform::pc::bringup::complete_legacy_foundation_and_halt": "banc BIOS historique",
     "platform::pc::bringup::complete_uefi_stage1_and_halt": "branche sans stage2 de la meme bifurcation (stage 1 seul)",
-    "lang::pyweb::install": "navigateur Python de demonstration (/dev/web), hors produit",
     "kernel::native::affichage::lance_compositeur": "aucune image livree ne contient /bin/composited ; le bureau stage2 possede l'affichage",
     "kernel::autorun::run_if_present": "stage2 exporte son propre profil (set_exported_for_boot) et lance le bureau",
     "kernel::prechauffage::demarre": "DIVERGENCE CONNUE : sur le Trigkey le navigateur part a l'amorcage ; effet du prechauffage a mesurer physiquement avant de l'ajouter",

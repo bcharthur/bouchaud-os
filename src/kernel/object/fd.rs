@@ -55,6 +55,9 @@ pub enum FdKind {
     GpuRender(Arc<()>),
     /// Le meme nœud, servi par le GPU AMD.
     GpuAmd(Arc<crate::drivers::amd::clients::Client>),
+    /// `sync_file` : la fin d'un travail confie au GPU AMD. Lisible des qu'il
+    /// est fini ; se passe d'un appel, ou d'un processus, a l'autre.
+    GpuTravail(crate::drivers::amd::clients::Travail),
     /// sync_file d'une clôture déjà confirmée par VirtIO.
     #[cfg(feature = "banc-gpu-venus")]
     GpuFence(u64),
@@ -739,6 +742,11 @@ impl Drop for FileDesc {
     }
 }
 
+/// Descripteurs par processus. Un numero choisi par un programme (`dup2`) fait
+/// grandir la table d'autant : sans borne, un seul appel epuisait le tas du
+/// noyau et arretait la machine.
+pub const LIMITE_FD: usize = 65_536;
+
 /// Table de descripteurs d'un processus.
 ///
 /// `Clone` est ce dont `fork` a besoin : les descripteurs sont dupliques mais
@@ -748,7 +756,13 @@ impl Drop for FileDesc {
 #[derive(Clone)]
 pub struct FdTable {
     entries: Vec<Option<FileDesc>>,
+    /// `RLIMIT_NOFILE` : aucun numero n'atteint `limite`, que le programme peut
+    /// relever jusqu'a `plafond`. Herite par `fork`, garde par `execve`.
+    limite: usize,
+    plafond: usize,
 }
+
+const DESCRIPTEURS: usize = 1024;
 
 impl FdTable {
     /// Table neuve avec 0/1/2 relies a la console, comme apres un `fork` d'init.
@@ -757,26 +771,52 @@ impl FdTable {
         for _ in 0..3 {
             entries.push(Some(FileDesc::new(FdKind::Console)));
         }
-        FdTable { entries }
+        FdTable { entries, limite: DESCRIPTEURS, plafond: LIMITE_FD }
     }
 
-    /// Installe un descripteur au premier emplacement libre >= `min`.
-    pub fn insert_at_least(&mut self, desc: FileDesc, min: usize) -> i32 {
+    /// `RLIMIT_NOFILE` : (limite, plafond).
+    pub fn limites(&self) -> (usize, usize) {
+        (self.limite, self.plafond)
+    }
+
+    /// Faux : ce serait relever le plafond. Ce qui est deja ouvert le reste.
+    pub fn change_limites(&mut self, limite: usize, plafond: usize) -> bool {
+        if plafond > self.plafond {
+            return false;
+        }
+        (self.limite, self.plafond) = (limite, plafond);
+        true
+    }
+
+    /// Aucun numero libre.
+    pub fn plein(&self) -> bool {
+        self.entries.len() >= self.limite && self.entries[..self.limite].iter().all(Option::is_some)
+    }
+
+    /// Installe un descripteur au premier emplacement libre >= `min`. Table
+    /// pleine : il est rendu, a fermer par [`ferme_hors_verrou`].
+    pub fn insert_at_least(&mut self, desc: FileDesc, min: usize) -> Result<i32, FileDesc> {
+        if min >= self.limite {
+            return Err(desc);
+        }
         while self.entries.len() < min {
             self.entries.push(None);
         }
-        for (index, slot) in self.entries.iter_mut().enumerate().skip(min) {
+        for (index, slot) in self.entries.iter_mut().enumerate().take(self.limite).skip(min) {
             if slot.is_none() {
                 *slot = Some(desc);
-                return index as i32;
+                return Ok(index as i32);
             }
         }
+        if self.entries.len() >= self.limite {
+            return Err(desc);
+        }
         self.entries.push(Some(desc));
-        (self.entries.len() - 1) as i32
+        Ok((self.entries.len() - 1) as i32)
     }
 
     /// Installe un descripteur au premier emplacement libre.
-    pub fn insert(&mut self, desc: FileDesc) -> i32 {
+    pub fn insert(&mut self, desc: FileDesc) -> Result<i32, FileDesc> {
         self.insert_at_least(desc, 0)
     }
 
@@ -842,6 +882,12 @@ impl FdTable {
     /// Nombre de descripteurs ouverts.
     pub fn open_count(&self) -> usize {
         self.entries.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    /// Retire un descripteur, a fermer par [`ferme_hors_verrou`].
+    #[must_use = "le descripteur retire se ferme hors du verrou de la table (ferme_hors_verrou)"]
+    pub fn retire(&mut self, fd: i32) -> Option<FileDesc> {
+        self.entries.get_mut(usize::try_from(fd).ok()?)?.take()
     }
 
     /// Retire TOUS les descripteurs, pour qu'ils soient fermes par
@@ -1052,10 +1098,8 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
             // L'apparence du bureau, pour les applications (`composants.h`).
-            "bouchaud/apparence" => match crate::gui::atelier::reglages::apparence() {
-                crate::gui::atelier::theme::Apparence::Claire => b"claire\n".to_vec(),
-                crate::gui::atelier::theme::Apparence::Sombre => b"sombre\n".to_vec(),
-            },
+            "bouchaud/apparence" => crate::gui::atelier::reglages::publie(),
+            "bouchaud/personnalisation" => crate::gui::atelier::reglages::personnalisation_publiee(),
             "bouchaud/fenetres" => crate::gui::fenetres_publiees::instantane(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS
@@ -1122,7 +1166,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
                 Entree::fichier("systeme"), Entree::fichier("rapide"), Entree::fichier("osi"), Entree::fichier("connexions"), Entree::fichier("fenetres"),
-                Entree::fichier("metrics"), Entree::fichier("metrics.json"), Entree::fichier("apparence"),
+                Entree::fichier("metrics"), Entree::fichier("metrics.json"), Entree::fichier("apparence"), Entree::fichier("personnalisation"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;

@@ -328,7 +328,7 @@ static void dessine(uint32_t l, uint32_t h)
 
     if (confirme_pid) {
         int bw = W < 460 ? W - 20 : 440, bx = (W - bw) / 2, byy = H / 2 - 60;
-        at_pave(t, 0, 0, W, H, 0, 0x000000, 110);
+        at_estompe(t);
         at_carte(t, bx, byy, bw, 124);
         cg_texte(&cg_p14, bx + 16, byy + 14, "Forcer l'arrêt ?", ENCRE, 1, bx + bw - 10);
         char quoi[160];

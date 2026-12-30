@@ -66,12 +66,17 @@ pub struct SocketState {
     /// Port local (choisi a la volee ou impose par `bind`).
     pub local_port: u16,
     boucle: bool,
+    /// Ouverte par un processus qui detient `SECRETS`.
+    secrets: bool,
     /// Pair courant : destination par defaut d'un `send` sans adresse.
     pub peer: Option<(Ipv4Addr, u16)>,
     /// Datagrammes UDP recus et non encore lus : (source, port, donnees).
     pub datagrams: alloc::collections::VecDeque<(Ipv4Addr, u16, Vec<u8>)>,
     /// Le pair a ferme, ou la connexion a echoue.
     pub eof: bool,
+    /// Internet a ete retire a son application : plus rien n'entre ni ne sort.
+    /// Distinct de `eof`, que `shutdown` pose aussi.
+    coupee: bool,
     /// CE SOCKET A-T-IL DEJA INTERROGE UN RESOLVEUR ?
     ///
     /// Les trois derniers barreaux de l'echelle DNS -- `poll_ready`,
@@ -172,6 +177,19 @@ fn lit_nom_unix(addr: u64, len: usize) -> Option<Vec<u8>> {
 }
 
 impl SocketState {
+    /// Une prise du reseau, pas une prise locale `AF_UNIX`.
+    pub fn est_internet(&self) -> bool { !self.unix }
+
+    /// L'acces au reseau est retire (`security::retrait`) : la connexion se
+    /// ferme pour tous ceux qui la partagent, ce qui attendait est perdu.
+    pub fn coupe(&mut self) {
+        if let Some(conn) = self.conn.as_mut() { conn.close(); }
+        self.poignee = None;
+        self.datagrams.clear();
+        self.eof = true;
+        self.coupee = true;
+    }
+
     fn new(kind: SocketKind, unix: bool) -> Self {
         SocketState {
             kind,
@@ -179,9 +197,11 @@ impl SocketState {
             conn: None,
             local_port: 0,
             boucle: false,
+            secrets: !sans_secrets(),
             peer: None,
             datagrams: alloc::collections::VecDeque::new(),
             eof: false,
+            coupee: false,
             interroge_dns: false,
             unix_nom: None,
             prise: 0,
@@ -325,7 +345,7 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
     desc.cloexec = cloexec;
     if nonblocking { desc.flags |= O_NONBLOCK; }
     let process = task::current_process();
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 
@@ -565,7 +585,7 @@ fn filtre_ladybird(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, data: &[u8]
     reponse[10..12].fill(0);
     {
         let mut s = state.lock();
-        if s.datagrams.len() >= 128 { return true; }
+        if s.coupee || s.datagrams.len() >= 128 { return true; }
         s.datagrams.push_back((ip,53,reponse));
     }
     static TOTAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -645,6 +665,13 @@ pub fn envoie_octets(fd: i32, data: &[u8], _flags: u32, addr: u64, addr_len: usi
             if port == 53 && filtre_ladybird(&state, ip, data) {
                 return data.len() as i64;
             }
+            // Un datagramme ne depasse pas 65 507 octets : rien a reserver au-dela.
+            if len > 65_507 {
+                return -errno::EMSGSIZE;
+            }
+            if ip[0] == 127 || ip == crate::net::our_ip() {
+                return envoie_ici(ip, source_port, port, data);
+            }
             let mut packet = alloc::vec![0u8; len + 8];
             let size = match crate::net::transport::udp::build(&mut packet, source_port, port, &data) {
                 Some(size) => size,
@@ -665,6 +692,22 @@ pub fn envoie_octets(fd: i32, data: &[u8], _flags: u32, addr: u64, addr_len: usi
             }
         }
     }
+}
+
+/// Un datagramme pour cette machine : la carte ne se parle pas a elle-meme.
+/// Personne n'ecoute : perdu sans erreur, comme tout datagramme.
+fn envoie_ici(ip: Ipv4Addr, de: u16, vers: u16, donnees: &[u8]) -> i64 {
+    /// 65 535, moins les en-tetes IP et UDP.
+    const DATAGRAMME_MAX: usize = 65_507;
+    if donnees.len() > DATAGRAMME_MAX {
+        return -errno::EMSGSIZE;
+    }
+    if !livre_datagramme(ip, de, vers, donnees) {
+        let (pid, uid, _) = identite_courante();
+        crate::kernel::security::audit::deny(pid, uid, "udp-secrets", vers as u64);
+        return -errno::EACCES;
+    }
+    donnees.len() as i64
 }
 
 /// Compte un datagramme parti dans `/proc/bouchaud/connexions`. La ligne
@@ -692,14 +735,6 @@ fn note_emis_udp(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, port: u16, oc
 /// flux soutenu ne doit pas retenir l'appelant dans le noyau indefiniment. La
 /// boucle s'arrete de toute facon des que l'anneau est vide.
 const DATAGRAMMES_PAR_PASSAGE: u32 = 64;
-
-/// Delai d'un `recvfrom` bloquant sur un socket UDP, en millisecondes.
-///
-/// UDP n'a pas de notion de fin de flux : sans delai, un `recvfrom` bloquant
-/// sur une reponse qui ne viendra jamais ne rendrait jamais la main. Cinq
-/// secondes est l'ordre de grandeur des resolveurs (`RES_TIMEOUT` vaut 5 dans
-/// la libc), ce qui laisse a un appelant le temps de reessayer lui-meme.
-const RECV_UDP_DELAI_MS: u64 = 5_000;
 
 /// Le port 53 est-il en cause dans ce datagramme ?
 ///
@@ -740,11 +775,13 @@ fn trace_dns(port_a: u16, port_b: u16) -> bool {
 /// Aucun appelant ne tient de `SocketState` : on peut donc attendre les verrous
 /// un par un, au lieu de perdre un datagramme parce qu'un autre coeur
 /// consultait la prise a cet instant.
-fn livre_datagramme(
-    source: crate::net::internet::ipv4::Ipv4Addr,
-    entete: &crate::net::transport::udp::Header,
-    donnees: &[u8],
-) {
+///
+/// Rend faux quand l'expediteur local n'a pas le droit d'atteindre la prise :
+/// comme en TCP, une application installee ne parle a un service qui detient
+/// `SECRETS` que s'il s'est lui-meme adresse a elle (`connect`).
+fn livre_datagramme(source: Ipv4Addr, de: u16, vers: u16, donnees: &[u8]) -> bool {
+    let local = source[0] == 127;
+    let interne = local || source == crate::net::our_ip();
     let prises: Vec<Arc<SpinLock<SocketState>>> =
         PRISES_UDP.lock().iter().filter_map(|p| p.upgrade()).collect();
     // Une prise connectee a la source l'emporte sur une prise simplement liee,
@@ -752,15 +789,17 @@ fn livre_datagramme(
     let mut lie = None;
     let mut connecte = None;
     for prise in &prises {
-        let (port, pair) = {
+        let (port, pair, boucle, coupee) = {
             let etat = prise.lock();
-            (etat.local_port, etat.peer)
+            (etat.local_port, etat.peer, etat.boucle, etat.coupee)
         };
-        if port != entete.dst_port {
+        // Liee a 127.0.0.1, une prise n'entend que cette machine. Coupee, elle
+        // n'entend plus rien, meme si un appel en cours la tient encore.
+        if coupee || port != vers || (boucle && !local) {
             continue;
         }
         match pair {
-            Some((ip, port)) if ip == source && port == entete.src_port => {
+            Some((ip, port)) if ip == source && port == de => {
                 connecte = Some(prise);
                 break;
             }
@@ -769,32 +808,36 @@ fn livre_datagramme(
         }
     }
 
-    let trace = trace_dns(entete.src_port, entete.dst_port);
-    let suivi = crate::net::sonde_dns::concerne(entete.src_port, entete.dst_port);
+    let trace = trace_dns(de, vers);
+    let suivi = crate::net::sonde_dns::concerne(de, vers);
     let Some(destination) = connecte.or(lie) else {
         if trace {
             crate::serial_println!(
                 "[ladybird-bouchaud] M17_UDP_SANS_DESTINATAIRE src={}.{}.{}.{}:{} vers_port={} octets={}",
                 source[0], source[1], source[2], source[3],
-                entete.src_port, entete.dst_port, donnees.len()
+                de, vers, donnees.len()
             );
         }
-        return;
+        return true;
     };
+    if interne && connecte.is_none() && destination.lock().secrets && sans_secrets() {
+        return false;
+    }
     if suivi {
         crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketTrouve);
     }
     {
         let mut etat = destination.lock();
-        if etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
-            return;
+        // Relu ici : le retrait a pu passer depuis le choix de la prise.
+        if etat.coupee || etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
+            return true;
         }
-        etat.datagrams.push_back((source, entete.src_port, donnees.to_vec()));
-        if let Some(suivi) = etat.suivi.as_ref().filter(|s| s.vers(source, entete.src_port)) {
+        etat.datagrams.push_back((source, de, donnees.to_vec()));
+        if let Some(suivi) = etat.suivi.as_ref().filter(|s| s.vers(source, de)) {
             suivi.recu(donnees.len());
         }
     }
-    if entete.src_port == 53 {
+    if de == 53 {
         crate::net::connexions::apprend(donnees);
     }
     if suivi {
@@ -804,11 +847,12 @@ fn livre_datagramme(
         crate::serial_println!(
             "[ladybird-bouchaud] M17_UDP_LIVRE src={}.{}.{}.{}:{} vers_port={} octets={} connecte={}",
             source[0], source[1], source[2], source[3],
-            entete.src_port, entete.dst_port, donnees.len(), connecte.is_some()
+            de, vers, donnees.len(), connecte.is_some()
         );
     }
     // Le destinataire dort peut-etre dans un autre processus.
     crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(destination));
+    true
 }
 
 /// Vide l'anneau de reception et route ce qu'il contient.
@@ -839,8 +883,9 @@ fn pump_udp(state: &Arc<SpinLock<SocketState>>) {
         };
         let start = header.payload_off;
         let end = start + header.payload_len;
-        if end <= size {
-            livre_datagramme(source, &header, &payload[start..end]);
+        // Venue du reseau, une source 127.x est une usurpation.
+        if end <= size && source[0] != 127 {
+            livre_datagramme(source, header.src_port, header.dst_port, &payload[start..end]);
         }
     }
 }
@@ -1037,14 +1082,22 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
             //
             // La version precedente comptait des tours de boucle — trois
             // millions — ce qui revenait a attendre une duree que personne
-            // n'avait choisie, en brulant un cœur pendant ce temps. On attend
-            // desormais une duree nommee, et entre deux sondages on laisse
-            // tourner les autres taches puis on dort jusqu'a une interruption.
+            // n'avait choisie, en brulant un cœur pendant ce temps. Entre deux
+            // sondages on laisse tourner les autres taches puis on dort jusqu'a
+            // une interruption. Comme en TCP, l'attente n'a de fin que
+            // `SO_RCVTIMEO` ou un signal : un serveur local attend des heures.
             if !nonblocking && state.lock().datagrams.is_empty() {
-                let echeance = crate::kernel::timer::monotonic_ms() + RECV_UDP_DELAI_MS;
-                while state.lock().datagrams.is_empty()
-                    && crate::kernel::timer::monotonic_ms() < echeance
-                {
+                let _signalable = task::AttenteSignalable::entre();
+                let patience = state.lock().patience_lecture_ms;
+                let debut = crate::kernel::timer::monotonic_ms();
+                while state.lock().datagrams.is_empty() {
+                    if state.lock().coupee { return 0; }
+                    if patience != 0 && crate::kernel::timer::monotonic_ms().saturating_sub(debut) >= patience {
+                        break;
+                    }
+                    if task::signal_interrompt_attente() {
+                        return -errno::EINTR;
+                    }
                     // Une autre tache a pu remplir l'anneau : re-sonder avant
                     // de dormir, sinon le reveil logiciel est perdu jusqu'a la
                     // prochaine interruption materielle. Meme raison que dans
@@ -1061,17 +1114,15 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
             };
             let attend_dns = state.lock().interroge_dns;
             match datagram {
+                // Fin du flux, comme en TCP.
+                None if state.lock().coupee => 0,
                 None => {
                     if attend_dns {
                         crate::net::sonde_dns::note(
                             crate::net::sonde_dns::Barreau::RecvVide,
                         );
                     }
-                    if nonblocking {
-                        -errno::EAGAIN
-                    } else {
-                        -errno::ETIMEDOUT
-                    }
+                    -errno::EAGAIN
                 }
                 Some((source, port, data)) => {
                     if attend_dns || port == 53 {
@@ -1116,30 +1167,30 @@ const CMSG_ENTETE: usize = 16;
 /// entierement la-dessus — sans elle, chaque processus devrait tout recopier.
 fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
     let mut fds = Vec::new();
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return fds,
     };
-    let longueur = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
-        .unwrap_or(0) as usize;
+    let longueur = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
+        .unwrap_or(0).min(65536) as usize; // Linux refuse aussi un controle demesure
     if longueur < CMSG_ENTETE {
         return fds;
     }
 
     let mut position = 0usize;
     while position + CMSG_ENTETE <= longueur {
-        let base = controle + position as u64;
+        let base = controle.wrapping_add(position as u64);
         let taille = match crate::kernel::abi::user_read_u64(base) {
             Some(valeur) => valeur as usize,
             None => break,
         };
-        if taille < CMSG_ENTETE || position + taille > longueur {
+        if taille < CMSG_ENTETE || taille > longueur - position {
             break;
         }
-        let niveau = crate::kernel::abi::user_read(base + 8, 4)
+        let niveau = crate::kernel::abi::user_read(base.wrapping_add(8), 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .unwrap_or(0);
-        let genre = crate::kernel::abi::user_read(base + 12, 4)
+        let genre = crate::kernel::abi::user_read(base.wrapping_add(12), 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .unwrap_or(0);
 
@@ -1147,7 +1198,7 @@ fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
             let mut decalage = CMSG_ENTETE;
             while decalage + 4 <= taille {
                 if let Some(brut) = crate::kernel::abi::user_read(
-                    base + decalage as u64, 4) {
+                    base.wrapping_add(decalage as u64), 4) {
                     fds.push(i32::from_le_bytes([brut[0], brut[1], brut[2], brut[3]]));
                 }
                 decalage += 4;
@@ -1161,12 +1212,12 @@ fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
 
 // P17_SCM_RIGHTS_BOUNDED_RECEIVE
 fn capacite_descripteurs_recus(msghdr: u64) -> usize {
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return 0,
     };
     let _ = controle;
-    let disponible = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
+    let disponible = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
         .unwrap_or(0) as usize;
     if disponible < CMSG_ENTETE + 4 {
         0
@@ -1178,14 +1229,14 @@ fn capacite_descripteurs_recus(msghdr: u64) -> usize {
 /// Ecrit dans le `msghdr` les descripteurs recus. Rend le nombre ecrit.
 fn ecrit_descripteurs_recus(msghdr: u64, fds: &[i32]) -> usize {
     if fds.is_empty() {
-        let _ = user_write(msghdr + MSG_CONTROLLEN, &0u64.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &0u64.to_le_bytes());
         return 0;
     }
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return 0,
     };
-    let disponible = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
+    let disponible = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
         .unwrap_or(0) as usize;
 
     // On n'ecrit que ce qui tient : l'appelant a dimensionne son tampon, et
@@ -1196,36 +1247,36 @@ fn ecrit_descripteurs_recus(msghdr: u64, fds: &[i32]) -> usize {
         core::cmp::min(fds.len(), (disponible - CMSG_ENTETE) / 4)
     };
     if tiennent == 0 {
-        let _ = user_write(msghdr + MSG_CONTROLLEN, &0u64.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &0u64.to_le_bytes());
         // `MSG_CTRUNC` : le recepteur doit savoir qu'il a perdu des
         // descripteurs, sinon il attendrait indefiniment ce qui n'arrivera pas.
-        let _ = user_write(msghdr + MSG_FLAGS, &8u32.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &8u32.to_le_bytes());
         return 0;
     }
 
     let taille = CMSG_ENTETE + tiennent * 4;
     let _ = user_write(controle, &(taille as u64).to_le_bytes());
-    let _ = user_write(controle + 8, &SOL_SOCKET.to_le_bytes());
-    let _ = user_write(controle + 12, &SCM_RIGHTS.to_le_bytes());
+    let _ = user_write(controle.wrapping_add(8), &SOL_SOCKET.to_le_bytes());
+    let _ = user_write(controle.wrapping_add(12), &SCM_RIGHTS.to_le_bytes());
     for (index, fd) in fds.iter().take(tiennent).enumerate() {
-        let _ = user_write(controle + CMSG_ENTETE as u64 + (index * 4) as u64,
+        let _ = user_write(controle.wrapping_add(CMSG_ENTETE as u64).wrapping_add((index * 4) as u64),
                            &fd.to_le_bytes());
     }
-    let _ = user_write(msghdr + MSG_CONTROLLEN, &(taille as u64).to_le_bytes());
+    let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &(taille as u64).to_le_bytes());
     if tiennent < fds.len() {
-        let _ = user_write(msghdr + MSG_FLAGS, &8u32.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &8u32.to_le_bytes());
     }
     tiennent
 }
 
 /// Lit les `iovec` d'un `msghdr` : (adresse, longueur) pour chacun.
 fn read_iovecs(msghdr: u64) -> Option<Vec<(u64, usize)>> {
-    let iov = crate::kernel::abi::user_read_u64(msghdr + MSG_IOV)?;
-    let count = crate::kernel::abi::user_read_u64(msghdr + MSG_IOVLEN)? as usize;
+    let iov = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOV))?;
+    let count = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOVLEN))? as usize;
     let mut out = Vec::new();
-    for index in 0..count.min(64) {
-        let base = crate::kernel::abi::user_read_u64(iov + (index * 16) as u64)?;
-        let len = crate::kernel::abi::user_read_u64(iov + (index * 16) as u64 + 8)? as usize;
+    for index in 0..count.min(super::file::IOV_MAX) {
+        let base = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64))?;
+        let len = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8))? as usize;
         out.push((base, len));
     }
     Some(out)
@@ -1240,8 +1291,8 @@ pub fn sys_sendmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         Some(list) => list,
         None => return -errno::EFAULT,
     };
-    let name = crate::kernel::abi::user_read_u64(msghdr + MSG_NAME).unwrap_or(0);
-    let namelen = crate::kernel::abi::user_read(msghdr + MSG_NAMELEN, 4)
+    let name = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_NAME)).unwrap_or(0);
+    let namelen = crate::kernel::abi::user_read(msghdr.wrapping_add(MSG_NAMELEN), 4)
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         .unwrap_or(0);
 
@@ -1478,7 +1529,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         Some(value) => *value,
         None => return 0,
     };
-    let name = crate::kernel::abi::user_read_u64(msghdr + MSG_NAME).unwrap_or(0);
+    let name = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_NAME)).unwrap_or(0);
 
     // BOUCHAUD_SCM_RECEPTION_ATOMIQUE_V1
     // Un sendmsg publie ses droits et ses octets ensemble. Le recvmsg doit
@@ -1547,19 +1598,20 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         let perdus = recus.split_off(core::cmp::min(capacite, recus.len()));
         let tronque = !perdus.is_empty();
         crate::kernel::fd::ferme_hors_verrou(perdus);
+        let attendus = recus.len();
         let mut installes: Vec<i32> = Vec::new();
         for mut desc in recus {
             desc.cloexec = flags & MSG_CMSG_CLOEXEC != 0;
-            let numero = process.files.lock().insert(desc);
+            let numero = process.files.installe(desc);
             if numero >= 0 {
                 installes.push(numero);
             }
         }
         ecrit_descripteurs_recus(msghdr, &installes);
-        let drapeaux = if tronque { MSG_CTRUNC } else { 0 };
-        let _ = user_write(msghdr + MSG_FLAGS, &drapeaux.to_le_bytes());
+        let drapeaux = if tronque || installes.len() < attendus { MSG_CTRUNC } else { 0 };
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &drapeaux.to_le_bytes());
         if name != 0 {
-            user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());
+            user_write(msghdr.wrapping_add(MSG_NAMELEN), &16u32.to_le_bytes());
         }
         return data.len() as i64;
     }
@@ -1568,7 +1620,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
     let received = sys_recvfrom(fd, base, len, flags, name, 0);
     if received >= 0 && name != 0 {
         // `msg_namelen` doit refleter la taille reellement ecrite.
-        user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());
+        user_write(msghdr.wrapping_add(MSG_NAMELEN), &16u32.to_le_bytes());
     }
     received
 }
@@ -1660,7 +1712,7 @@ pub fn sys_setsockopt(fd: i32, level: u32, option: u32, value: u64, len: usize) 
     // Le seul reglage dont l'absence changerait ce que lit le programme.
     const SO_RCVTIMEO: u32 = 20;
     if level == SOL_SOCKET && option == SO_RCVTIMEO && len >= 16 {
-        let (Some(s), Some(us)) = (crate::kernel::abi::user_read_u64(value), crate::kernel::abi::user_read_u64(value + 8)) else {
+        let (Some(s), Some(us)) = (crate::kernel::abi::user_read_u64(value), crate::kernel::abi::user_read_u64(value.wrapping_add(8))) else {
             return -errno::EFAULT;
         };
         if let Ok(state) = socket_of(fd) {
@@ -1753,7 +1805,6 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
 
     let process = task::current_process();
     let (first, second) = {
-        let mut borrowed = process.files.lock();
         let mut end_a = FileDesc::new(FdKind::SocketPair(b_to_a.clone(), a_to_b.clone()));
         let mut end_b = FileDesc::new(FdKind::SocketPair(a_to_b, b_to_a));
         end_a.cloexec = cloexec;
@@ -1762,9 +1813,12 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
             end_a.flags |= O_NONBLOCK;
             end_b.flags |= O_NONBLOCK;
         }
-        (borrowed.insert(end_a), borrowed.insert(end_b))
+        match process.files.installe_paire(end_a, end_b) {
+            Ok(paire) => paire,
+            Err(code) => return code,
+        }
     };
-    if !user_write(out, &first.to_le_bytes()) || !user_write(out + 4, &second.to_le_bytes()) {
+    if !user_write(out, &first.to_le_bytes()) || !user_write(out.wrapping_add(4), &second.to_le_bytes()) {
         return -errno::EFAULT;
     }
     0
@@ -1908,7 +1962,7 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
                     return -errno::EFAULT;
                 }
             }
-            return task::current_process().files.lock().insert(desc) as i64;
+            return task::current_process().files.installe(desc) as i64;
         }
         if fd_non_bloquant(fd) {
             return -errno::EAGAIN;
@@ -2059,6 +2113,10 @@ const MMSGHDR_TAILLE: u64 = 64;
 /// Position de `msg_len` dans `struct mmsghdr`.
 const MMSG_LEN: u64 = 56;
 
+/// Messages traites par appel, comme Linux : au-dela, le reste est ignore.
+/// `vlen` seul laissait un programme boucler des heures en noyau.
+const MMSG_MAX: u32 = super::file::IOV_MAX as u32;
+
 /// `sendmmsg(fd, msgvec, vlen, flags)` : plusieurs messages en un appel.
 ///
 /// La glibc s'en sert dans son resolveur de noms — elle interroge tous les
@@ -2071,14 +2129,16 @@ pub fn sys_sendmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32) -> i64 {
         return -errno::EFAULT;
     }
     let mut envoyes = 0i64;
-    for index in 0..vlen as u64 {
-        let entree = msgvec + index * MMSGHDR_TAILLE;
+    for index in 0..vlen.min(MMSG_MAX) as u64 {
+        let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_sendmsg(fd, entree, flags);
         if resultat < 0 {
             // Linux ne signale l'erreur que si aucun message n'est parti.
             return if envoyes > 0 { envoyes } else { resultat };
         }
-        crate::kernel::abi::user_write(entree + MMSG_LEN, &(resultat as u32).to_le_bytes());
+        if !crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes()) {
+            return if envoyes > 0 { envoyes } else { -errno::EFAULT };
+        }
         envoyes += 1;
     }
     envoyes
@@ -2094,13 +2154,15 @@ pub fn sys_recvmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32, _timeout: u64) 
         return -errno::EFAULT;
     }
     let mut recus = 0i64;
-    for index in 0..vlen as u64 {
-        let entree = msgvec + index * MMSGHDR_TAILLE;
+    for index in 0..vlen.min(MMSG_MAX) as u64 {
+        let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_recvmsg(fd, entree, flags);
         if resultat < 0 {
             return if recus > 0 { recus } else { resultat };
         }
-        crate::kernel::abi::user_write(entree + MMSG_LEN, &(resultat as u32).to_le_bytes());
+        if !crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes()) {
+            return if recus > 0 { recus } else { -errno::EFAULT };
+        }
         recus += 1;
 
         // C8/V2 : une rafale recvmmsg peut etre longue. Ce point est hors

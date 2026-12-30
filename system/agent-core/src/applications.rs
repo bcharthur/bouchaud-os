@@ -10,11 +10,12 @@ const NOMS: &[(&str, &str)] = &[
     ("moniteur", "Moniteur"), ("taches", "Tâches"), ("gestionnaire", "Tâches"),
     ("reglages", "Réglages"), ("parametres", "Réglages"), ("settings", "Réglages"), ("reglage", "Réglages"),
     ("calculatrice", "Calculatrice"), ("calculette", "Calculatrice"), ("calculator", "Calculatrice"),
-    ("rustpad", "Rustpad"), ("journal", "Journal"), ("notes", "Notes"), ("bloc-notes", "Notes"),
+    ("journal", "Journal"), ("notes", "Notes"), ("bloc-notes", "Notes"), ("rustpad", "Notes"),
     ("insights", "Insights"), ("logiciels", "Logiciels"), ("magasin", "Logiciels"),
     ("osi", "Tableau OSI"), ("usb", "Périphériques USB"), ("peripheriques", "Périphériques USB"),
     ("fonds", "Fonds d'écran"), ("fond", "Fonds d'écran"), ("wallpaper", "Fonds d'écran"),
     ("permissions", "Permissions"), ("permission", "Permissions"), ("autorisations", "Permissions"),
+    ("personnalisation", "Personnalisation"), ("personnaliser", "Personnalisation"), ("theme", "Personnalisation"),
     ("assistant", "Assistant"), ("doom", "DOOM"),
 ];
 

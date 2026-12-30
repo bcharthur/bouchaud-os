@@ -71,21 +71,29 @@ def corps(source: str, signature: str) -> tuple[int, list[str]]:
     raise SystemExit(f"introuvable : {signature}")
 
 
+# Une sortie de `synchronise_snapshot` sur une ecriture ratee.
+ECHEC = "return Err(Echec::Ecriture);"
+
+
 def verifie_oublis() -> list[str]:
     source = source_de(PERSISTANCE, PERSISTANCE_TREE)
     premiere, lignes = corps(source, "fn synchronise_snapshot(")
     fautes = []
+    vues = 0
     for decalage, ligne in enumerate(lignes):
-        if "return -1;" not in ligne:
+        if ECHEC not in ligne:
             continue
-        avant = lignes[max(0, decalage - PORTEE) : decalage] + [ligne.split("return -1;", 1)[0]]
+        vues += 1
+        avant = lignes[max(0, decalage - PORTEE) : decalage] + [ligne.split(ECHEC, 1)[0]]
         if not any("oublie_le_disque()" in l for l in avant[-2:]):
             fautes.append(
-                f"  persistance.rs:{premiere + decalage}  `return -1` sans "
+                f"  persistance.rs:{premiere + decalage}  `{ECHEC}` sans "
                 f"`oublie_le_disque()` : l'empreinte survivrait a un echec "
                 f"d'ecriture, et le sync suivant sauterait des secteurs qui "
                 f"n'ont jamais ete ecrits"
             )
+    if vues == 0:
+        fautes.append(f"  persistance  aucun `{ECHEC}` : cette garde ne verifie plus rien")
     adoptions = source.count(ADOPTION)
     if adoptions == 0:
         fautes.append(

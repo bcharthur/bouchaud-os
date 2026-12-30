@@ -828,6 +828,10 @@ pub fn sys_mremap(
     if old_size == 0 || new_size == 0 || flags & !MREMAP_MAYMOVE != 0 {
         return -errno::EINVAL;
     }
+    // Au-dela, les arrondis et les sommes plus bas debordent.
+    if [old_addr, old_size, new_size].iter().any(|&v| v >= 1 << 47) {
+        return -errno::ENOMEM;
+    }
     // Linux : l'ancienne zone doit etre entierement mappee, sinon EFAULT. La libc
     // musl sonde ainsi la pile page par page (pthread_getattr_np) et s'arrete a la
     // premiere erreur : reussir sur une zone vide la faisait deborder de la pile.
@@ -905,14 +909,14 @@ pub fn sys_mremap(
     while copied < old_size {
         let wanted =
             core::cmp::min(CHUNK as u64, old_size - copied) as usize;
-        let data = match super::user_read(old_addr + copied, wanted) {
+        let data = match super::user_read(old_addr.wrapping_add(copied), wanted) {
             Some(data) => data,
             None => {
                 let _ = sys_munmap(new_addr as u64, new_size);
                 return -errno::EFAULT;
             }
         };
-        if !super::user_write(new_addr as u64 + copied, &data) {
+        if !super::user_write((new_addr as u64).wrapping_add(copied), &data) {
             let _ = sys_munmap(new_addr as u64, new_size);
             return -errno::EFAULT;
         }
@@ -1043,10 +1047,17 @@ pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
     };
     let (mut persist, mut atelier) = (false, false);
     for node in noeuds {
-        partage::writeback(node);
+        let durable = crate::fs::ramfs::fs().racine_durable(node);
+        // MS_ASYNC ne fait pas attendre, et une lecture par descripteur voit
+        // deja la projection (`coherence_avant_lecture`) : hors d'un volume
+        // durable, rien a recopier. Xvfb l'appelle sur ses 8 Mio d'ecran a
+        // chaque tour de boucle, et y passait 99 % d'un coeur.
+        if flags & ASYNC == 0 || durable.is_some() {
+            partage::writeback(node);
+        }
         if flags & SYNC != 0 {
-            use crate::fs::ramfs::{fs, Durable};
-            match fs().racine_durable(node) {
+            use crate::fs::ramfs::Durable;
+            match durable {
                 Some(Durable::Persist) => persist = true,
                 Some(Durable::Atelier) => atelier = true,
                 None => {}
@@ -1055,8 +1066,8 @@ pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
         partage::ferme(node);
     }
     // Une transaction par volume, une fois tous les verrous relaches.
-    let erreur_persist = persist && crate::fs::persistance::synchronise() < 0;
-    let erreur_atelier = atelier && crate::fs::atelier::synchronise() < 0;
+    let erreur_persist = persist && crate::fs::persistance::synchronise().is_err();
+    let erreur_atelier = atelier && crate::fs::atelier::synchronise().is_err();
     if erreur_persist || erreur_atelier { return -errno::EIO; }
     if couvert { 0 } else { -errno::ENOMEM }
 }

@@ -125,6 +125,17 @@ pub fn fini(travail: Travail) -> bool {
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Travail { generation: u32, pub numero: u32 }
+impl Travail {
+    /// Des deux, celui qui finira le dernier. Celui d'un anneau perdu est fini.
+    pub fn dernier_de(self, autre: Travail) -> Travail {
+        match (fini(self), fini(autre)) {
+            (true, _) => autre,
+            (_, true) => self,
+            _ if self.numero.wrapping_sub(autre.numero) as i32 >= 0 => self,
+            _ => autre,
+        }
+    }
+}
 
 /// Memoire ordinaire que les applications peuvent prendre par ici.
 const ORDINAIRE_MAX: u64 = 512 << 20;
@@ -304,9 +315,12 @@ impl Client {
     pub fn cree(&self, octets: u64, aligne: u64, demande: [u64; 4]) -> Result<u32, Refus> {
         self.avec(|_| Ok(()))?;
         // Hors du verrou : remettre a zero de gros objets prend du temps.
-        // Domaine « processeur » seul, sans ecriture combinee : pour relire. Les
-        // petits restent sur la carte, ou l'anneau ecrit les notes de fin.
-        let relu = demande[2] == 2 && demande[3] & 1 << 2 == 0 && octets > GRAIN;
+        // Domaine « processeur » seul : pour relire. Le drapeau d'ecriture
+        // combinee n'est qu'un souhait, et le suivre coute cher : sans memoire
+        // partagee X11, RADV pose l'image finie dans un tel objet puis l'envoie
+        // par `writev`, a 76 Mo/s -- un coeur entier pour un cube. Les petits
+        // restent sur la carte, ou l'anneau ecrit les notes de fin.
+        let relu = demande[2] == 2 && octets > GRAIN;
         let mem = relu.then(|| Memoire::ordinaire(octets)).flatten()
             .or_else(|| Memoire::neuve(octets, aligne)).ok_or(Refus::Plein)?;
         self.avec(|e| {

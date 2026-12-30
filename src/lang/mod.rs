@@ -1,25 +1,12 @@
-//! Langages de programmation embarqués dans Bouchaud OS.
+//! Langages encore interpretes dans le noyau.
 //!
-//! `mini_rust` : sous-ensemble Rust interprété (fn, let, if/else, while,
-//! for..in, println!, arithmétique) pour exécuter des programmes Rust simples
-//! directement dans l'OS sans compilateur externe.
+//! `mini_rust` : sous-ensemble Rust interprete (fn, let, if/else, while,
+//! for..in, println!, arithmetique) pour la commande `rustc` et Rustpad.
 //!
-//! `python` : vrai interpréteur Python (RustPython + stdlib), précompilé en
-//! WASM et exécuté par le runtime `wasmi` (`crate::wasm`), avec accès fichiers
-//! RAMFS via le pont WASI. REPL, scripts, `-c` (voir `python.rs`).
+//! `expr` : evaluateur d'expressions, verifie par `expr-selftest`.
 //!
-//! `pyweb` : pont réseau pour les scripts Python (`/dev/web`) et navigateur
-//! de test `browser.py` (voir `pyweb.rs`).
-//!
-//! `js` : interpréteur d'expressions et de scripts, utilisé par la
-//! calculatrice du bureau et par la commande `js-selftest`.
-//!
-//! `pip` : installeur de paquets Python purs depuis PyPI, côté noyau
-//! (réseau TLS maison + unzip maison), vers `/usr/lib/python/site-packages`
-//! (voir `pip.rs`).
+//! Python et WebAssembly n'y sont plus (BOUCHAUD_PYTHON_ANNEAU3_V1) :
+//! `python3` et `pip` sont des programmes de l'anneau 3, cherches dans PATH.
 
 pub mod expr;
 pub mod mini_rust;
-pub mod pip;
-pub mod pyweb;
-pub mod python;

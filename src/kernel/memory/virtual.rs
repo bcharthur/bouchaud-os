@@ -1453,19 +1453,33 @@ impl TlbInvalidation {
         // voient la frame neuve : deux fils d'un meme processus ne voient plus
         // la meme memoire (cargo en parallele : assertion de mallocng,
         // `index > last_idx`, sur un pointeur libere par un autre fil).
-        let courant = smp::cpu_index();
-        if courant != self.origine {
-            INVALIDATIONS_MIGREES.fetch_add(1, Ordering::Relaxed);
-            if courant < 64 && self.active_cpus & (1u64 << courant) != 0 {
-                INVALIDATIONS_MIGREES_EXPOSEES.fetch_add(1, Ordering::Relaxed);
+        //
+        // BOUCHAUD_SHOOTDOWN_SANS_FENETRE_V1 -- la lecture du coeur, le vidage
+        // local et la PUBLICATION du creneau ne font qu'un, interruptions
+        // masquees. En deux temps, une preemption ciblee entre cette lecture et
+        // celle de l'emission emmenait le fil sur B : B, exclu comme
+        // « moi », n'etait ni vide ici ni vise ; et le creneau du coeur quitte
+        // pouvait servir a deux emetteurs. Une fois le creneau publie,
+        // `shootdown_en_vol_local` interdit de quitter le coeur : l'attente
+        // des ACK se fait donc avec l'IF de l'appelant, comme avant.
+        let emission = x86_64::instructions::interrupts::without_interrupts(|| {
+            let courant = smp::cpu_index();
+            if courant != self.origine {
+                INVALIDATIONS_MIGREES.fetch_add(1, Ordering::Relaxed);
+                if courant < 64 && self.active_cpus & (1u64 << courant) != 0 {
+                    INVALIDATIONS_MIGREES_EXPOSEES.fetch_add(1, Ordering::Relaxed);
+                }
+                // Ce coeur-ci n'a pas ete vide sous `Mm` : le faire maintenant,
+                // avant d'attendre les acquittements des autres. (Le temoin
+                // negatif `banc-fork-migration-sans-correctif` retire ce vidage.)
+                #[cfg(not(feature = "banc-fork-migration-sans-correctif"))]
+                flush_local_range(self.start, self.len);
             }
-            // Ce coeur-ci n'a pas ete vide sous `Mm` : le faire maintenant,
-            // avant d'attendre les acquittements des autres. (Le temoin
-            // negatif `banc-fork-migration-sans-correctif` retire ce vidage.)
-            #[cfg(not(feature = "banc-fork-migration-sans-correctif"))]
-            flush_local_range(self.start, self.len);
+            smp::publie_shootdown(self.pml4, self.active_cpus, self.start, self.len, false)
+        });
+        if let Some(emission) = emission {
+            smp::attend_shootdown(emission);
         }
-        smp::shootdown_tlb(self.pml4, self.active_cpus, self.start, self.len);
     }
 
     /// La meme invalidation, sans le decompte (qui reste a son proprietaire).

@@ -40,6 +40,7 @@ on:
       # BOUCHAUD_LIVRAISON_V1 : l'image Trigkey de livraison et son test.
       - 'tools/release/assemble_systeme.sh'
       - 'tools/release/build_bo_ota.sh'
+      - 'tools/release/build_fichiers.sh'
       - 'userland/services/ota/**'
       - 'system/tls-core/**'
       - 'tools/release/build_trigkey_ab_image.sh'
@@ -123,6 +124,7 @@ on:
       # BOUCHAUD_LIVRAISON_V1 : l'image Trigkey de livraison et son test.
       - 'tools/release/assemble_systeme.sh'
       - 'tools/release/build_bo_ota.sh'
+      - 'tools/release/build_fichiers.sh'
       - 'userland/services/ota/**'
       - 'system/tls-core/**'
       - 'tools/release/build_trigkey_ab_image.sh'
@@ -1695,9 +1697,9 @@ jobs:
   perf-surface-bilan:
     name: ladybird / perf (bilan avant/apres)
     needs: [dedoublonne, perf-surface]
-    # Le palier artefact ne joue aucune mesure. En qualification, une
-    # matrice en échec produit toujours son verdict de bilan.
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && inputs.palier != 'artefact' }}
+    # Ni le palier artefact ni une PR ne jouent de mesure (voir `perf-surface`).
+    # En qualification, une matrice en échec produit toujours son verdict de bilan.
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && inputs.palier != 'artefact' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

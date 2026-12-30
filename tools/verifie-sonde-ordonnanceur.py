@@ -47,6 +47,7 @@ FICHIERS = {
     "endurance": RACINE / "tools/ci/fabrique-scenario-endurance.sh",
     "rapport": RACINE / "tools/ci/reliability/budgets_endurance.py",
     "flux": RACINE / ".github/workflows/os-primitives.yml",
+    "p13": RACINE / ".github/workflows/p13-final-candidate.yml",
     "tic": RACINE / "src/arch/x86_64/idt/timer.rs",
 }
 
@@ -156,6 +157,9 @@ def verifie(t: dict) -> list:
         fautes.append("os-primitives.yml : le temoin d'instrument ne dit plus qu'il ne qualifie pas P13.")
     if "/bin/ordonnanceur-probe 8 && echo ENDURANCE_ORDONNANCEUR_OK" not in t["endurance"]:
         fautes.append("fabrique-scenario-endurance.sh : le marqueur de la sonde ne depend plus de son code de sortie.")
+    if 'CHARGE=" 3 reveils-concurrents"' not in t["endurance"] or 'CHARGE=" 3 reveils-concurrents"' not in t["banc"] \
+            or "fabrique-scenario-endurance.sh endurance-scenario kvm" not in t["p13"]:
+        fautes.append("sous KVM, l'endurance P13 et le banc d'attribution ne chargent plus la sonde de la meme facon.")
     if "(NON_QUALIFIANT )?" not in t["rapport"]:
         fautes.append("budgets_endurance.py : le rapport ne lit plus la forme NON_QUALIFIANT.")
     # 7. BOUCHAUD_SONDE_RESOLUTION_HORLOGE_V1 : le pas de l'horloge vient des

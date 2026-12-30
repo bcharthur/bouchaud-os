@@ -7,7 +7,7 @@
 pub(crate) mod agent;
 mod bureau;
 mod mots;
-pub use mots::{remainder_after_tokens, tokenize};
+pub use mots::{hors_guillemets, mots as mots_de, octets, remainder_after_tokens, tokenize, Protection};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -19,35 +19,37 @@ use crate::kernel::dmesg;
 use crate::users;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use crate::kernel::sync::SpinLock;
+use core::sync::atomic::{AtomicI32, Ordering};
+
+// BOUCHAUD_SHELL_ETAT_VERROUILLE_V1 -- la fenetre Terminal execute une commande
+// sur son fil pendant que le bureau lit les variables exportees sur le sien :
+// un `export` pouvait deplacer le tableau sous une lecture en cours.
 
 /// Code de retour de la derniere commande (consultable via `$?`).
-static mut LAST_STATUS: i32 = 0;
-pub(crate) fn last_status() -> i32 { unsafe { LAST_STATUS } }
-fn set_status(c: i32) { unsafe { LAST_STATUS = c; } }
+static LAST_STATUS: AtomicI32 = AtomicI32::new(0);
+pub(crate) fn last_status() -> i32 { LAST_STATUS.load(Ordering::Acquire) }
+fn set_status(c: i32) { LAST_STATUS.store(c, Ordering::Release) }
 
 /// Entree standard transmise a une commande via un pipe (`cmd1 | cmd2`).
-static mut STDIN: Option<String> = None;
-fn set_stdin(data: Option<String>) { unsafe { STDIN = data; } }
+static STDIN: SpinLock<Option<String>> = SpinLock::new(None);
+fn set_stdin(data: Option<String>) {
+    // L'ancienne valeur est liberee apres le verrou.
+    let _ancienne = core::mem::replace(&mut *STDIN.lock(), data);
+}
 /// Recupere (et consomme) l'entree standard fournie par un pipe.
-pub fn take_stdin() -> Option<String> { unsafe { STDIN.take() } }
+pub fn take_stdin() -> Option<String> { STDIN.lock().take() }
 
 // --- Variables d'environnement --------------------------------------------
 
-static mut ENV: Option<Vec<(String, String)>> = None;
-
-fn env_mut() -> &'static mut Vec<(String, String)> {
-    unsafe {
-        if ENV.is_none() { ENV = Some(Vec::new()); }
-        ENV.as_mut().unwrap()
-    }
-}
+static ENV: SpinLock<Vec<(String, String)>> = SpinLock::new(Vec::new());
 
 fn env_set(name: &str, val: &str) {
-    let env = env_mut();
-    for (k, v) in env.iter_mut() {
-        if k == name { *v = val.to_string(); return; }
+    let mut env = ENV.lock();
+    match env.iter_mut().find(|(k, _)| k == name) {
+        Some((_, v)) => *v = val.to_string(),
+        None => env.push((name.to_string(), val.to_string())),
     }
-    env.push((name.to_string(), val.to_string()));
 }
 
 /// Pose une variable exportee avant l'entree dans le bureau.
@@ -60,15 +62,10 @@ pub fn set_exported_for_boot(name: &str, value: &str) {
 }
 
 fn env_get(name: &str) -> Option<String> {
-    for (k, v) in env_mut().iter() {
-        if k == name { return Some(v.clone()); }
-    }
-    None
+    ENV.lock().iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
-fn env_unset(name: &str) {
-    env_mut().retain(|(k, _)| k != name);
-}
+fn env_unset(name: &str) { ENV.lock().retain(|(k, _)| k != name) }
 
 /// Repertoires ou chercher un programme nomme sans barre oblique.
 ///
@@ -85,16 +82,15 @@ pub fn path_de_recherche() -> String {
 /// `export QT_QPA_PLATFORM=...` n'aurait aucun effet, ce qui est exactement le
 /// contraire de ce qu'attend quiconque a deja utilise un shell.
 pub fn exported() -> Vec<String> {
-    env_mut()
+    ENV.lock()
         .iter()
         .map(|(k, v)| alloc::format!("{}={}", k, v))
         .collect()
 }
 
 fn env_list() {
-    for (k, v) in env_mut().iter() {
-        println!("{}={}", k, v);
-    }
+    // L'affichage peut attendre la console : jamais sous le verrou.
+    for ligne in exported() { println!("{}", ligne); }
 }
 
 /// Retire les guillemets d'un mot, comme la *suppression de guillemets* POSIX
@@ -222,8 +218,8 @@ pub const INTERNES: &[&str] = &[
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
-    "profil-rip", "ps", "pwd", "pybrowser", "python", "python-selftest", "python3", "reboot",
+    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "poweroff",
+    "profil-rip", "ps", "pwd", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
     "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
     "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque", "serie-lente",
@@ -231,7 +227,7 @@ pub const INTERNES: &[&str] = &[
     "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat", "strace", "su",
     "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest", "touch", "tree",
     "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume", "useradd",
-    "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
+    "userdel", "usermode", "users", "version", "vmstat", "volume", "wc",
     "wget", "which", "whoami", "wifi", "write",
 ];
 
@@ -243,7 +239,7 @@ pub const COMMANDS: &[&str] = &[
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
     "userdel", "passwd", "su", "pwd", "ls", "tree", "cd", "mkdir", "touch", "cat",
     "write", "append", "nano", "edit", "rm", "rmdir", "cp", "mv", "stat", "chmod", "chown",
-    "echo", "date", "expr-selftest", "wasm", "wasm-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
+    "echo", "date", "expr-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
     "ip", "route", "arp", "dhcp", "dns", "wget", "curl", "mount", "df", "sync",
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
@@ -254,8 +250,6 @@ pub const COMMANDS: &[&str] = &[
     "disques-internes", "sonde-ecriture-interne",
     "diag-save",
     "git", "rustc", "cargo", "rust-selftest",
-    "python", "python3", "pip", "pip3", "python-selftest",
-    "pybrowser",
     "exec", "elfinfo", "usermode", "poll-selftest", "tasks", "vmstat", "strace", "profil-rip",
     "ipc-attribution",
 ];
@@ -268,7 +262,7 @@ enum Sep { Always, And, Or }
 pub fn run() -> ! {
     loop {
         let uid = login_screen();
-        users::session().set_uid(uid);
+        users::ouvre_session(uid);
         dmesg::log("shell: session ouverte");
         session_loop();
         dmesg::log("shell: session fermee");
@@ -387,7 +381,7 @@ fn print_prompt(cwd: usize) {
 
 /// Boucle de session : prompt + execution, jusqu'a `logout`/`exit`.
 fn session_loop() {
-    let mut cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let mut cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
     let mut line_buf = [0u8; 256];
     let mut agent = agent::Agent::default();
 
@@ -596,33 +590,29 @@ pub fn run_capture(line: &str, cwd: &mut usize) -> String {
     vga::capture_take().unwrap_or_default()
 }
 
-/// Decoupe et execute une ligne (chainage + redirections).
+/// Decoupe et execute une ligne (chainage + redirections). Un operateur entre
+/// guillemets est du texte.
 fn run_line(line: &str, cwd: &mut usize) {
     let bytes = line.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut sep = Sep::Always;
-
-    while i < bytes.len() {
-        if bytes[i] == b';' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::Always; i += 1; start = i;
-        } else if bytes[i] == b'&' && i + 1 < bytes.len() && bytes[i + 1] == b'&' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::And; i += 2; start = i;
-        } else if bytes[i] == b'|' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::Or; i += 2; start = i;
-        } else {
-            i += 1;
-        }
+    let (mut start, mut i, mut sep) = (0usize, 0usize, Sep::Always);
+    while let Some(p) = hors_guillemets(line, i, |b| matches!(b, b';' | b'&' | b'|')) {
+        let suivant = match (bytes[p], bytes.get(p + 1)) {
+            (b';', _) => (Sep::Always, p + 1),
+            (b'&', Some(b'&')) => (Sep::And, p + 2),
+            (b'|', Some(b'|')) => (Sep::Or, p + 2),
+            _ => { i = p + 1; continue; }
+        };
+        run_chained(&line[start..p], sep, cwd);
+        (sep, start) = suivant;
+        i = start;
     }
     run_chained(&line[start..], sep, cwd);
 }
 
 fn run_chained(seg: &str, sep: Sep, cwd: &mut usize) {
     let seg = trim(seg);
-    if seg.is_empty() { return; }
+    // Une ligne interrompue s'arrete la : `sleep 100 ; rm x` n'efface rien.
+    if seg.is_empty() || crate::gui::apps::terminal_exec::ligne_interrompue() { return; }
     let run = match sep {
         Sep::Always => true,
         Sep::And => last_status() == 0,
@@ -633,10 +623,11 @@ fn run_chained(seg: &str, sep: Sep, cwd: &mut usize) {
     set_status(code);
 }
 
-/// Execute un segment : gere `$?` et la redirection `>`/`>>`, puis dispatche.
+/// Execute un segment : gere la redirection `>`/`>>`, puis dispatche. Les
+/// variables sont developpees APRES le decoupage : leur valeur est du texte,
+/// jamais un operateur.
 fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
-    let expanded = expand_vars(seg);
-    let (cmd, redir) = parse_redirect(&expanded);
+    let (cmd, redir) = parse_redirect(seg);
     let cmd = trim(cmd);
     if cmd.is_empty() { return 0; }
 
@@ -645,7 +636,8 @@ fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
             vga::capture_start();
             let code = run_pipeline(cmd, cwd);
             let out = vga::capture_take().unwrap_or_default();
-            let rc = commands::redirect(trim(path), &out, append, *cwd);
+            let path = unquote(&expand_vars(trim(path)));
+            let rc = commands::redirect(&path, &out, append, *cwd);
             if rc != 0 { rc } else { code }
         }
         None => run_pipeline(cmd, cwd),
@@ -657,18 +649,16 @@ fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
 /// La sortie de chaque etage devient l'entree standard (`stdin`) de la suivante.
 fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
     // Decoupe sur les `|` simples (les `||` ont deja ete traites en amont).
-    let mut stages: Vec<&str> = Vec::new();
-    let b = cmd.as_bytes();
+    let mut stages: Vec<String> = Vec::new();
     let mut start = 0usize;
-    let mut i = 0usize;
-    while i < b.len() {
-        if b[i] == b'|' { stages.push(&cmd[start..i]); i += 1; start = i; }
-        else { i += 1; }
+    while let Some(p) = hors_guillemets(cmd, start, |b| b == b'|') {
+        stages.push(expand_vars(&cmd[start..p]));
+        start = p + 1;
     }
-    stages.push(&cmd[start..]);
+    stages.push(expand_vars(&cmd[start..]));
 
     if stages.len() == 1 {
-        return dispatch(trim(cmd), cwd);
+        return dispatch(trim(&stages[0]), cwd);
     }
 
     let mut input: Option<String> = None;
@@ -686,44 +676,8 @@ fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
     code
 }
 
-/// Developpe `$?`, `$NOM` et `${NOM}` dans un segment de commande.
-fn expand_vars(seg: &str) -> String {
-    if !contains(seg, "$") { return String::from(seg); }
-    use core::fmt::Write;
-    let mut out = String::new();
-    let b = seg.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'$' { out.push(b[i] as char); i += 1; continue; }
-        // $?
-        if i + 1 < b.len() && b[i + 1] == b'?' {
-            let _ = write!(out, "{}", last_status());
-            i += 2;
-            continue;
-        }
-        // ${NOM}
-        if i + 1 < b.len() && b[i + 1] == b'{' {
-            let mut j = i + 2;
-            while j < b.len() && b[j] != b'}' { j += 1; }
-            let name = &seg[i + 2..j];
-            if let Some(v) = env_get(name) { out.push_str(&v); }
-            i = if j < b.len() { j + 1 } else { j };
-            continue;
-        }
-        // $NOM
-        let mut j = i + 1;
-        while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') { j += 1; }
-        if j > i + 1 {
-            let name = &seg[i + 1..j];
-            if let Some(v) = env_get(name) { out.push_str(&v); }
-            i = j;
-            continue;
-        }
-        out.push('$');
-        i += 1;
-    }
-    out
-}
+/// Developpe `$?`, `$NOM` et `${NOM}` dans une commande.
+fn expand_vars(seg: &str) -> String { mots::developpe(seg, last_status(), env_get) }
 
 /// Execute un script : chaque ligne non vide (et non commentaire `#`) est lancee.
 /// `ordo-variante [defaut|ipi-interactive]` : affiche (et bascule) la variante
@@ -1840,17 +1794,11 @@ fn contains(hay: &str, needle: &str) -> bool {
 
 /// Separe une commande de sa redirection `>`/`>>` eventuelle.
 fn parse_redirect(s: &str) -> (&str, Option<(&str, bool)>) {
-    let bytes = s.as_bytes();
-    // Cherche ">>" puis ">".
-    for w in 0..bytes.len() {
-        if bytes[w] == b'>' {
-            if w + 1 < bytes.len() && bytes[w + 1] == b'>' {
-                return (&s[..w], Some((&s[w + 2..], true)));
-            }
-            return (&s[..w], Some((&s[w + 1..], false)));
-        }
+    match hors_guillemets(s, 0, |b| b == b'>') {
+        Some(w) if s.as_bytes().get(w + 1) == Some(&b'>') => (&s[..w], Some((&s[w + 2..], true))),
+        Some(w) => (&s[..w], Some((&s[w + 1..], false))),
+        None => (s, None),
     }
-    (s, None)
 }
 
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.
@@ -2125,7 +2073,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
 
         // Fichiers
         "type" | "which" => type_cmd(argc, &argv, *cwd),
-        "pwd" => { ramfs::print_path(&ramfs::fs(), *cwd); println!(""); 0 }
+        // Une seule ecriture : en deux, une ligne du noyau s'y glissait.
+        "pwd" => { let chemin = ramfs::path_string(&ramfs::fs(), *cwd); println!("{}", chemin); 0 }
         "ls" => c::ls(argc, &argv, *cwd),
         "tree" => c::tree(argc, &argv, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
@@ -2143,7 +2092,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "stat" => c::stat(argc, &argv, *cwd),
         "chmod" => c::chmod(argc, &argv, *cwd),
         "chown" => c::chown(argc, &argv, *cwd),
-        "echo" => { println!("{}", remainder_after_tokens(line, 1)); 0 }
+        "echo" => { println!("{}", mots::texte(line, 1)); 0 }
         "date" => { c::date(); 0 }
         "bip" => c::bip(argc, &argv),
         "volume" => c::volume(argc, &argv),
@@ -2387,8 +2336,6 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         }
         "tls-selftest" => { crate::net::tls::selftest(); 0 }
         "expr-selftest" => { c::expr_selftest(); 0 }
-        "wasm" => c::wasm(argc, &argv, *cwd),
-        "wasm-selftest" => { c::wasm_selftest(); 0 }
         "tls" => { crate::net::tls_cmd(argc, &argv); 0 }
         "dhcp" => { crate::net::dhcp::run(); 0 }
 
@@ -2406,17 +2353,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "rustc" | "cargo" => c::rustc_run(argc, &argv, *cwd),
         "rust-selftest" => { c::rust_selftest(); 0 }
 
-        // Python — interpréteur RustPython embarqué (WASM/WASI) + pip
-        "python" | "python3" => c::python_run(line, argc, &argv, *cwd),
-        "pip" | "pip3" => c::pip_cmd(argc, &argv),
-        "python-selftest" => { c::python_selftest(); 0 }
-
-        // Navigateur Web simpliste en Python : test d'integration des
-        // couches (Python -> WASI -> RAMFS -> TCP/TLS -> console).
-        "pybrowser" => c::pybrowser_cmd(argc, &argv, *cwd),
-
         // Mode utilisateur : execution de binaires Linux natifs en ring 3.
-        "exec" => c::exec_cmd(argc, &argv, *cwd),
+        "exec" => c::exec_cmd(line, *cwd),
         "elfinfo" => c::elfinfo(argc, &argv, *cwd),
         "usermode" => { crate::kernel::exec::selftest(*cwd); 0 }
         "poll-selftest" => crate::kernel::exec::poll_selftest(*cwd),
@@ -2449,7 +2387,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         //
         // Un autorun, un lanceur de bureau ou un script tiers n'a aucune raison
         // de connaitre ce mot-cle : il n'existe dans aucun shell POSIX.
-        _ => c::execute_programme(line, argc, &argv, *cwd),
+        _ => c::execute_programme(line, *cwd),
     }
 }
 

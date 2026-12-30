@@ -325,8 +325,8 @@ pub fn su(argc: usize, argv: &[&str; 12], cwd: &mut usize) {
     let pass = read_pass("Mot de passe: ", &mut buf);
     match users::authenticate(target, pass) {
         Some(uid) => {
-            users::session().set_uid(uid);
-            *cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+            users::ouvre_session(uid);
+            *cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
             println!("session: {}", users::session().username());
         }
         None => {
@@ -387,12 +387,9 @@ pub fn userdel(argc: usize, argv: &[&str; 12]) {
 
 /// `passwd [user]` : change un mot de passe (soi-meme, ou tout compte si root).
 pub fn passwd(argc: usize, argv: &[&str; 12]) {
-    let target = if argc >= 2 {
-        argv[1]
-    } else {
-        users::session().username()
-    };
-    if argc >= 2 && argv[1] != users::session().username() && !users::session().is_root() {
+    let moi = users::session().username();
+    let target = if argc >= 2 { argv[1] } else { moi.as_str() };
+    if argc >= 2 && argv[1] != moi && !users::session().is_root() {
         println!("passwd: seul root peut changer le mot de passe d'un autre compte");
         return;
     }
@@ -407,7 +404,7 @@ pub fn passwd(argc: usize, argv: &[&str; 12]) {
 /// `session` : gerer la protection de la session (mot de passe, PIN, schema).
 pub fn session(argc: usize, argv: &[&str; 12]) {
     use crate::users::verrou::Facteur;
-    let moi = users::session().username();
+    let moi = &users::session().username();
     let sous = if argc >= 2 { argv[1] } else { "etat" };
     let facteur = |n: &str| match n {
         "mdp" => Some(Facteur::MotDePasse),
@@ -570,7 +567,7 @@ pub fn tree(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 
 pub fn cd(argc: usize, argv: &[&str; 12], cwd: &mut usize) -> i32 {
     if argc < 2 {
-        *cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+        *cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
         return 0;
     }
     let fs = ramfs::fs();
@@ -1251,64 +1248,6 @@ pub fn expr_selftest() {
     }
 }
 
-pub fn wasm_selftest() {
-    match crate::wasm::selftest() {
-        Ok(()) => println!("wasm-selftest: OK (add(2,3)=5)"),
-        Err(e) => println!("wasm-selftest: ECHEC ({})", e),
-    }
-}
-
-/// Execute un module WebAssembly (`.wasm`) depuis le systeme de fichiers via le
-/// runtime `wasmi` embarque. Appelle `_start` / `main` / `run`.
-pub fn wasm(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    if argc < 2 {
-        println!("usage: wasm <fichier.wasm>");
-        return 1;
-    }
-    let fs = ramfs::fs();
-    let idx = match fs.resolve_checked(argv[1], cwd) {
-        Ok(i) => i,
-        Err(e) => {
-            println!("wasm: {}", e);
-            return 1;
-        }
-    };
-    if fs.nodes[idx].kind != NodeKind::File {
-        println!("wasm: pas un fichier");
-        return 1;
-    }
-    if !fs.can(idx, PERM_R) {
-        println!("wasm: permission denied");
-        return 1;
-    }
-    drop(fs);
-    let Some(bytes) = crate::fs::backing::contenu(idx) else {
-        println!("wasm: lecture impossible");
-        return 1;
-    };
-
-    let res = crate::wasm::run_bytes(&bytes);
-    if !res.output.is_empty() {
-        print!("{}", res.output);
-        if !res.output.ends_with('\n') {
-            println!("");
-        }
-    }
-    if let Some(code) = res.exit_code {
-        println!("wasm: proc_exit({})", code);
-    }
-    if let Some(v) = res.result {
-        println!("wasm: resultat = {}", v);
-    }
-    match res.error {
-        Some(e) => {
-            println!("wasm: {}", e);
-            1
-        }
-        None => res.exit_code.unwrap_or(0),
-    }
-}
-
 /// `bip [hz] [ms]` : joue un la (440 Hz, 500 ms par defaut) sur la carte son --
 /// HDA (Trigkey) ou AC'97 -- par le meme chemin que `/dev/dsp`. Sert de test de
 /// bout en bout du pilote audio.
@@ -1444,6 +1383,8 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
 /// l'heritent. Plus elle est haute, plus la part de CPU est petite (poids de CFS : 1024 a 0, 110 a 10).
 pub fn nice(argc: usize, argv: &[&str]) -> i32 {
     use crate::kernel::task;
+    // La console de secours n'est pas une tache : elle n'a pas de priorite.
+    if task::try_current().is_none() { println!("nice: aucun programme en cours ici"); return 1; }
     if argc > 1 {
         match argv[1].parse::<i32>() {
             Ok(n) if (-20..=19).contains(&n) => task::pose_gentillesse(n as i8),
@@ -1832,121 +1773,6 @@ pub fn rust_selftest() {
 }
 
 // ---------------------------------------------------------------------------
-// Python — interpréteur RustPython embarqué (WASM/WASI) + pip
-// ---------------------------------------------------------------------------
-
-/// `python` : REPL interactif sans argument, `python -c "code"`, ou
-/// `python <fichier.py> [args...]`. Voir `lang::python`.
-pub fn python_run(line: &str, argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    let cwd_path = ramfs::path_string(&ramfs::fs(), cwd);
-
-    if argc < 2 {
-        // REPL : lecture clavier bloquante, disponible dans le shell texte.
-        if crate::drivers::gfx::is_active() {
-            println!("python: REPL indisponible dans le bureau graphique (utilise le shell texte)");
-            println!("        (python <fichier.py> et python -c \"code\" restent utilisables)");
-            return 1;
-        }
-        return crate::lang::python::run_repl(cwd, &cwd_path);
-    }
-
-    if argv[1] == "-c" {
-        // Le shell ne gere pas les guillemets : tout ce qui suit `-c` est le code.
-        let code = remainder_after_tokens(line, 2);
-        if code.is_empty() {
-            println!("usage: python -c \"code\"");
-            return 1;
-        }
-        return crate::lang::python::run_code(code, cwd, &cwd_path);
-    }
-
-    // Fichier : resolu en chemin absolu, le module WASM l'ouvre via WASI.
-    let fs = ramfs::fs();
-    let idx = match fs.resolve_checked(argv[1], cwd) {
-        Ok(i) => i,
-        Err(e) => {
-            println!("python: {}: {}", argv[1], e);
-            return 1;
-        }
-    };
-    if fs.nodes[idx].kind != NodeKind::File {
-        println!("python: {} n'est pas un fichier", argv[1]);
-        return 1;
-    }
-    if !fs.can(idx, PERM_R) {
-        println!("python: permission denied");
-        return 1;
-    }
-    let abs = ramfs::path_string(&fs, idx);
-    let mut extra: alloc::vec::Vec<&str> = alloc::vec::Vec::new();
-    for i in 2..argc {
-        extra.push(argv[i]);
-    }
-    crate::lang::python::run_file(&abs, &extra, cwd, &cwd_path)
-}
-
-/// `pybrowser [url|--check]` : navigateur Web simpliste ecrit en Python.
-///
-/// Sert de test d'integration des couches : interpreteur Python -> pont WASI
-/// -> RAMFS -> pile TCP/TLS du noyau -> console. Le script vit dans
-/// `/usr/lib/python/browser.py`, installe au demarrage par `lang::pyweb`.
-pub fn pybrowser_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    let cwd_path = ramfs::path_string(&ramfs::fs(), cwd);
-
-    // Liste d'arguments Python, construite depuis argv.
-    let mut args = String::from("[");
-    let mut count = 0;
-    for i in 1..argc {
-        let token = argv[i];
-        if token.is_empty() {
-            continue;
-        }
-        if count > 0 {
-            args.push_str(", ");
-        }
-        args.push('"');
-        for c in token.chars() {
-            // Une URL encodee ne contient ni guillemet ni antislash, mais on
-            // ne fait pas confiance a la saisie.
-            if c == '"' || c == '\\' {
-                args.push('\\');
-            }
-            args.push(c);
-        }
-        args.push('"');
-        count += 1;
-    }
-    args.push(']');
-
-    let code = alloc::format!(
-        "import sys\n\
-         sys.path.insert(0, '/usr/lib/python')\n\
-         import browser\n\
-         sys.exit(browser.main({}))\n",
-        args
-    );
-    crate::lang::python::run_code(&code, cwd, &cwd_path)
-}
-
-/// `pip install <paquet>` / `pip list` : voir `lang::pip`.
-pub fn pip_cmd(argc: usize, argv: &[&str; 12]) -> i32 {
-    crate::lang::pip::cmd(argc, argv)
-}
-
-/// Selftest Python : execute un petit programme via toute la chaine
-/// (wasmi + WASI + RustPython) et verifie la sortie.
-pub fn python_selftest() {
-    match crate::lang::python::selftest() {
-        Ok(()) => println!("python-selftest: OK (sum(x*x)=30)"),
-        Err(e) => {
-            vga::set_color(vga::COLOR_RED);
-            println!("python-selftest: ECHEC ({})", e);
-            vga::set_color(COLOR_DEFAULT);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Disque (placeholders, roadmap BFS)
 // ---------------------------------------------------------------------------
 
@@ -1966,13 +1792,15 @@ pub fn disk_placeholder(cmd: &str) {
 /// qu'un fichier survit a un redemarrage, et il mentait. Elle appelle donc
 /// maintenant la meme primitive que l'appel systeme : `persistance::synchronise`.
 pub fn sync_persistant() -> i32 {
-    let ecrits = crate::fs::persistance::synchronise();
-    if ecrits < 0 {
-        vga::set_color(COLOR_YELLOW);
-        println!("sync: zone persistante indisponible (disque de donnees trop petit ou absent)");
-        vga::set_color(COLOR_DEFAULT);
-        return 1;
-    }
+    let ecrits = match crate::fs::persistance::synchronise() {
+        Ok(n) => n,
+        Err(e) => {
+            vga::set_color(COLOR_YELLOW);
+            println!("sync: {}", e.phrase());
+            vga::set_color(COLOR_DEFAULT);
+            return 1;
+        }
+    };
     println!("sync: {} fichier(s) ecrit(s) sous {}", ecrits, crate::fs::persistance::RACINE);
     0
 }
@@ -1981,9 +1809,19 @@ pub fn sync_persistant() -> i32 {
 // Mode utilisateur : binaires Linux natifs en ring 3
 // ---------------------------------------------------------------------------
 
+/// Lance un programme et attend sa fin : par `task::run` depuis le shell texte,
+/// par des tubes depuis le fil de commande du Terminal.
+fn execute(chemin: &str, args: &[String], cwd: usize) -> Result<i32, String> {
+    use crate::gui::apps::terminal_exec;
+    if terminal_exec::sur_son_fil() { return terminal_exec::execute(args, cwd, crate::shell::take_stdin()) }
+    crate::kernel::exec::exec(chemin, args, &crate::kernel::exec::shell_environment(), cwd)
+}
+
 /// `exec <binaire> [args...]` : charge un ELF64 et l'execute en ring 3.
-pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    if argc < 2 {
+pub fn exec_cmd(line: &str, cwd: usize) -> i32 {
+    let args: alloc::vec::Vec<String> = crate::shell::mots_de(line).into_iter().skip(1)
+        .filter(|a| !a.is_empty()).map(String::from).collect();
+    let Some(nom) = args.first() else {
         println!("usage: exec <binaire-elf64> [arguments...]");
         println!(
             "  le binaire doit etre statique-PIE, ou lie a {:#x}",
@@ -1991,18 +1829,11 @@ pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         );
         println!("  voir tools/userland/README.md pour la chaine musl");
         return 1;
-    }
-    let mut args = alloc::vec::Vec::new();
-    for i in 1..argc {
-        if !argv[i].is_empty() {
-            args.push(String::from(argv[i]));
-        }
-    }
-    let env = crate::kernel::exec::shell_environment();
-    match crate::kernel::exec::exec(argv[1], &args, &env, cwd) {
+    };
+    match execute(nom, &args, cwd) {
         Ok(code) => {
             if code != 0 {
-                println!("exec: {} termine avec le code {}", argv[1], code);
+                println!("exec: {} termine avec le code {}", nom, code);
             }
             code
         }
@@ -2030,11 +1861,9 @@ pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 /// introuvable dit qu'il est introuvable, un fichier present mais non
 /// executable dit qu'il ne l'est pas. Confondre les deux, c'est envoyer
 /// chercher un binaire manquant qui est en fait la, sans son bit `+x`.
-pub fn execute_programme(line: &str, argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    let nom = argv[0];
-    if nom.is_empty() {
-        return 0;
-    }
+pub fn execute_programme(line: &str, cwd: usize) -> i32 {
+    let mots = crate::shell::mots_de(line);
+    let Some(nom) = mots.first().copied().filter(|n| !n.is_empty()) else { return 0 };
 
     let chemin = match resout_programme(nom, cwd) {
         Some(chemin) => chemin,
@@ -2058,17 +1887,9 @@ pub fn execute_programme(line: &str, argc: usize, argv: &[&str; 12], cwd: usize)
         }
     }
 
-    let mut args = alloc::vec::Vec::new();
-    args.push(String::from(chemin.as_str()));
-    for i in 1..argc {
-        if !argv[i].is_empty() {
-            args.push(String::from(argv[i]));
-        }
-    }
-    let _ = line;
-
-    let env = crate::kernel::exec::shell_environment();
-    match crate::kernel::exec::exec(&chemin, &args, &env, cwd) {
+    let mut args = alloc::vec![chemin.clone()];
+    args.extend(mots[1..].iter().filter(|a| !a.is_empty()).map(|a| String::from(*a)));
+    match execute(&chemin, &args, cwd) {
         Ok(code) => code,
         Err(message) => {
             vga::set_color(vga::COLOR_RED);

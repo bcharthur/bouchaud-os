@@ -31,13 +31,17 @@ Ce garde verifie son CABLAGE et l'invariant structurel dont elle depend :
      le gestionnaire est reduit a `note_nmi` -- ni IF, ni verrou, ni sommeil --
      et qui ne doit jamais tourner sur une pile utilisateur (fenetre d'entree
      de `syscall`) ;
-  6. les compteurs publies par `smpstat`.
+  6. les compteurs publies par `smpstat` ;
+  7. `idt/signaux.rs` ne rouvre IF qu'une fois, apres le gestionnaire (IRQ
+     acquittee, profondeur rendue), pour une interruption VENUE DU RING 3 :
+     le ring 0 part au gestionnaire ordinaire. IF est refermee avant le
+     `swapgs` du retour.
 
 BOUCHAUD_P19_FATAL_USER_IRQ_EXIT_V1 : la V1 de ce garde ne lisait que la
 PREMIERE reouverture du fichier d'exceptions. Une seconde, ajoutee plus bas
 et sans condition, passait. Toutes sont lues desormais (test negatif 9).
 
-Fail-closed ; douze tests negatifs.
+Fail-closed ; chaque regle a son test negatif.
 """
 import re
 import sys
@@ -51,10 +55,11 @@ ORDO = "src/kernel/process/thread/ordonnancement.rs"
 METRIQUES = "src/kernel/process/thread/metriques.rs"
 EXCEPTIONS = "src/arch/x86_64/idt/exceptions.rs"
 TIMER = "src/arch/x86_64/idt/timer.rs"
+SIGNAUX = "src/arch/x86_64/idt/signaux.rs"
 SMPF = "src/arch/x86_64/smp.rs"
 IDT = "src/arch/x86_64/idt.rs"
 COMMUTATION = "src/kernel/process/thread/commutation.rs"
-FICHIERS = (PREEMPT, PUR, ORDO, METRIQUES, EXCEPTIONS, TIMER, SMPF, IDT, COMMUTATION)
+FICHIERS = (PREEMPT, PUR, ORDO, METRIQUES, EXCEPTIONS, TIMER, SIGNAUX, SMPF, IDT, COMMUTATION)
 # Les vecteurs dont le gestionnaire peut rouvrir IF (faute venue du ring 3).
 VECTEURS_IF = ("page_fault", "general_protection_fault", "invalid_opcode",
                "divide_error", "stack_segment_fault")
@@ -72,6 +77,7 @@ IF_AUTORISES = {
     "src/arch/x86_64/cpu/idle/lock_park.rs": "idle : sti; hlt",
     "src/arch/x86_64/cpu/idle/scheduler.rs": "idle : sti; hlt",
     "src/arch/x86_64/idt/exceptions.rs": "faute VENUE DE L'ESPACE UTILISATEUR seulement (#PF, et sortie fatale #UD/#GP/#DE/#SS/#PF)",
+    "src/arch/x86_64/idt/signaux.rs": "retour vers l'espace utilisateur, IRQ deja acquittee et sortie (verifie_signaux)",
     "src/arch/x86_64/interrupts.rs": "amorcage (BSP, AP)",
     "src/arch/x86_64/pat.rs": "restauration d'un IF leve a l'entree",
     "src/arch/x86_64/smp.rs": "fin d'amorcage, restauration",
@@ -108,6 +114,23 @@ def corps(texte: str, nom: str) -> str:
         if p == 0:
             return texte[o:i + 1]
     return ""
+
+
+def verifie_signaux(s: str) -> list:
+    """Regle 7. `s` : `idt/signaux.rs` sans ses commentaires."""
+    plat = re.sub(r"\s+", " ", s)
+    fautes = []
+    if '"test qword ptr [rsp + 8], 3", "jz 2f",' not in plat or '"2:", "jmp {noyau}",' not in plat:
+        fautes.append(f"{SIGNAUX} : l'entree ne separe plus les interruptions du noyau")
+    if not re.search(r"\$corps\(unsafe \{ [^}]* \}\); livre_signaux_au_retour\(regs\); \}", plat):
+        fautes.append(f"{SIGNAUX} : la livraison ne suit plus le gestionnaire")
+    if plat.count("livre_signaux_au_retour(") != 2:
+        fautes.append(f"{SIGNAUX} : livraison appelee d'ailleurs que l'entree utilisateur")
+    if len(OUVRE_IF.findall(plat)) != 1 or not re.search(
+            r"signal_pending\(\) \{ x86_64::instructions::interrupts::enable\(\);.*"
+            r"x86_64::instructions::interrupts::disable\(\); \} unsafe \{ usermode::swapgs\(\) \}; \}$", plat):
+        fautes.append(f"{SIGNAUX} : IF n'est plus ouverte pour la seule livraison, puis refermee avant swapgs")
+    return fautes
 
 
 def verifie(racine: Path) -> list[str]:
@@ -243,6 +266,7 @@ def verifie(racine: Path) -> list[str]:
             fautes.append(f"{rel} : porte de trappe dans l'IDT (IF non masque a l'entree)")
         if OUVRE_IF.search(texte) and rel not in IF_AUTORISES:
             fautes.append(f"{rel} : rouvre IF -- site non justifie (IRQ imbriquee possible ?)")
+    fautes += verifie_signaux(sans_commentaires(src[SIGNAUX]).strip())
     if OUVRE_IF.search(src[TIMER]):
         fautes.append(f"{TIMER} : le gestionnaire du minuteur rouvre IF")
 
@@ -311,6 +335,9 @@ def main() -> int:
         (IDT, "IDT.general_protection_fault.set_handler_fn(general_protection_handler);",
          "IDT.general_protection_fault.set_handler_fn(general_protection_handler)"
          ".set_stack_index(gdt::DOUBLE_FAULT_IST_INDEX);"),
+        (SIGNAUX, '            "jz 2f",\n', ""),
+        (SIGNAUX, "        x86_64::instructions::interrupts::disable();\n    }\n", "    }\n"),
+        (SIGNAUX, "    unsafe { usermode::swapgs() };\n    if smp::", "    x86_64::instructions::interrupts::enable();\n    unsafe { usermode::swapgs() };\n    if smp::"),
         # 12. La NMI sur la pile IST de la double faute (partagee : une double
         #     faute pendant la NMI ecraserait son cadre).
         (IDT, ".set_stack_index(gdt::NMI_IST_INDEX);", ".set_stack_index(gdt::DOUBLE_FAULT_IST_INDEX);"),

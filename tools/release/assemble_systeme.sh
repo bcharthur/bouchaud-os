@@ -64,6 +64,8 @@ fi
 tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
 # BOUCHAUD_PAQUETS_V1 : le gestionnaire de paquets (sans la feature `banc`).
 tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
+# BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
+tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)
@@ -79,6 +81,9 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatr
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui" \
   userland/apps/notes/notes-gui.c
+# BOUCHAUD_ESSAI_RUST_V1 : « Executer le programme » de Notes, dans son processus.
+rustc --edition 2021 --target x86_64-unknown-linux-musl -C opt-level=2 -C panic=abort -C strip=symbols \
+  -o "$SORTIE/bin/essai-rust" userland/apps/essai-rust/essai.rs
 # Logiciels non natifs : la fenetre Logiciels, le pont X11 (xbridge) et l'installeur
 # (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
 # la fenetre Logiciels ne pourra pas telecharger.
@@ -140,7 +145,8 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
 # Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
 # qui lisent /proc (userland/libs/mesures).
 for app in moniteur/moniteur-gui taches/taches-gui osi/osi-gui usb/usb-gui permissions/permissions-gui \
-           energie/energie-gui stockage/stockage-gui connexions/connexions-gui; do
+           energie/energie-gui stockage/stockage-gui connexions/connexions-gui \
+           personnalisation/personnalisation-gui; do
   musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
     -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
 done
@@ -162,7 +168,6 @@ fi
 
 # BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
 userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"
-userland/apps/visuels/construit_centre.sh "$SORTIE/bin/visuels-centre"
 userland/apps/visuels/construit_reglages.sh "$SORTIE/bin/visuels-reglages"
 mkdir -p "$SORTIE/usr/share/visuels/polices"
 cp assets/visuels/polices/*.ttf "$SORTIE/usr/share/visuels/polices/"

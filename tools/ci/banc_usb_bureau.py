@@ -51,7 +51,8 @@ class Banc(BancUtilisable):
         subprocess.run(cc + ["-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
                              "-o", str(b / "usb-gui"), str(RACINE / "userland/apps/usb/usb-gui.c")], check=True)
         subprocess.run(cc + ["-o", str(b / "cle-usb-probe"), str(RACINE / "tools/userland/cle-usb-probe.c")], check=True)
-        for nom in ("usb-gui", "cle-usb-probe"):
+        subprocess.run([str(RACINE / "tools/release/build_fichiers.sh"), str(b / "fichiers-gui")], check=True)
+        for nom in ("usb-gui", "cle-usb-probe", "fichiers-gui"):
             shutil.copy(b / nom, scen / "bin" / nom)
             (scen / "bin" / nom).chmod(0o755)
         (scen / "garde-vm-vivante").write_text("")

@@ -16,7 +16,6 @@ par `Cargo.lock`.
 | fontdue 0.9 (et ttf-parser) | MIT OR Apache-2.0 OR Zlib | rasterisation des polices |
 | smoltcp 0.12 | 0BSD | pile TCP/IP |
 | aes 0.8, ccm 0.5, aes-kw 0.2 (RustCrypto, et leurs dependances) | MIT OR Apache-2.0 | CCMP (WPA2) et Key Wrap du Wi-Fi |
-| wasmi 0.31 | MIT / Apache-2.0 | interpreteur WebAssembly |
 | hashbrown 0.15 | MIT OR Apache-2.0 | tables de hachage `no_std` |
 | linked_list_allocator 0.10 | Apache-2.0 / MIT | tas d'amorcage |
 | x86_64 0.14 | MIT / Apache-2.0 | structures du processeur |
@@ -30,6 +29,10 @@ par `Cargo.lock`.
 | **Ladybird** (SHA epingle dans `third_party/UPSTREAM.md`) | **BSD 2-Clause** | moteur du navigateur Nautile (userland) ; texte dans `THIRD_PARTY_LICENSES/ladybird-BSD-2-Clause.txt` |
 | DejaVu Fonts | Bitstream Vera / licence DejaVu | polices systeme |
 | musl | MIT | libc du userland |
+| Smooth 0.7.1, `crates/motion`, `shapes`, `compose` : ressorts, couleurs, ombre et lisere du verre, reecrits pour ce noyau | MIT OR Apache-2.0 | bureau ; `third_party/smooth/PROVENANCE.md`, texte dans `THIRD_PARTY_LICENSES/smooth-MIT.txt` |
+| Smooth 0.7.1, `crates/shell` : disposition et cotes de la barre, de la carte des applications et des reglages rapides | **GPL-3.0-only**, repris avec l'accord des auteurs | bureau ; meme document, texte dans `THIRD_PARTY_LICENSES/smooth-GPL-3.0.txt` |
+| Selawik (Microsoft), non modifiee | OFL-1.1 | police du bureau ; `THIRD_PARTY_LICENSES/selawik-OFL.txt` |
+| Fluent System Icons (Microsoft) | MIT | symboles du bureau ; `THIRD_PARTY_LICENSES/fluent-system-icons-MIT.txt` |
 | Qt 5.15.13 | LGPL-3.0 | ancien navigateur (userland historique, `run.ps1 -Legacy`) |
 | CPython 3.12.3 | PSF-2.0 | ancien navigateur et environnement Python (userland historique) |
 | QuickJS | MIT | JavaScript de l'ancien navigateur (userland historique) |

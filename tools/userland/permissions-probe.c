@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -50,6 +51,55 @@ static int contrefait(void)
     if (!v) return -1;
     uint8_t m[20] = { 0x42, 0x4F, 0x47, 0x55, 1, 0, 13, 0, 4, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1 };
     return write(atoi(v), m, sizeof m) == sizeof m ? 0 : -errno;
+}
+
+/* Un serveur du banc, sur l'hote : il parle sans arret. -1 : absent. */
+static int flux(void)
+{
+    char t[16] = "";
+    int f = open("/home/atelier/Applications/Essai/port", O_RDONLY);
+    if (f < 0) return -1;
+    if (read(f, t, sizeof t - 1) < 1) { close(f); return -1; }
+    close(f);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(atoi(t)), .sin_addr.s_addr = htonl(0x0a000202) };
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    return connect(s, (struct sockaddr *)&a, sizeof a) ? -errno : s;
+}
+static int envoie(int s)
+{
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0x0a000202) };
+    return sendto(s, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == 1 ? 1 : -errno;
+}
+static int lit(int f) { char b; int r = read(f, &b, 1); return r < 0 ? -errno : r; }
+static int relit(int f) { char b; int r = pread(f, &b, 1, 0); return r < 0 ? -errno : r; }
+
+/* Un enfant ne fait que relire la page du document : il meurt quand elle part. */
+static pid_t lecteur(int f)
+{
+    pid_t p = fork();
+    if (p) return p;
+    volatile char *c = mmap(0, 4096, PROT_READ, MAP_SHARED, f, 0);
+    if (c == MAP_FAILED) _exit(98);
+    for (;;) { (void)*c; dors(50); }
+}
+/* Un enfant attend un datagramme qui ne viendra jamais : sans delai, seul le
+ * retrait d'Internet peut le reveiller. Rend 0 a la fin du flux. */
+static pid_t auditeur(void)
+{
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_ANY) };
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a)) return -1;
+    pid_t p = fork();
+    if (p) { close(s); return p; }
+    char b;
+    int r = recv(s, &b, 1, 0);
+    _exit(r == 0 ? 0 : r < 0 ? 2 : 3);
+}
+static int mort_par(pid_t p)
+{
+    int s = 0;
+    if (waitpid(p, &s, WNOHANG) != p) return 0;
+    return WIFSIGNALED(s) ? WTERMSIG(s) : 1000 + WEXITSTATUS(s);
 }
 
 static int lance(const char *programme, const char *arg)
@@ -101,11 +151,38 @@ int main(int argc, char **argv)
     dis("cles", ouvre("/media", O_RDONLY | O_DIRECTORY)); /* personne ne repond */
 
     /* La personne change d'avis dans l'application Permissions. */
-    int vu = -9999, vr = -9999;
+    int vu = -9999, vr = -9999, garde = -1, tcp = flux();
+    pid_t enfant = 0, ecoute = auditeur();
+    dis("flux_avant", tcp < 0 ? tcp : lit(tcp));
+    dis("envoi_avant", envoie(s));
+    dis("attente_avant", ecoute < 0 ? -1 : mort_par(ecoute));
     for (;;) {
         int r = ouvre(DOCUMENT, O_RDONLY), n = joint(s);
         if (r != vu) dis("suivi_document", vu = r);
         if (n != vr) dis("suivi_reseau", vr = n);
+        /* Permis : garder le document ouvert et projete. Retire : ce qui etait
+         * ouvert ne doit plus rien donner. */
+        if (r == 0 && garde < 0) {
+            garde = open(DOCUMENT, O_RDONLY);
+            enfant = lecteur(garde);
+            dors(500);
+            dis("garde_avant", relit(garde));
+            dis("projection_avant", mort_par(enfant));
+        }
+        if (r == -EACCES && garde >= 0) {
+            dors(1500);
+            dis("garde_apres", relit(garde));
+            dis("projection_apres", mort_par(enfant));
+            garde = -1;
+        }
+        if (n == -EACCES && tcp >= 0) {
+            dors(1500);
+            dis("envoi_apres", envoie(s));
+            int l; do l = lit(tcp); while (l == 1);
+            dis("flux_apres", l);
+            dis("attente_apres", mort_par(ecoute));
+            tcp = -1;
+        }
         dors(300);
     }
 }

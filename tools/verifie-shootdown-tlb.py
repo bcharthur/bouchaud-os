@@ -56,17 +56,17 @@ def main() -> int:
         return 1
     texte = sans_commentaires(SMP.read_text(encoding="utf-8"))
 
-    # La zone d'attente est ce qui separe la diffusion de la liberation du
-    # creneau. On l'ancre sur ces deux bornes plutot que sur la forme de la
+    # La zone d'attente va de la prise de l'emission (`attend_shootdown`) a la
+    # liberation du creneau. On l'ancre sur ces deux bornes plutot que sur la forme de la
     # boucle : cette forme doit pouvoir changer, l'exigence non.
     attente = re.search(
-        r"envoie_shootdown\(targets(.{0,2500}?)slot\.sequence\.store\(0",
+        r"fn attend_shootdown\(emission: Emission\)(.{0,2500}?)slot\.sequence\.store\(0",
         texte,
         re.S,
     )
     if not attente:
-        print("ECHEC  zone d'attente des acquittements introuvable entre la\n"
-              "       diffusion et la liberation du creneau.\n"
+        print("ECHEC  zone d'attente des acquittements introuvable entre\n"
+              "       `attend_shootdown` et la liberation du creneau.\n"
               "       Mets ce garde-fou a jour plutot que de le laisser passer\n"
               "       sur du code qu'il ne lit plus.")
         return 1
@@ -92,6 +92,24 @@ def main() -> int:
             "    Il faut paniquer avec le masque manquant, jamais continuer\n"
             "    avec un TLB perime ni tourner indefiniment en silence."
         )
+
+    # BOUCHAUD_SHOOTDOWN_SANS_FENETRE_V1 : le coeur exclu des cibles est lu et
+    # le creneau publie sans commutation possible entre les deux. Chaque appel
+    # de `publie_shootdown` se fait donc sous `without_interrupts`.
+    publie = re.search(r"fn publie_shootdown\((.*?)\n}", texte, re.S)
+    if not publie or "envoie_shootdown(targets" not in publie.group(1) \
+            or "debug_assert!(!x86_64::instructions::interrupts::are_enabled());" not in publie.group(1):
+        fautes.append("`publie_shootdown` n'exige plus les interruptions masquees.")
+    appels = [(nom, m.start(), source) for nom, source in
+              (("smp.rs", texte), ("virtual.rs", sans_commentaires(VIRTUEL.read_text(encoding="utf-8"))))
+              for m in re.finditer(r"(?<!fn )publie_shootdown\(", source)]
+    if len(appels) < 2:
+        fautes.append("les appels de `publie_shootdown` ont disparu : ce controle ne lit plus rien.")
+    for nom, ou, source in appels:
+        debut = source.rfind("without_interrupts(|| {", 0, ou)
+        if debut < 0 or re.search(r"\n\s*\}\);", source[debut:ou]):
+            fautes.append(f"{nom} : `publie_shootdown` appele interruptions ouvertes.\n"
+                          "    Une commutation apres la lecture du coeur exclurait le mauvais coeur.")
 
     emission = re.search(r"fn renvoie_shootdown\(cpu: usize\)(.*?)\n}", texte, re.S)
     if not emission:

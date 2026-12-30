@@ -93,12 +93,12 @@ impl Ecran {
         self.comptes[self.choisi]
     }
 
-    fn nom(&self) -> &'static str {
+    fn nom(&self) -> alloc::string::String {
         users::name_of_uid(self.uid())
     }
 
     fn masque(&self) -> u8 {
-        users::facteurs_disponibles(self.nom())
+        users::facteurs_disponibles(&self.nom())
     }
 
     fn modes(&self) -> Vec<Facteur> {
@@ -233,7 +233,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
     let initiale = e.nom().chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('?');
     let mut tmp = [0u8; 4];
     centre_texte(cx, py + 56, initiale.encode_utf8(&mut tmp), 0xffffff, 30.0, true);
-    centre_texte(cx, py + 128, e.nom(), TEXTE, 24.0, true);
+    centre_texte(cx, py + 128, &e.nom(), TEXTE, 24.0, true);
     let accueil = match e.raison {
         Raison::Demarrage => "Bienvenue",
         Raison::Verrouillage => "Session verrouillée",
@@ -347,7 +347,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
 
 /// Presente la saisie au facteur courant. `true` : la session s'ouvre.
 fn essaie(e: &mut Ecran) -> bool {
-    let nom = e.nom();
+    let nom = &e.nom();
     let uid = e.uid();
     let maintenant = crate::kernel::timer::monotonic_ms();
     if let Err(restant) = essais_de(uid).peut_essayer(maintenant) {
@@ -378,7 +378,7 @@ fn essaie(e: &mut Ecran) -> bool {
     if ok {
         essais_de(uid).succes();
         crate::serial_println!("BOUCHAUD_SESSION_OUVERTE compte={} facteur={}", nom, e.mode.nom());
-        users::session().set_uid(uid);
+        users::ouvre_session(uid);
         return true;
     }
     let fin = crate::kernel::timer::monotonic_ms();
@@ -613,7 +613,7 @@ pub fn avant_le_bureau() {
 /// Verrouille maintenant. `false` si la session n'est protegee par aucun facteur
 /// (on ne verrouille pas une session qu'on ne saurait pas rouvrir).
 pub fn verrouille(raison: Raison) -> bool {
-    if users::facteurs_disponibles(users::session().username()) == 0 {
+    if users::facteurs_disponibles(&users::session().username()) == 0 {
         return false;
     }
     demande(raison);
