@@ -146,8 +146,10 @@ impl Peintre<'_, '_, '_> {
             let mut place = b.w - 42;
             if !existe {
                 // Absent : dit, pas cree.
-                self.t.texte_droite(b.x + b.w - 8, b.y + 8, "absent", p.encre_tenue, Corps::C12, false);
-                place -= self.t.polices.largeur("absent", Corps::C12, false) + 6;
+                // Elle nait avec le premier fichier jete.
+                let etat = if f::RACCOURCIS[i].0 == "Corbeille" { "vide" } else { "absent" };
+                self.t.texte_droite(b.x + b.w - 8, b.y + 8, etat, p.encre_tenue, Corps::C12, false);
+                place -= self.t.polices.largeur(etat, Corps::C12, false) + 6;
             }
             let nom = self.t.polices.tient(libelle, place, Corps::C13, courant);
             self.t.texte(b.x + 34, b.y + 7, &nom, encre, Corps::C13, courant);

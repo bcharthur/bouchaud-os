@@ -94,10 +94,17 @@ impl Appli {
 
     // ─── Ce que la vue lit ─────────────────────────────────────────────────
 
-    /// Les dossiers du fil d'Ariane, de la racine au dossier courant.
+    /// Les dossiers du fil d'Ariane, jusqu'au dossier courant. Chez elle, la
+    /// personne part de « Accueil », pas de l'endroit ou le systeme le range.
     pub fn ariane(&self) -> Vec<(PathBuf, String)> {
-        let mut v: Vec<(PathBuf, String)> = self.dossier.ancestors()
-            .map(|d| (d.into(), d.file_name().map_or("Racine".into(), |n| n.to_string_lossy().into_owned())))
+        let departs = [(self.accueil.as_path(), "Accueil"), (Path::new("/media"), "Clés USB"), (Path::new("/"), "Racine")];
+        let (depart, nom_depart) = departs.into_iter().find(|(d, _)| self.dossier.starts_with(d)).unwrap_or((Path::new("/"), "Racine"));
+        let mut v: Vec<(PathBuf, String)> = self.dossier.ancestors().take_while(|d| d.starts_with(depart))
+            .map(|d| (d.into(), match d.file_name() {
+                _ if d == depart => nom_depart.into(),
+                Some(n) if n == f::NOM_CORBEILLE => "Corbeille".into(),
+                n => n.map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+            }))
             .collect();
         v.reverse();
         v
@@ -124,9 +131,9 @@ impl Appli {
         if self.dossier.starts_with("/media") && self.dossier != Path::new("/media") {
             "Sur la clé USB · écrit automatiquement"
         } else if self.durables.iter().any(|r| self.dossier.starts_with(r)) {
-            "Sur le disque · persistant"
+            "Gardé sur le disque"
         } else {
-            "En mémoire · non persistant"
+            "Effacé à l'extinction"
         }
     }
 
@@ -595,7 +602,10 @@ mod tests {
         assert_eq!(a.choisi.as_deref(), Some("bis.txt"), "le choix suit le nouveau nom");
 
         a.touche(T, touche::SUPPRIMER, 0, 0);
-        assert_eq!(noms(&a), [".corbeille", "Documents", "note.txt"]);
+        assert_eq!(noms(&a), ["Documents", "note.txt"], "la corbeille n'est pas un dossier de plus");
+        a.visite(d.join(f::NOM_CORBEILLE));
+        assert_eq!(noms(&a), ["bis.txt"]);
+        assert_eq!(a.ariane().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["Accueil", "Corbeille"]);
         disque::supprime(&d).unwrap();
     }
 
@@ -614,8 +624,10 @@ mod tests {
     #[test]
     fn l_historique_et_les_demandes_au_bureau() {
         let (d, mut a) = essai("historique");
+        assert_eq!(a.ariane(), [(d.clone(), "Accueil".to_string())]);
         a.ouvre("Documents");
         assert_eq!(a.dossier, d.join("Documents"));
+        assert_eq!(a.ariane(), [(d.clone(), "Accueil".to_string()), (d.join("Documents"), "Documents".to_string())]);
         a.touche(T, touche::RETOUR, 0, 0);
         assert_eq!(a.dossier, d);
         assert!(a.historique.peut_reculer());
@@ -623,7 +635,9 @@ mod tests {
         a.agit(Action::CopierChemin, None);
         let p = d.to_string_lossy();
         assert_eq!(a.demandes, [Demande::Notes(format!("{p}/note.txt")), Demande::Copie(p.to_string())]);
-        assert_eq!(a.support(), "Sur le disque · persistant");
+        assert_eq!(a.support(), "Gardé sur le disque");
+        a.dossier = d.parent().unwrap().into();
+        assert_eq!(a.ariane()[0], (PathBuf::from("/"), "Racine".to_string()));
         disque::supprime(&d).unwrap();
     }
 
