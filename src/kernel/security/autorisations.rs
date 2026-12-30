@@ -315,7 +315,8 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
 pub fn action(charge_utile: &[u8]) -> bool {
     let [a, b, p, permise @ (0 | 1)] = charge_utile else { return false };
     let application = u16::from_le_bytes([*a, *b]);
-    if (*p, *permise) == (SES_DONNEES, 0) { return efface_donnees(application); }
+    if (*p, *permise) == (SES_DONNEES, 0) { return retire(application, false); }
+    if (*p, *permise) == (ELLE_MEME, 0) { return retire(application, true); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
     decide(application, permission, *permise == 1);
@@ -326,8 +327,10 @@ pub fn action(charge_utile: &[u8]) -> bool {
 
 /// Dans `action`, a la place d'une permission : ce que l'application a range chez elle.
 const SES_DONNEES: u8 = 0xFF;
-/// Ce qui vient d'etre retire et reste a ecrire sur le disque.
-static EFFACEES: SpinLock<Vec<String>> = SpinLock::new(Vec::new());
+/// De meme : l'application, ses donnees et ses acces (BOUCHAUD_DESINSTALLATION_V1).
+const ELLE_MEME: u8 = 0xFE;
+/// Ce qui vient d'etre retire et reste a ecrire sur le disque ; vrai : l'application aussi.
+static RETIREES: SpinLock<Vec<(String, bool)>> = SpinLock::new(Vec::new());
 
 /// (nom, octets) de chaque application native qui a des donnees.
 fn donnees() -> Vec<(String, u64)> {
@@ -348,19 +351,38 @@ fn donnees() -> Vec<(String, u64)> {
     v
 }
 
-/// La personne supprime les donnees d'une application, et d'elle seule. Sur le
-/// fil du bureau, le seul qui lance des applications : aucune ne demarre pendant.
-fn efface_donnees(application: u16) -> bool {
+/// Les fichiers `NOM.bo` que la personne a installes. Ceux du systeme restent,
+/// et un programme fait d'un dossier se retire dans Logiciels.
+fn retirables(fs: &crate::fs::ramfs::FileSystem, nom: &str) -> Vec<usize> {
+    if !nom.ends_with(crate::gui::bibliotheque::NATIVE) { return Vec::new(); }
+    permissions::RACINES.into_iter().filter(|r| !r.starts_with("/usr/"))
+        .filter_map(|r| fs.find_child(fs.resolve(r, 0)?, nom))
+        .filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).collect()
+}
+
+/// La personne supprime les donnees d'une application, et d'elle seule, ou la
+/// desinstalle (`entiere`). Sur le fil du bureau, le seul qui lance des
+/// applications : aucune ne demarre pendant.
+fn retire(application: u16, entiere: bool) -> bool {
     use crate::gui::notifications::{pose, Cible, Icone};
     let Some(nom) = nom_installee(application) else { return false };
     let montre = nom_montre(application);
     // Ouverte, elle les reecrirait aussitot.
     if tourne(application) {
-        pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), "Puis effacez ses donn\u{e9}es.", Cible::Aucune);
+        pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), if entiere { "Puis d\u{e9}sinstallez-la." } else { "Puis effacez ses donn\u{e9}es." }, Cible::Aucune);
         return true;
     }
     {
         let mut fs = crate::fs::ramfs::fs();
+        if entiere {
+            let fichiers = retirables(&fs, &nom);
+            if fichiers.is_empty() { return false; }
+            for n in fichiers {
+                let parent = fs.nodes[n].parent;
+                fs.libere_noeud(n);
+                fs.touche(parent);
+            }
+        }
         for (_, n) in crate::kernel::native::stockage::dossiers_prives(&fs).into_iter().filter(|d| d.0 == nom) {
             let parent = fs.nodes[n].parent;
             if fs.retire_arbre(n).is_err() { return false; }
@@ -368,7 +390,13 @@ fn efface_donnees(application: u16) -> bool {
         }
     }
     crate::kernel::partage::balaie();
-    EFFACEES.lock().push(montre);
+    if entiere {
+        REGISTRE.lock().desinstalle(&nom);
+        super::retrait::coupe_tout(application);
+        enregistre();
+        change();
+    }
+    RETIREES.lock().push((montre, entiere));
     if !task::spawn_noyau(fil_efface, "donnees-application") { ecrit_effacement(); }
     true
 }
@@ -376,12 +404,14 @@ fn efface_donnees(application: u16) -> bool {
 fn ecrit_effacement() {
     use crate::gui::notifications::{pose, Cible, Icone};
     loop {
-        let Some(nom) = EFFACEES.lock().pop() else { return };
+        let Some((nom, entiere)) = RETIREES.lock().pop() else { return };
         let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
         let fait = crate::fs::persistance::synchronise().is_ok() && atelier;
-        crate::serial_println!("BOUCHAUD_DONNEES_EFFACEES application=\"{}\" durable={}", nom, fait as u8);
-        if fait { pose(Icone::Stockage, &alloc::format!("{nom} : donn\u{e9}es supprim\u{e9}es"), "Il s'ouvrira comme la premi\u{e8}re fois.", Cible::Aucune); }
-        else { pose(Icone::Alerte, &alloc::format!("{nom} : suppression non enregistr\u{e9}e"), "Le disque n'a pas r\u{e9}pondu ; elles peuvent revenir au red\u{e9}marrage.", Cible::Aucune); }
+        crate::serial_println!("{} application=\"{}\" durable={}",
+            if entiere { "BOUCHAUD_DESINSTALLATION" } else { "BOUCHAUD_DONNEES_EFFACEES" }, nom, fait as u8);
+        if fait && entiere { pose(Icone::Stockage, &alloc::format!("{nom} est d\u{e9}sinstall\u{e9}"), "Ses donn\u{e9}es et ses acc\u{e8}s sont supprim\u{e9}s.", Cible::Aucune); }
+        else if fait { pose(Icone::Stockage, &alloc::format!("{nom} : donn\u{e9}es supprim\u{e9}es"), "Il s'ouvrira comme la premi\u{e8}re fois.", Cible::Aucune); }
+        else { pose(Icone::Alerte, &alloc::format!("{nom} : suppression non enregistr\u{e9}e"), "Le disque n'a pas r\u{e9}pondu ; tout peut revenir au red\u{e9}marrage.", Cible::Aucune); }
     }
 }
 
@@ -417,9 +447,18 @@ fn installees() -> Vec<String> {
 pub fn releve() -> Vec<u8> {
     charge();
     let (installees, donnees) = (installees(), donnees());
+    let retirables: Vec<bool> = {
+        let fs = crate::fs::ramfs::fs();
+        installees.iter().map(|nom| !retirables(&fs, nom).is_empty()).collect()
+    };
+    let presence = |nom: &str| match installees.iter().position(|n| n == nom) {
+        Some(i) if retirables[i] => permissions::Presence::Retirable,
+        Some(_) => permissions::Presence::Installee,
+        None => permissions::Presence::Absente,
+    };
     let mut r = REGISTRE.lock();
     for nom in installees.iter().chain(donnees.iter().map(|d| &d.0)) { r.numero(nom); }
-    r.releve(monotonic_ms(), |nom| installees.iter().any(|n| n == nom),
+    r.releve(monotonic_ms(), presence,
         |nom| donnees.iter().find(|d| d.0 == nom).map_or(0, |d| d.1)).into_bytes()
 }
 

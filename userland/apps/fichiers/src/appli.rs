@@ -241,8 +241,11 @@ impl Appli {
             // Le bureau la lance confinee, d'ou qu'elle vienne, ou dit pourquoi non.
             self.demandes.push(Demande::Notes(chemin.to_string_lossy().into_owned()));
             self.message = Some(format!("Ouverture de « {} »", nom.trim_end_matches(".bo")));
-        } else if genre == f::Genre::Executable
-            && ["/home/atelier/Downloads", "/persist/Downloads", "/Downloads", "/tmp"].iter().any(|d| chemin.starts_with(d))
+        } else if genre == f::Genre::Executable && {
+            // « Telechargements » est un lien vers le dossier du navigateur.
+            let vrai = std::fs::canonicalize(&chemin).unwrap_or(chemin);
+            ["/home/atelier/Downloads", "/persist/Downloads", "/Downloads", "/tmp"].iter().any(|d| vrai.starts_with(d))
+        }
         {
             self.demandes.push(Demande::Logiciels);
             self.message = Some("Installez-le depuis la fenêtre Logiciels".into());

@@ -54,6 +54,8 @@ class Banc(banc_permissions.Banc):
         source = self.sortie / "lie.c"
         source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
+                        "-o", str(scen / "bin/permissions-gui"), str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("/bin/lie\nexport BO_ATELIER_OUVRE=1\ndesktop\n")
         self.disque = self.sortie / "disque.img"
@@ -128,6 +130,42 @@ class Banc(banc_permissions.Banc):
         avant = self.double(SUIVANTE)
         self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=3", 15, avant) is not None
                    and "INSTALLATION_PROPOSEE" not in self.texte()[avant:], "deja installee, elle s'ouvre sans rien demander")
+        self.ferme()
+        self.desinstalle()
+
+    def desinstalle(self):
+        """BOUCHAUD_DESINSTALLATION_V1 : application, donnees et acces partent ensemble, sur confirmation."""
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        self.tape("p", "e", "r", "semicolon", "i")  # clavier francais : « m »
+        time.sleep(0.8)
+        avant = self.taille()
+        self.tape("ret")
+
+        def bouton(sure: int, depuis: int):
+            return self.attend(rf"PERMISSIONS_RETRAIT application=\d+ sure={sure} x=(\d+) y=(\d+) nom=Outil\b", 15, depuis)
+
+        b = bouton(0, avant)
+        self.exige(b is not None, "Permissions propose de la desinstaller")
+        time.sleep(1)
+        g = self.geometrie("Permissions")
+        ou = g[0] + 1 + int(b.group(1)), g[1] + 33 + int(b.group(2))
+        avant = self.taille()
+        self.clique(*ou)
+        self.exige(bouton(1, avant) is not None and "PERMISSIONS_RETRAIT_DEMANDE" not in self.texte()[avant:], "un premier clic ne fait que demander confirmation")
+        time.sleep(0.7)
+        self.capture("6-desinstaller")
+        self.clique(*ou)
+        self.exige(self.attend(r"BOUCHAUD_DESINSTALLATION application=.Outil. durable=1", 15, avant) is not None, "desinstallee, et le disque l'a note")
+        time.sleep(1.5)
+        self.capture("7-desinstallee")
+        self.clique(g[4], g[5])
+        time.sleep(1.5)
+        avant = self.double(AUTRE)
+        self.proposee(avant, "1.1", "-", "son nom est libre : l'autre editeur peut s'installer")
+        self.repond(True)
+        self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=1 ecrit=true", 20, avant) is not None, "et ne trouve aucune donnee de la premiere")
 
     def bilan(self) -> int:
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")

@@ -249,11 +249,6 @@ class Banc(banc_permissions.Banc):
         self.clique(cx + cl // 2, cy + ch // 2)
         return avant
 
-    def tape(self, *touches: str):
-        for t in touches:
-            self.mon.cmd(f"sendkey {t}")
-            time.sleep(0.12)
-
     def carnet(self):
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "Carnet s'ouvre depuis le lanceur")

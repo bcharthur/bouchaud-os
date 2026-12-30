@@ -173,6 +173,10 @@ impl Editeur {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reconnue { Connue, Nouvelle, Etrangere }
 
+/// Dans le releve : `Retirable`, Permissions peut la desinstaller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence { Absente = 0, Installee = 1, Retirable = 2 }
+
 #[derive(Clone, Debug)]
 struct Application { nom: String, droits: [Droit; 4], editeur: Option<Editeur> }
 
@@ -345,6 +349,13 @@ impl Registre {
         change
     }
 
+    /// Desinstallee avec ses donnees : son nom redevient libre, pour tout editeur.
+    pub fn desinstalle(&mut self, nom: &str) {
+        self.oublie(nom);
+        if let Some(a) = self.applications.iter_mut().find(|a| a.nom == nom) { a.editeur = None; }
+        self.demandes.retain(|d| d.nom != nom);
+    }
+
     /// La question a montrer. Une demande abandonnee (programme ferme) s'efface.
     pub fn question(&mut self, maintenant: u64) -> Option<&Demande> {
         self.demandes.retain(|d| maintenant < d.vue_ms.saturating_add(ABANDON_MS));
@@ -409,13 +420,14 @@ impl Registre {
 
     /// `/proc/bouchaud/permissions`. `present` : l'application est installee ;
     /// `donnees` : les octets qu'elle a ranges chez elle.
-    pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> bool, donnees: impl Fn(&str) -> u64) -> String {
+    pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> Presence, donnees: impl Fn(&str) -> u64) -> String {
         let mut t = String::new();
         for (i, a) in self.applications.iter().enumerate() {
             let decide = a.droits.iter().any(|d| d.decision != Decision::Demander);
             let octets = donnees(&a.nom);
-            if !decide && octets == 0 && !present(&a.nom) { continue; }
-            t.push_str(&format!("application={}\t{}\t{}", i + 1, present(&a.nom) as u8, a.nom));
+            let presence = present(&a.nom);
+            if !decide && octets == 0 && presence == Presence::Absente { continue; }
+            t.push_str(&format!("application={}\t{}\t{}", i + 1, presence as u8, a.nom));
             for d in &a.droits {
                 let e = match d.decision { Decision::Demander => "demander", Decision::Permise => "permise", Decision::Refusee => "refusee" };
                 t.push_str(&format!("\t{}\t{}", e, d.fois));

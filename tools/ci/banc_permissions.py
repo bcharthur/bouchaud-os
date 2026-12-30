@@ -108,6 +108,11 @@ class Banc(BancUtilisable):
         m = self.attend(rf"SONDE_PERM {nom}=(-?\d+)", delai, depuis)
         return m.group(1) if m else None
 
+    def tape(self, *touches: str):
+        for t in touches:
+            self.mon.cmd(f"sendkey {t}")
+            time.sleep(0.12)
+
     def refuse(self, nom: str, quoi: str, attendu: str = EACCES):
         r = self.sonde(nom)
         self.exige(r == attendu, f"{quoi} ({nom}={r})")

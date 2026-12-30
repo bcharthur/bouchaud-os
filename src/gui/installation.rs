@@ -61,7 +61,7 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
             if let Ok((e, h)) = autorisations::editeur_de(n) {
                 if h == empreinte && e == editeur { return Ok(Suite::Ouvre(cible)); }
                 if e != editeur {
-                    return Err(format!("Une autre application s'appelle déjà {}. Supprimez-la d'abord dans Fichiers, Applications.", m.nom));
+                    return Err(format!("Une autre application s'appelle déjà {}. Désinstallez-la d'abord dans Permissions.", m.nom));
                 }
             }
             (cible, crate::kernel::exec::manifeste(n).ok().flatten().map(|m| m.version))
