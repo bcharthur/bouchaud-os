@@ -4,12 +4,17 @@
 //! dessin (`compose`) et l'accès au système (`platform`) sont d'ici.
 #![allow(dead_code)]
 
+extern crate alloc;
+
 mod ask;
 mod bureau;
 mod icons;
 mod jobs;
 #[path = "../../../../third_party/smooth/crates/shell/src/layout.rs"]
 mod layout;
+/// Le format des notes d'une application native : la même lecture que le noyau.
+#[path = "../../../../src/kernel/security/natif.rs"]
+mod natif;
 mod overlay;
 #[cfg(feature = "rendu")]
 mod rendu;

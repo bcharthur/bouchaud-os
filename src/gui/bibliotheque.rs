@@ -31,6 +31,8 @@ pub struct Installee {
     pub exec: String,
     /// PNG d'un paquet signe, ou pixels bruts d'une application native.
     pub icone: Option<Vec<u8>>,
+    /// Le fichier qui porte cette icone, pour la barre de Smooth ; vide sans icone.
+    pub image: String,
 }
 
 static mut LISTE: Vec<Installee> = Vec::new();
@@ -53,7 +55,7 @@ pub fn rafraichit() {
     // l'identite visuelle definitive n'est pas livree.
     if crate::fs::ramfs::fs().resolve(CHEMIN_BIBLIOTHEQUE, 0).is_some() {
         v.push(Installee { id: String::from("bibliotheque"), nom: String::from("Bibliothèque"),
-            exec: String::from(CHEMIN_BIBLIOTHEQUE), icone: None });
+            exec: String::from(CHEMIN_BIBLIOTHEQUE), icone: None, image: String::from("logiciels") });
     }
     if let Some(etat) = lit(ETAT).and_then(|b| core::str::from_utf8(&b).ok().and_then(Etat::analyse)) {
         for i in etat.tous() {
@@ -67,7 +69,8 @@ pub fn rafraichit() {
             }
             let Some(lance) = p.lance.as_ref() else { continue };
             let icone = p.icone.as_ref().and_then(|c| lit(&alloc::format!("{dir}/{c}"))).filter(|b| b.len() <= ICONE_MAX);
-            v.push(Installee { id: p.id.clone(), nom: p.nom.clone(), exec: alloc::format!("{dir}/{lance}"), icone });
+            let image = match (&icone, &p.icone) { (Some(_), Some(c)) => alloc::format!("{dir}/{c}"), _ => String::new() };
+            v.push(Installee { id: p.id.clone(), nom: p.nom.clone(), exec: alloc::format!("{dir}/{lance}"), icone, image });
         }
     }
     natives(&mut v);
@@ -94,11 +97,18 @@ fn natives(v: &mut Vec<Installee>) {
         if v.len() >= MAX { return; }
         // Trop recente pour ce systeme : montree, et le clic dira pourquoi.
         if matches!(crate::kernel::exec::manifeste(n), Ok(None)) { continue; }
-        v.push(Installee { id: exec.clone(), nom: String::from(nom_natif(&exec)), icone: crate::kernel::exec::icone(n), exec });
+        v.push(Installee { id: exec.clone(), nom: String::from(nom_natif(&exec)), icone: crate::kernel::exec::icone(n), image: exec.clone(), exec });
     }
 }
 
 pub const NATIVE: &str = ".bo";
+
+/// L'image d'une application en marche, d'apres son executable. Une native la
+/// porte elle-meme : inutile que le lanceur ait deja ete ouvert.
+pub fn image(exec: &str) -> &str {
+    if exec.ends_with(NATIVE) { return exec; }
+    liste().iter().find(|a| a.exec == exec).map_or("", |a| &a.image)
+}
 
 /// `/home/atelier/Applications/Carnet.bo` : « Carnet ».
 pub fn nom_natif(chemin: &str) -> &str {

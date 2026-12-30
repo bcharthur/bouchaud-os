@@ -28,6 +28,8 @@ import banc_permissions  # noqa: E402
 from banc_permissions import FATAL, RACINE, Parleur, constante  # noqa: E402
 
 CIBLE = "x86_64-unknown-linux-musl"
+# La premiere Carnet, avec SA bibliotheque (API 1.10) : son binaire doit marcher tel quel.
+ANCIENNE = "0113d0c65fbc4a75a7515f812fd8c4d2d6c803bd"
 FERMES = ("document", "systeme", "dossier", "cree", "efface", "mkdir", "lien", "par_lien", "tcp", "udp", "unix", "lance", "fork", "kill")
 ATTENDUS = {
     "remplace": "ok", "remplace_encore": "ok", "relit": "ok", "nom_remonte": "Invalide", "nom_absolu": "Invalide",
@@ -66,6 +68,7 @@ class Banc(banc_permissions.Banc):
         subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
                         str((livrees / "Carnet.bo").resolve())], check=True,
                        env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
+        self.ancienne(installees / "Ancien.bo")
         (documents / "Courses").mkdir()
         (documents / "Courses/liste.txt").write_text("du beurre")
         (documents / "Courses/prive.txt").write_text("secret")
@@ -84,6 +87,19 @@ class Banc(banc_permissions.Banc):
                        env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
         self.haut = constante("src/gui/window.rs", r"const BAR_H: usize = (\d+)")
         self.garde = constante("src/gui/atelier/question.rs", r"GARDE_MS: u64 = (\d+)") / 1000
+
+    def ancienne(self, sortie: Path):
+        """Carnet telle qu'elle etait au commit `ANCIENNE`, construite avec les sources d'alors."""
+        depot = self.sortie / "ancienne"
+        if subprocess.run(["git", "cat-file", "-e", f"{ANCIENNE}^{{commit}}"], cwd=RACINE, capture_output=True).returncode:
+            sys.exit(f"BANC_API_NATIVE_REFUS commit_absent {ANCIENNE} : il faut l'historique complet (git fetch --unshallow)")
+        depot.mkdir()
+        archive = subprocess.run(["git", "archive", ANCIENNE, "userland", "src", "tools/release", "rust-toolchain.toml"],
+                                 cwd=RACINE, check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(depot)], input=archive, check=True)
+        subprocess.run([str(depot.resolve() / "tools/release/build_application.sh"), str(depot.resolve() / "userland/apps/carnet"),
+                        str(sortie.resolve())], check=True,
+                       env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible-ancienne").resolve())))
 
     def natif(self, nom: str, delai: float = 30, depuis: int = 0) -> str | None:
         m = self.attend(rf"SONDE_NATIF {nom}=(\S*)", delai, depuis)
@@ -212,7 +228,7 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.2)
         self.capture(f"lanceur-{nom}")
         cx, cy, cl, ch, icone = map(int, case.groups())
-        self.exige(icone == (nom == "Carnet"), f"avec l'icone que porte son fichier ({nom} : {icone})")
+        self.exige(icone == (nom in ("Carnet", "Ancien")), f"avec l'icone que porte son fichier ({nom} : {icone})")
         avant = self.taille()
         self.clique(cx + cl // 2, cy + ch // 2)
         return avant
@@ -265,6 +281,15 @@ class Banc(banc_permissions.Banc):
                    "une application qui meurt emporte son panneau")
         time.sleep(1)
         self.capture("09-panneau-parti")
+        avant = self.lance("Ancien")
+        self.exige(self.attend(r'BOUCHAUD_NATIF .*nom="Carnet" version=1\.0 api=1\.10 .*Ancien\.bo', 10, avant) is not None
+                   and self.attend(r"CARNET pret lignes=0", 20, avant) is not None,
+                   "construite avec les sources et la bibliotheque de l'API 1.10, elle s'ouvre sur ce systeme, avec ses donnees a elle")
+        time.sleep(1)
+        self.tape("p", "o", "i", "r", "e", "ret")
+        self.exige(self.attend(r"CARNET lignes=1 faites=0", 10, avant) is not None, "et fait son travail")
+        time.sleep(0.8)
+        self.capture("10-ancienne")
         avant = self.lance("Futur")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
                    "une application trop recente dit pourquoi elle ne s'ouvre pas")

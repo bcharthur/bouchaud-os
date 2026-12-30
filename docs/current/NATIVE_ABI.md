@@ -155,7 +155,21 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
 
-Preuve : `tools/ci/banc_api_native.py` (124 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+### Ce que cela change par rapport à POSIX
+
+Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le même source, compilé sans manifeste, sert de témoin.
+
+| Une application… | POSIX (témoin) | Native |
+|---|---|---|
+| plus sûre | lire et effacer un document, sortir sur Internet, tuer un autre programme : 14 gestes sur 14 réussissent (témoin lancé hors du bureau ; dans le bureau, les permissions filtrent réseau et documents, pas le reste) | 14 sur 14 refusés ; un fichier ou une destination à la fois, par un geste de la personne ; retirer l'accord coupe ce qui est déjà ouvert |
+| plus facile à écrire | choisir un fichier : à écrire soi-même, avec accès à tout le dossier | `Document::ouvre()?`, une ligne ; `remplace` est atomique et durable sans `fsync` ni renommage |
+| plus facile à distribuer | exécutable, icône, lanceur et droits à part | un fichier `.bo` à poser dans `Applications` ; le retirer efface ses accès |
+| plus robuste | sa mort est aussi propre ; un fichier réécrit sur place peut rester à moitié écrit après une coupure | une faute mémoire ferme fenêtre, panneau et connexions, le bureau continue ; après une coupure, `remplace` laisse l'ancien ou le nouveau (`run_coupure_persistance.sh`) |
+| portable d'une version à l'autre | aucune version demandée : l'échec vient en cours d'usage | Carnet 1.0 (API 1.10, bibliothèque d'alors) marche sur le noyau 1.11 ; une application trop récente est refusée au lancement, avec la raison |
+
+Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers.
+
+Preuve : `tools/ci/banc_api_native.py` (128 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
 
 Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; un document choisi est à rechoisir au lancement suivant ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 
