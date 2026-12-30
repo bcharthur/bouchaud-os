@@ -76,7 +76,7 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
         });
         match pct {
             90.. => dit(Grave, Sujet::Processeur, format!("Le processeur est saturé : {pct} %.{qui}"),
-                "Fermez ce programme s'il ne sert plus : Gestionnaire de tâches, ou « ps » puis « kill »."),
+                "Si ce programme ne sert plus, arrêtez-le dans l'application Tâches."),
             60.. => dit(Attention, Sujet::Processeur, format!("Le processeur travaille beaucoup : {pct} %.{qui}"), "C'est normal pendant une compilation ou un jeu."),
             _ if premier.is_some_and(|p| p.1 >= 95) => dit(Attention, Sujet::Processeur, format!("Le processeur a de la marge ({pct} %), mais un programme en occupe un cœur entier.{qui}"),
                 "S'il ne fait rien d'utile, il est peut-être bloqué."),
@@ -120,7 +120,7 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
     }
     if m.reseau_present {
         if m.reseau_adresse { dit(Bien, Sujet::Reseau, "Le réseau est connecté.".into(), ""); }
-        else { dit(Attention, Sujet::Reseau, "La carte réseau est là, mais aucune adresse n'a été obtenue.".into(), "Vérifiez le câble ou la box, puis tapez « dhcp »."); }
+        else { dit(Attention, Sujet::Reseau, "La carte réseau est là, mais aucune adresse n'a été obtenue.".into(), "Vérifiez le câble ou la box, puis tapez « dhcp » au terminal."); }
     }
     if m.mise_a_jour_saine == Some(false) {
         dit(Attention, Sujet::Systeme, "Cette version du système n'a pas encore été confirmée saine.".into(), "Sans confirmation, la version précédente reviendra au prochain démarrage.");
@@ -132,11 +132,46 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
     if let Some((appli, cause, age)) = m.incidents.first() {
         let autres = match m.incidents.iter().filter(|i| i.0 == *appli).count() { 1 => String::new(), n => format!(" C'est arrivé {n} fois depuis un jour.") };
         dit(Attention, Sujet::Applications, format!("{appli} s'est arrêtée toute seule {} : {cause}.{autres}", crate::incident::il_y_a(*age)),
-            "Rouvrez-la ; si cela recommence, « diagnostic incidents » donne de quoi la réparer.");
+            "Rouvrez-la ; si cela recommence, « diagnostic incidents », au terminal, donne de quoi la réparer.");
     }
     for (manque, conseil) in crate::materiel::manques(&m.pieces) { dit(Attention, Sujet::Materiel, manque, conseil); }
     c.sort_by_key(|c| c.gravite);
     c
+}
+
+/// L'application ou la personne regle ce constat.
+fn remede(c: &Constat) -> &'static str {
+    match c.sujet {
+        _ if c.gravite == Gravite::Bien => "",
+        Sujet::Processeur | Sujet::Memoire => "Tâches",
+        Sujet::Disque => "Stockage",
+        Sujet::Permissions => "Permissions",
+        _ => "",
+    }
+}
+
+/// Les memes constats pour une application, une ligne chacun, champs separes par
+/// des tabulations :
+///   constat=GRAVITE phrase conseil application
+///   composant=GRAVITE phrase conseil
+///   incident=application cause quand
+pub fn releve(m: &Machine) -> String {
+    // Un nom de programme peut contenir n'importe quoi.
+    let net = |s: &str| s.replace(|c: char| c.is_control(), " ");
+    let mut t = String::new();
+    for c in examine(m).iter().filter(|c| c.sujet != Sujet::Materiel) {
+        let g = match c.gravite { Gravite::Grave => "grave", Gravite::Attention => "attention", Gravite::Bien => "bien" };
+        t.push_str(&format!("constat={g}\t{}\t{}\t{}\n", net(&c.dit), net(&c.conseil), remede(c)));
+    }
+    for (pilote, dit, conseil) in crate::materiel::etats(&m.pieces) {
+        use crate::materiel::Pilote::*;
+        let g = match pilote { Aucun => "attention", JamaisEssaye => "inconnu", Oui => "bien" };
+        t.push_str(&format!("composant={g}\t{}\t{conseil}\n", net(&dit)));
+    }
+    for (application, cause, age) in &m.incidents {
+        t.push_str(&format!("incident={}\t{}\t{}\n", net(application), net(cause), crate::incident::il_y_a(*age)));
+    }
+    t
 }
 
 /// Ce que la question demande : tout, la lenteur, ou la chaleur.

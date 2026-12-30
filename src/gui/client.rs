@@ -1006,10 +1006,12 @@ impl Client {
                 false
             }
             Genre::OuvreApplication => {
-                use crate::gui::window_manager::{CHEMIN_ASSISTANT, CHEMIN_FICHIERS};
+                use crate::gui::window_manager::{CHEMIN_ASSISTANT, CHEMIN_FICHIERS, CHEMIN_REGLAGES};
                 let nom = core::str::from_utf8(charge).unwrap_or_default();
                 // Fichiers n'ouvre que Logiciels, pour un programme telecharge.
-                let permis = self.image == CHEMIN_ASSISTANT || (self.image == CHEMIN_FICHIERS && nom == "Logiciels");
+                let permis = self.image == CHEMIN_ASSISTANT || (self.image == CHEMIN_FICHIERS && nom == "Logiciels")
+                    // Ce qui regle un constat (`agent-core`, `diagnostic::remede`).
+                    || (self.image == CHEMIN_REGLAGES && ["Tâches", "Stockage", "Permissions"].contains(&nom));
                 let acceptee = self.a_le_focus && permis && crate::gui::recherche::demande_application(nom);
                 crate::serial_println!("BOUCHAUD_ASSISTANT_OUVRE acceptee={}", acceptee as u8);
                 false

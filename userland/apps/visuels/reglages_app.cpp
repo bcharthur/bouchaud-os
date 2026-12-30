@@ -30,6 +30,16 @@ std::wstring large(const std::string& s) {
     return w;
 }
 
+std::string etroit(const std::wstring& w) {
+    std::string s;
+    for (uint32_t v : w) {
+        if (v < 0x80) s += (char)v;
+        else if (v < 0x800) { s += (char)(0xC0 | v >> 6); s += (char)(0x80 | (v & 0x3F)); }
+        else { s += (char)(0xE0 | v >> 12); s += (char)(0x80 | (v >> 6 & 0x3F)); s += (char)(0x80 | (v & 0x3F)); }
+    }
+    return s;
+}
+
 bool lit_etat() {
     const char* chemin = getenv("VISUELS_ETAT");
     std::ifstream f(chemin ? chemin : "/proc/bouchaud/systeme");
@@ -93,6 +103,42 @@ std::wstring duree(long s) {
     if (s < 60) return entier(s, L" s");
     if (s < 3600) return entier(s / 60, L" min");
     return entier(s / 3600, L" h ") + entier(s / 60 % 60, L" min");
+}
+
+// ================= Des phrases entieres
+// Leurs lignes coupent un texte long ; une explication se lit jusqu'au bout.
+const float MARGE_PHRASE = 34;
+extern int LARGEUR;
+std::vector<std::wstring> coupe(const std::wstring& texte, IDWriteTextFormat* police, float largeur) {
+    std::vector<std::wstring> lignes;
+    std::wstring l;
+    for (size_t i = 0; i < texte.size();) {
+        size_t f = std::min(texte.find(L' ', i), texte.size());
+        std::wstring essai = l.empty() ? texte.substr(i, f - i) : l + L' ' + texte.substr(i, f - i);
+        if (!l.empty() && TextWidth(essai, police) > largeur) { lignes.push_back(l); essai = texte.substr(i, f - i); }
+        l = essai;
+        i = f + 1;
+    }
+    if (!l.empty()) lignes.push_back(l);
+    return lignes;
+}
+// `niveau` : bien, inconnu, attention, grave.
+aj::Row phrase(const std::string& niveau, const std::wstring& dit, const std::wstring& conseil) {
+    float l = LARGEUR - SIDE_W - 2 * PAD - MARGE_PHRASE - 14;
+    auto haut = coupe(dit, g_tfBody, l), bas = coupe(conseil, g_tfSmall, l);
+    aj::Row r;
+    r.kind = aj::Kind::Custom;
+    r.height = 20 + 18.f * haut.size() + 15.f * bas.size() + (bas.empty() ? 0 : 3);
+    UINT32 teinte = niveau == "grave" ? 0xFF3B30 : niveau == "attention" ? 0xFF9500 : niveau == "bien" ? 0x34C759 : 0x8E8E93;
+    r.draw = [=](aj::Ctx& c, D2D1_RECT_F z) {
+        c.br->SetColor(Rgb(teinte));
+        c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(z.left + 13, z.top + 14, z.left + 23, z.top + 24), 5, 5), c.br);
+        float y = z.top + 10;
+        for (auto& s : haut) { aj::Text(c, s, D2D1::RectF(z.left + MARGE_PHRASE, y, z.right - 4, y + 18), c.body, c.text); y += 18; }
+        y += 3;
+        for (auto& s : bas) { aj::Text(c, s, D2D1::RectF(z.left + MARGE_PHRASE, y, z.right - 4, y + 15), c.note, c.text2); y += 15; }
+    };
+    return r;
 }
 
 // ================= Les reglages
@@ -213,9 +259,29 @@ aj::Group groupe_saisie() {
     return groupe(L"Rejoindre « " + large(g_choisi) + L" »", { champ, voir, ok, non });
 }
 
-// Une touche pendant la saisie. Vrai si l'image change.
+// Taper cherche une page ; Entree ouvre celle dont le nom commence ainsi (le
+// premier de ses mots-cles, sans accent), sinon la premiere trouvee.
+int meilleure_page() {
+    std::wstring q = g_search.text;
+    for (auto& ch : q) ch = towlower(ch);
+    for (int i : g_sideVisible) if (SidebarItems()[i].keywords.rfind(q, 0) == 0) return i;
+    return g_sideVisible[0];
+}
+bool cherche(uint32_t unicode, uint32_t code) {
+    std::wstring& t = g_search.text;
+    if (g_panneau) return false;
+    if (code == 1 && !t.empty() && !g_sideVisible.empty()) { int page = meilleure_page(); t.clear(); SelectSide(page); }
+    else if (code == 8) { t.clear(); g_searchFocus = false; }
+    else if (code == 2) { if (!t.empty()) t.pop_back(); }
+    else if (code == 0 && unicode >= 32 && unicode != 127 && t.size() < 24) { t += (wchar_t)unicode; g_searchFocus = true; }
+    else return false;
+    UpdateSideVisible();
+    return true;
+}
+
+// Une touche. Vrai si l'image change.
 bool touche(uint32_t unicode, uint32_t code) {
-    if (g_choisi.empty()) return false;
+    if (g_choisi.empty()) return cherche(unicode, code);
     // Les codes de `gui::protocole` : caractere, entree, retour, echappement.
     if (code == 1) { if (g_secret.size() >= 8) rejoint(); }
     else if (code == 8) oublie_secret();
@@ -430,21 +496,45 @@ aj::Page page_panneau() {
 }
 
 // ================= Les pages
+// Ce que le systeme constate, ce qu'il propose ; la personne decide.
+aj::Group groupe_constats() {
+    std::vector<aj::Row> l;
+    int soucis = 0;
+    auto plage = g_etat.equal_range("constat");
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 4) continue;
+        soucis += c[0] != "bien";
+        l.push_back(phrase(c[0], large(c[1]), large(c[2])));
+        if (c[3].empty()) continue;
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.noLine = true;
+        b.button = L"Ouvrir " + large(c[3]);
+        b.click = [nom = c[3]] { if (g_canal >= 0) envoie(g_canal, 14, nom.data(), nom.size()); };
+        l.push_back(b);
+    }
+    if (l.empty()) l.push_back(ligne(L"Aucune mesure pour l'instant", L""));
+    return groupe(soucis == 0 ? L"Tout va bien" : soucis == 1 ? L"Un point mérite votre attention" : L"Plusieurs points méritent votre attention", l);
+}
+
 aj::Page page_systeme() {
     aj::Page p;
-    std::wstring memoire = entier(nombre("memoire.utilisee_mo"), L" Mo sur ") + entier(nombre("memoire.totale_mo"), L" Mo");
+    p.groups.push_back(groupe_constats());
+    std::vector<aj::Row> arretees;
+    auto plage = g_etat.equal_range("incident");
+    for (auto it = plage.first; it != plage.second && arretees.size() < 6; ++it) {
+        auto c = champs(it->second);
+        if (c.size() == 3) arretees.push_back(phrase("attention", large(c[0]) + L", " + large(c[2]), large(c[1])));
+    }
+    // Une seule est deja dans les constats.
+    if (arretees.size() > 1) p.groups.push_back(groupe(L"Applications arrêtées depuis un jour", arretees));
     p.groups.push_back(groupe(L"Bouchaud OS", {
         ligne(L"Version", large(brut("systeme.version", "inconnue").substr(0, 12))),
         ligne(L"Emplacement de démarrage", texte("systeme.emplacement")),
         ligne(L"Santé", oui_non("systeme.sain", L"Confirmée", L"En cours de vérification")),
         ligne(L"Allumé depuis", duree(nombre("systeme.allume_s"))),
-    }));
-    p.groups.push_back(groupe(L"En direct", {
-        ligne(L"Processeur", g_etat.count("cpu.charge") ? entier(nombre("cpu.charge"), L" %") : std::wstring(L"mesure en cours"),
-              entier(nombre("cpu.coeurs"), L" cœurs logiques")),
-        ligne(L"Mémoire", memoire),
-        ligne(L"Processus", entier(nombre("processus.nombre"))),
-        ligne(L"Images affichées", entier(nombre("ecran.trames"))),
+        ligne(L"Programmes en marche", entier(nombre("processus.nombre"))),
     }));
     return p;
 }
@@ -611,6 +701,14 @@ aj::Page page_usb() {
 aj::Page page_materiel() {
     aj::Page p;
     std::vector<aj::Row> l;
+    auto etats = g_etat.equal_range("composant");
+    for (auto it = etats.first; it != etats.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() == 3) l.push_back(phrase(c[0], large(c[1]), large(c[2])));
+    }
+    if (!l.empty()) l.push_back(phrase("inconnu", L"Un pavé tactile, une caméra ou une batterie ne se voient pas ici.", L""));
+    if (!l.empty()) p.groups.push_back(groupe(L"Ce que le système sait faire marcher", l));
+    l.clear();
     auto plage = g_etat.equal_range("pci");
     for (auto it = plage.first; it != plage.second; ++it) {
         auto c = champs(it->second);
@@ -727,16 +825,16 @@ aj::Page page_donnees() {
 // ================= Ce que leur interface demande
 std::vector<SideItem>& SidebarItems() {
     static std::vector<SideItem> v = {
-        { L"Wi‑Fi", 0xE701, 0x007AFF, page_wifi, 0, L"reseau sans fil", L"wifi" },
-        { L"Bluetooth", 0xE702, 0x007AFF, page_bluetooth, 0, L"appairage", L"bluetooth" },
-        { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"ethernet cable adresse", L"reseau" },
-        { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"version memoire processeur", L"systeme" },
-        { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"processus pilotes", L"services" },
-        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"confidentialite vie privee supprimer effacer", L"donnees" },
-        { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"luminosite apparence", L"ecran" },
-        { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"volume audio", L"son" },
-        { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"clavier souris cle", L"usb" },
-        { L"Matériel", 0xE950, 0xFF9500, page_materiel, 3, L"pci disque ssd", L"materiel" },
+        { L"Wi‑Fi", 0xE701, 0x007AFF, page_wifi, 0, L"wifi reseau sans fil", L"wifi" },
+        { L"Bluetooth", 0xE702, 0x007AFF, page_bluetooth, 0, L"bluetooth appairage", L"bluetooth" },
+        { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"reseau ethernet cable adresse", L"reseau" },
+        { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"systeme sante diagnostic lenteur chaleur version memoire processeur", L"systeme" },
+        { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"services processus pilotes", L"services" },
+        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"donnees confidentialite vie privee supprimer effacer", L"donnees" },
+        { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"ecran luminosite apparence sombre", L"ecran" },
+        { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"son volume audio", L"son" },
+        { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"usb clavier souris cle", L"usb" },
+        { L"Matériel", 0xE950, 0xFF9500, page_materiel, 3, L"materiel pilote composants pci disque ssd", L"materiel" },
     };
     return v;
 }
@@ -782,7 +880,11 @@ void SceneDraw(ID2D1DeviceContext*, int, D2D1_RECT_F, float, D2D1_COLOR_F) {}
 }
 void Log(const wchar_t*, ...) {}
 void TextField::SetText(const std::wstring& t, bool) { text = t; }
-void TextField::Draw(ID2D1DeviceContext*, IDWriteTextFormat*, D2D1_RECT_F, ID2D1Brush*, ID2D1Brush*, ID2D1Brush*, bool, bool) {}
+void TextField::Draw(ID2D1DeviceContext* dc, IDWriteTextFormat* tf, D2D1_RECT_F r, ID2D1Brush* encre, ID2D1Brush*, ID2D1Brush* trait, bool, bool) {
+    dc->DrawText(text.c_str(), (UINT32)text.size(), tf, r, encre);
+    float x = std::min(r.left + TextWidth(text, tf) + 1, r.right), m = (r.top + r.bottom) / 2;
+    if (g_searchFocus) dc->FillRectangle(D2D1::RectF(x, m - 8, x + 1.5f, m + 8), trait);
+}
 
 // ================= La fenetre
 namespace {
@@ -843,6 +945,19 @@ void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
     (void)!write(fd, d, 16 + n);
 }
 
+// Au journal, lu par les bancs : la page montree et ses boutons.
+void raconte() {
+    static std::string vu;
+    std::string t = "REGLAGES_PAGE id=" + etroit(SidebarItems()[g_hist[g_histAt].side].id) + "\n";
+    for (auto& h : g_hits) {
+        aj::Row* r = h.kind == H_BUTTON ? RowOf(h) : nullptr;
+        if (!r) continue;
+        t += "REGLAGES_BOUTON x=" + std::to_string((int)(h.r.left + h.r.right) / 2 - g_bord) + " y=" + std::to_string((int)(h.r.top + h.r.bottom) / 2 - g_cache)
+            + " texte=" + etroit(r->button) + "\n";
+    }
+    if (t != vu) { vu = t; fputs(t.c_str(), stderr); }
+}
+
 Hit g_glisse;  // le curseur tenu par le bouton
 bool g_glissant = false;
 
@@ -850,6 +965,7 @@ bool clic(float x, float y) {
     const Hit* h = HitAt({ x, y });
     if (!h) return false;
     if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
+    if (h->kind == H_SEARCH) { g_searchFocus = true; return true; }
     if (h->kind == H_SIDE) { oublie_secret(); g_efface = g_efface_refuse = false; SelectSide(h->a); return true; }
     if (h->kind == H_SLIDER) { g_glisse = *h; g_glissant = true; SliderTo(g_glisse, x); return true; }
     if (h->kind == H_TOGGLE) {
@@ -933,6 +1049,7 @@ int main(int argc, char** argv) {
             memcpy((char*)m + (size_t)y * pas, src + (y + g_cache) * plutovg_surface_get_stride(g_ecran) + g_bord * 4, (LARGEUR - g_bord) * 4);
         uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)(LARGEUR - g_bord), (uint32_t)(HAUTEUR - g_cache) };
         envoie(canal, 6, t, 24);
+        raconte();
     };
     g_canal = canal;
     uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
@@ -995,6 +1112,7 @@ int main(int argc, char** argv) {
                 l = std::min(l, (uint32_t)aw); h = std::min(h, (uint32_t)ah);
                 if (l >= 320 && h >= 300 && ((int)l != LARGEUR - g_bord || (int)h != HAUTEUR - g_cache)) {
                     taille((int)l + g_bord, (int)h + g_cache);
+                    ShowPage();  // les phrases se recoupent a la nouvelle largeur
                     g_scroll = g_scrollTarget = std::clamp(g_scroll, 0.f, MaxScroll());
                     redessine = true;
                 }

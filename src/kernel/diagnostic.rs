@@ -95,6 +95,19 @@ fn programmes() -> Vec<(String, u32)> {
     }).collect()
 }
 
+/// La machine, ses programmes et les acces qu'elle a refuses.
+fn complete() -> Machine {
+    let mut m = machine();
+    m.programmes = programmes();
+    m.refus = autorisations::journal().into_iter()
+        .filter(|l| matches!(l.evenement, Evenement::Bloque))
+        .map(|l| (l.application, vers(l.permission).to_string())).collect();
+    m
+}
+
+/// Pour les Reglages (`etat_systeme`) : les constats, un par ligne.
+pub fn lignes() -> String { d::releve(&complete()) }
+
 /// `diagnostic [lenteur|chaleur|incidents|materiel]`
 pub fn commande(theme: &str) -> String {
     match theme {
@@ -102,12 +115,7 @@ pub fn commande(theme: &str) -> String {
         "materiel" | "matériel" => return bouchaud_agent_core::materiel::raconte(&pieces()),
         _ => {}
     }
-    let mut m = machine();
-    m.programmes = programmes();
-    m.refus = autorisations::journal().into_iter()
-        .filter(|l| matches!(l.evenement, Evenement::Bloque))
-        .map(|l| (l.application, vers(l.permission).to_string())).collect();
-    d::raconte(&m, theme)
+    d::raconte(&complete(), theme)
 }
 
 /// `/proc/bouchaud/diagnostic` : la date et l'etat, joints par l'Assistant a une
