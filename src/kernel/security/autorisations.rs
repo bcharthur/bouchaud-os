@@ -11,7 +11,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use super::permissions::{self, Decision, Editeur, Permission, Reconnue, Registre, Reponse};
+use super::permissions::{self, Decision, Editeur, Permission, Reconnue, Registre, Reponse, Retirees};
 use super::policy::Snapshot;
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task;
@@ -31,7 +31,30 @@ static A_ENREGISTRER: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Le bureau tourne : quelqu'un peut repondre.
-pub fn bureau_ouvert(ouvert: bool) { BUREAU.store(ouvert, Ordering::Release); }
+pub fn bureau_ouvert(ouvert: bool) {
+    if ouvert { charge_retirees(); }
+    BUREAU.store(ouvert, Ordering::Release);
+}
+
+const FICHIER_RETIREES: &str = "/usr/share/bouchaud/editeurs-retires";
+static CLES_RETIREES: SpinLock<Retirees> = SpinLock::new(Retirees::aucune());
+static RETIREES_LUES: AtomicBool = AtomicBool::new(false);
+
+/// Une fois, avant la premiere application : aucune ne peut reecrire la liste.
+fn charge_retirees() {
+    if RETIREES_LUES.swap(true, Ordering::AcqRel) { return; }
+    let texte = {
+        let fs = crate::fs::ramfs::fs();
+        let Some(n) = fs.resolve(FICHIER_RETIREES, 0) else { return };
+        String::from_utf8_lossy(&fs.nodes[n].content).into_owned()
+    };
+    let (liste, illisibles) = Retirees::lit(&texte);
+    crate::serial_println!("BOUCHAUD_CLES_RETIREES nombre={} illisibles={}", liste.nombre(), illisibles);
+    *CLES_RETIREES.lock() = liste;
+}
+
+/// `nouveau` signe-t-il au nom de `ancien` ? Le meme, ou la cle qui l'a remplace.
+pub fn meme_editeur(ancien: &Editeur, nouveau: &Editeur) -> bool { ancien == nouveau || CLES_RETIREES.lock().succede(ancien, nouveau) }
 
 pub fn numero(nom: &str) -> u16 { REGISTRE.lock().numero(nom) }
 
@@ -182,6 +205,12 @@ pub fn reconnait(chemin: &str, node: usize) -> Result<(), String> {
     charge();
     let editeur = if livree { Editeur::Systeme } else { editeur_de(node)?.0 };
     let application = numero_ailleurs(chemin);
+    let connu = REGISTRE.lock().editeur(application);
+    if connu.is_some_and(|c| c != editeur && meme_editeur(&c, &editeur)) {
+        crate::serial_println!("BOUCHAUD_EDITEUR_NOUVELLE_CLE chemin={}", chemin);
+        REGISTRE.lock().change_de_cle(application, editeur);
+        enregistre();
+    }
     let garde = a_des_donnees(application);
     let verdict = REGISTRE.lock().reconnait(application, editeur, garde);
     match verdict {
@@ -208,7 +237,7 @@ pub fn accepterait(chemin: &str, editeur: &Editeur) -> Result<(), String> {
     charge();
     let application = numero_ailleurs(chemin);
     let connu = REGISTRE.lock().editeur(application);
-    if connu.is_some_and(|e| e != *editeur) && a_des_donnees(application) { return Err(autre_editeur(application)); }
+    if connu.is_some_and(|e| !meme_editeur(&e, editeur)) && a_des_donnees(application) { return Err(autre_editeur(application)); }
     Ok(())
 }
 
@@ -221,8 +250,22 @@ fn tourne(application: u16) -> bool {
         .any(|pid| task::process_by_pid(pid).is_some() && task::code_de_sortie(pid).is_none())
 }
 
-/// L'editeur de ce fichier, et l'empreinte de son programme.
+/// L'editeur de ce fichier, et l'empreinte de son programme. Une cle retiree ne
+/// prouve plus qui l'a signe : c'est une erreur, pour la personne.
 pub fn editeur_de(node: usize) -> Result<(Editeur, [u8; 64]), String> {
+    let lu = signataire(node)?;
+    let (retiree, remplacee) = { let l = CLES_RETIREES.lock(); (l.retiree(&lu.0), l.remplacee(&lu.0)) };
+    if retiree {
+        crate::serial_println!("BOUCHAUD_CLE_RETIREE_REFUSEE editeur=\"{}\" remplacee={}", lu.0.montre(), remplacee as u8);
+        return Err(alloc::format!("La cl\u{e9} qui le signe a \u{e9}t\u{e9} retir\u{e9}e : un autre a pu s'en servir. {}", if remplacee {
+            "Installez la version sign\u{e9}e de la nouvelle cl\u{e9}, vos donn\u{e9}es resteront."
+        } else { "Son \u{e9}diteur n'en a pas donn\u{e9} d'autre." }));
+    }
+    Ok(lu)
+}
+
+/// Qui a signe ce fichier, meme d'une cle retiree depuis.
+pub fn signataire(node: usize) -> Result<(Editeur, [u8; 64]), String> {
     use super::natif;
     use bouchaud_update_core::ed25519::{verifie, Sha512};
     let debut = monotonic_ms();

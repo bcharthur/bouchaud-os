@@ -43,21 +43,11 @@ class Banc(banc_permissions.Banc):
                         "--manifest-path", str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
                        env=dict(os.environ, CARGO_TARGET_DIR=str(cible)))
         un, deux = ((cible / CIBLE / "release" / n).read_bytes() for n in ("outil1", "outil2"))
-        editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-        # Comme un telechargement : sans bit d'execution.
-        for nom, octets in (("Outil (1).bo", signe(un, editeur)), ("Outil (2).bo", signe(deux, editeur)), ("Outil (3).bo", signe(deux, autre))):
-            (personnel / nom).write_bytes(octets)
-            (personnel / nom).chmod(0o644)
-        # « Telechargements » est un lien sur une machine installee : le suivre.
-        (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
-        # L'archive de demarrage ignore les liens : un programme le pose.
-        source = self.sortie / "lie.c"
-        source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
-        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
+        autorun = self.prepare(scen, un, deux)
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
                         "-o", str(scen / "bin/permissions-gui"), str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("/bin/lie\nexport BO_ATELIER_OUVRE=1\ndesktop\n")
+        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=1\n" + autorun)
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
@@ -93,6 +83,22 @@ class Banc(banc_permissions.Banc):
         g = self.geometrie("Outil")
         self.clique(g[4], g[5])
         time.sleep(1.5)
+
+    def prepare(self, scen, un: bytes, deux: bytes) -> str:
+        """Pose les fichiers du scenario ; rend la fin de l'autorun."""
+        personnel = scen / "persist/home/root"
+        editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        # Comme un telechargement : sans bit d'execution.
+        for nom, octets in (("Outil (1).bo", signe(un, editeur)), ("Outil (2).bo", signe(deux, editeur)), ("Outil (3).bo", signe(deux, autre))):
+            (personnel / nom).write_bytes(octets)
+            (personnel / nom).chmod(0o644)
+        # « Telechargements » est un lien sur une machine installee : le suivre.
+        (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
+        # L'archive de demarrage ignore les liens : un programme le pose.
+        source = self.sortie / "lie.c"
+        source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
+        return "/bin/lie\ndesktop\n"
 
     def joue(self):
         self.exige(self.attend(r"APP_GUI_PRETE titre=Fichiers", self.o.attente_boot) is not None, "Fichiers s'ouvre sur le dossier personnel")

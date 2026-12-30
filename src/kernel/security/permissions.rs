@@ -163,10 +163,62 @@ impl Editeur {
     fn lit(t: &str) -> Option<Editeur> {
         if t == "systeme" { return Some(Editeur::Systeme); }
         let (genre, hexa) = t.split_once(':')?;
-        if hexa.len() != 64 || !hexa.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) { return None; }
-        let mut o = [0; 32];
-        for (i, b) in o.iter_mut().enumerate() { *b = u8::from_str_radix(&hexa[i * 2..i * 2 + 2], 16).ok()?; }
+        let o = octets_lus(hexa)?;
         match genre { "cle" => Some(Editeur::Cle(o)), "empreinte" => Some(Editeur::Empreinte(o)), _ => None }
+    }
+}
+
+fn octets_lus(hexa: &str) -> Option<[u8; 32]> {
+    if hexa.len() != 64 || !hexa.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) { return None; }
+    let mut o = [0; 32];
+    for (i, b) in o.iter_mut().enumerate() { *b = u8::from_str_radix(&hexa[i * 2..i * 2 + 2], 16).ok()?; }
+    Some(o)
+}
+
+/// BOUCHAUD_CLE_RETIREE_V1 : les cles d'editeur qui ne prouvent plus rien (volees,
+/// perdues), et celle qui les remplace. Livrees avec le systeme, donc signees avec
+/// lui : une mise a jour suffit a arreter une cle volee sur toutes les machines.
+pub struct Retirees(Vec<([u8; 32], Option<[u8; 32]>)>);
+
+impl Retirees {
+    pub const fn aucune() -> Self { Self(Vec::new()) }
+
+    /// Le second nombre : les lignes illisibles, que le systeme signale.
+    pub fn lit(texte: &str) -> (Self, usize) {
+        let (mut liste, mut illisibles) = (Vec::new(), 0);
+        for ligne in texte.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let mut m = ligne.split_whitespace();
+            let ancienne = m.next().and_then(octets_lus);
+            let suivante = m.next().map(octets_lus);
+            match (ancienne, suivante, m.next()) {
+                (Some(a), None, None) => liste.push((a, None)),
+                (Some(a), Some(Some(s)), None) if s != a => liste.push((a, Some(s))),
+                // La cle a retirer est lisible : la retirer quand meme.
+                (Some(a), ..) => { liste.push((a, None)); illisibles += 1; }
+                _ => illisibles += 1,
+            }
+        }
+        (Self(liste), illisibles)
+    }
+
+    pub fn nombre(&self) -> usize { self.0.len() }
+
+    pub fn retiree(&self, e: &Editeur) -> bool { matches!(e, Editeur::Cle(c) if self.0.iter().any(|(a, _)| a == c)) }
+
+    /// L'editeur en a-t-il une autre ? Sinon, rien de lui ne s'installera plus.
+    pub fn remplacee(&self, e: &Editeur) -> bool { matches!(e, Editeur::Cle(c) if self.0.iter().any(|(a, s)| a == c && s.is_some())) }
+
+    /// `nouveau` est-il le meme editeur que `ancien`, sous sa cle d'aujourd'hui ?
+    pub fn succede(&self, ancien: &Editeur, nouveau: &Editeur) -> bool {
+        let (Editeur::Cle(ancienne), Editeur::Cle(nouvelle)) = (ancien, nouveau) else { return false };
+        let mut c = *ancienne;
+        // Une boucle dans la liste s'arrete a sa longueur.
+        for _ in 0..self.0.len() {
+            let Some(s) = self.0.iter().find(|(a, _)| *a == c).and_then(|(_, s)| *s) else { return false };
+            if s == *nouvelle { return !self.retiree(nouveau); }
+            c = s;
+        }
+        false
     }
 }
 
@@ -335,6 +387,12 @@ impl Registre {
         }
         a.editeur = Some(editeur);
         Reconnue::Nouvelle
+    }
+
+    /// BOUCHAUD_CLE_RETIREE_V1 : le meme editeur, sous sa nouvelle cle. Donnees,
+    /// reponses et reglages restent.
+    pub fn change_de_cle(&mut self, application: u16, editeur: Editeur) {
+        if let Some(a) = (application as usize).checked_sub(1).and_then(|i| self.applications.get_mut(i)) { a.editeur = Some(editeur); }
     }
 
     /// Celui que `reconnait` a retenu.

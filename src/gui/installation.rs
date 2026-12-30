@@ -58,9 +58,9 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
     let (cible, ancienne) = match presente {
         Some((cible, n)) => {
             // Illisible ou abimee : ce qui la remplace vaut mieux.
-            if let Ok((e, h)) = autorisations::editeur_de(n) {
+            if let Ok((e, h)) = autorisations::signataire(n) {
                 if h == empreinte && e == editeur { return Ok(Suite::Ouvre(cible)); }
-                if e != editeur {
+                if !autorisations::meme_editeur(&e, &editeur) {
                     return Err(format!("Une autre application s'appelle déjà {}. Désinstallez-la d'abord dans Permissions.", m.nom));
                 }
             }
@@ -131,7 +131,7 @@ fn installe(p: &Proposition) -> Result<(), String> {
     let parent = resout(dossier).ok_or("Aucun disque où la ranger.")?;
     // Une autre a pu prendre la place depuis la question.
     if let Some(n) = resout(&p.cible) {
-        if autorisations::editeur_de(n).is_ok_and(|(e, _)| e != p.editeur) {
+        if autorisations::signataire(n).is_ok_and(|(e, _)| !autorisations::meme_editeur(&e, &p.editeur)) {
             return Err("Une autre application a pris ce nom entre-temps.".into());
         }
     }

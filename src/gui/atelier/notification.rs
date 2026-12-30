@@ -9,7 +9,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const LARGEUR: i32 = 340;
+/// Pour une ligne de detail ; chaque ligne de plus l'agrandit d'`INTERLIGNE`.
 pub const HAUTEUR: i32 = 68;
+pub const INTERLIGNE: i32 = 18;
+/// Au-dela, la derniere finit par « … ».
+pub const LIGNES_MAX: usize = 3;
 pub const ESPACE: i32 = 8;
 pub const MARGE: i32 = 12;
 /// Debord de l'ombre autour d'une bulle.
@@ -68,11 +72,29 @@ impl Cadence {
     }
 }
 
+/// BOUCHAUD_BULLE_ENTIERE_V1 : la fin d'une phrase est souvent ce qu'il faut
+/// faire ; elle se lisait « La cle a ete retiree : un autre a… ». Coupe entre
+/// deux mots ; la derniere ligne porte tout le reste.
+pub fn en_lignes(texte: &str, tient: impl Fn(&str) -> bool) -> Vec<String> {
+    let (mut lignes, mut reste) = (Vec::new(), texte.trim());
+    while lignes.len() + 1 < LIGNES_MAX && !tient(reste) {
+        let coupe = reste.match_indices(' ').map(|(i, _)| i).take_while(|&i| tient(&reste[..i])).last()
+            .or_else(|| reste.find(' '));
+        let Some(i) = coupe else { break };
+        lignes.push(reste[..i].into());
+        reste = reste[i..].trim_start();
+    }
+    lignes.push(reste.into());
+    lignes
+}
+
 #[derive(Clone, Debug)]
 pub struct Bulle {
     pub icone: Icone,
     pub titre: String,
     pub detail: String,
+    /// `detail`, en lignes ; vide : pas encore mesure, elle attend.
+    pub lignes: Vec<String>,
     pub cible: Cible,
     /// Premiere apparition ; 0 : attend une place.
     debut: u64,
@@ -95,7 +117,25 @@ impl Pile {
         // La meme annonce, encore visible, ne se repete pas.
         if self.bulles.iter().any(|b| b.titre == titre && b.detail == detail) { return; }
         if self.bulles.len() >= ATTENTE_MAX { self.bulles.remove(0); }
-        self.bulles.push(Bulle { icone, titre: titre.into(), detail: detail.into(), cible, debut: 0, fin: 0 });
+        self.bulles.push(Bulle { icone, titre: titre.into(), detail: detail.into(), lignes: Vec::new(), cible, debut: 0, fin: 0 });
+    }
+
+    /// Un detail a mesurer, puis a rendre a `mesure`.
+    pub fn a_mesurer(&self) -> Option<String> { self.bulles.iter().find(|b| b.lignes.is_empty()).map(|b| b.detail.clone()) }
+
+    pub fn mesure(&mut self, detail: &str, lignes: Vec<String>) {
+        for b in self.bulles.iter_mut().filter(|b| b.lignes.is_empty() && b.detail == detail) { b.lignes = lignes.clone(); }
+    }
+
+    /// Place finale de chaque bulle visible, sur un ecran de `largeur`, sous `haut`.
+    pub fn cadres(&self, largeur: i32, haut: i32) -> Vec<Cadre> {
+        let mut c = premier(largeur, haut);
+        self.visibles().map(|b| {
+            c.h = b.hauteur();
+            let ici = c;
+            c.y += c.h + ESPACE;
+            ici
+        }).collect()
     }
 
     /// Fait vivre la pile. Rend (l'ecran change, prochaine date utile).
@@ -104,7 +144,7 @@ impl Pile {
         self.bulles.retain(|b| b.debut == 0 || maintenant < b.fin + SORTIE_MS);
         let mut change = self.bulles.len() != avant;
         for b in self.bulles.iter_mut().take(VISIBLES) {
-            if b.debut == 0 {
+            if b.debut == 0 && !b.lignes.is_empty() {
                 b.debut = maintenant.max(1);
                 b.fin = b.debut + if b.icone == Icone::Alerte { LECTURE_ALERTE_MS } else { LECTURE_MS };
                 change = true;
@@ -127,8 +167,9 @@ impl Pile {
     /// Ce qu'un clic en `(x, y)` atteint : la bulle s'en va. `Some(Aucune)` : le
     /// clic est pris, rien n'est a ouvrir.
     pub fn clic(&mut self, largeur: i32, haut: i32, x: i32, y: i32, maintenant: u64) -> Option<Cible> {
-        let rang = (0..self.visibles().count()).find(|&r| cadre(largeur, haut, r).contient(x, y))?;
-        let croix = croix(cadre(largeur, haut, rang)).contient(x, y);
+        let cadres = self.cadres(largeur, haut);
+        let rang = cadres.iter().position(|c| c.contient(x, y))?;
+        let croix = croix(cadres[rang]).contient(x, y);
         let b = self.bulles.iter_mut().filter(|b| b.debut != 0).nth(rang)?;
         b.fin = b.fin.min(maintenant);
         Some(if croix { Cible::Aucune } else { b.cible.clone() })
@@ -136,6 +177,8 @@ impl Pile {
 }
 
 impl Bulle {
+    fn hauteur(&self) -> i32 { HAUTEUR + INTERLIGNE * (self.lignes.len().clamp(1, LIGNES_MAX) as i32 - 1) }
+
     /// Decalage vers le bord droit, en pixels.
     pub fn decalage(&self, maintenant: u64) -> i32 {
         let course = (LARGEUR + MARGE + OMBRE) as u64;
@@ -153,17 +196,16 @@ impl Bulle {
     fn arrivee(&self, maintenant: u64) -> bool { maintenant < self.debut + ENTREE_MS + 40 }
 }
 
-/// Place finale de la bulle `rang` sur un ecran de `largeur`, sous `haut`.
-pub fn cadre(largeur: i32, haut: i32, rang: usize) -> Cadre {
+fn premier(largeur: i32, haut: i32) -> Cadre {
     let w = LARGEUR.min(largeur - 2 * MARGE).max(0);
-    Cadre { x: largeur - MARGE - w, y: haut + MARGE + rang as i32 * (HAUTEUR + ESPACE), w, h: HAUTEUR }
+    Cadre { x: largeur - MARGE - w, y: haut + MARGE, w, h: HAUTEUR }
 }
 
 pub fn croix(c: Cadre) -> Cadre { Cadre { x: c.x + c.w - CROIX - 4, y: c.y + 4, w: CROIX, h: CROIX } }
 
 /// Tout ce que la pile peut peindre, ombres et glissement compris.
 pub fn zone(largeur: i32, haut: i32) -> Cadre {
-    let c = cadre(largeur, haut, 0);
+    let c = premier(largeur, haut);
     let x = c.x - OMBRE;
-    Cadre { x, y: c.y - OMBRE, w: largeur - x, h: VISIBLES as i32 * (HAUTEUR + ESPACE) + 2 * OMBRE }
+    Cadre { x, y: c.y - OMBRE, w: largeur - x, h: VISIBLES as i32 * (HAUTEUR + (LIGNES_MAX as i32 - 1) * INTERLIGNE + ESPACE) + 2 * OMBRE }
 }
