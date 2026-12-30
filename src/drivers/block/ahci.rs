@@ -35,6 +35,7 @@ const CMD: usize = 0x18;
 const TFD: usize = 0x20;
 const SIG: usize = 0x24;
 const SSTS: usize = 0x28;
+const SCTL: usize = 0x2C;
 const SERR: usize = 0x30;
 const CI: usize = 0x38;
 
@@ -44,7 +45,9 @@ const CMD_FR: u32 = 1 << 14;
 const CMD_CR: u32 = 1 << 15;
 const IS_ERREUR: u32 = 0x7800_0000;
 const TFD_OCCUPE: u32 = 0x88;
-const SIGNATURE_DISQUE: u32 = 0x0000_0101;
+/// Lecteur optique, boitier, multiplicateur de ports : pas des disques. Un disque
+/// n'affiche la sienne (0x101) qu'une fois le port lance.
+const AUTRES_SIGNATURES: [u32; 3] = [0xEB14_0101, 0xC33C_0101, 0x9669_0101];
 
 const IDENTIFIE: u8 = 0xEC;
 const LIT: u8 = 0x25;
@@ -136,14 +139,24 @@ impl Disque {
             crate::serial_println!("BOUCHAUD_AHCI_ERREUR commande={:#04x} lba={} fini={} is={:#x} tfd={:#x} serr={:#x}",
                 commande, lba, fini as u8, lit32(self.port, IS), lit32(self.port, TFD), lit32(self.port, SERR));
             // Une erreur fige le port : on le relance pour la commande suivante.
-            let relance = self.arrete() && self.lance();
-            if !relance { ECHEANCES.store(HORS_SERVICE, Ordering::Release); }
+            if !self.eveille() { ECHEANCES.store(HORS_SERVICE, Ordering::Release); }
         }
         bon
     }
 
     fn rebond(&self, octets: usize) -> &mut [u8] {
         unsafe { core::slice::from_raw_parts_mut(self.rebond.1 as *mut u8, octets.min(REBOND)) }
+    }
+
+    /// Lance le port ; muet, il recoit d'abord une remise a zero du lien, qui
+    /// dure le temps qu'un disque a plateaux redevienne pret.
+    fn eveille(&self) -> bool {
+        if self.arrete() && self.lance() { return true; }
+        ecrit32(self.port, SCTL, 1);
+        timer::attente_bornee(2, || false);
+        ecrit32(self.port, SCTL, 0);
+        attend(1_000, || lit32(self.port, SSTS) & 0xF == 3) && self.arrete()
+            && attend(10_000, || lit32(self.port, TFD) & TFD_OCCUPE == 0) && self.lance()
     }
 
     fn identifie(&mut self) -> Result<(), &'static str> {
@@ -241,15 +254,26 @@ fn initialise(dev: &pci::PciDevice) -> Result<Disque, &'static str> {
     let base = memory::mappe_mmio(physique, 0x1100)? as usize;
     ecrit32(base, GHC, lit32(base, GHC) | GHC_AHCI);
     let ports = lit32(base, PORTS);
-    // Un lien etabli (3) vers un disque, et non un lecteur optique.
-    let port = (0..32).filter(|p| ports & 1 << p != 0).map(|p| base + 0x100 + p * 0x80)
-        .find(|&p| lit32(p, SSTS) & 0xF == 3 && lit32(p, SIG) == SIGNATURE_DISQUE).ok_or("aucun-disque")?;
     let (t_phys, t_virt) = memory::alloc_dma32(4096).ok_or("dma-tables")?;
     let (r_phys, r_virt) = memory::alloc_dma32(REBOND).ok_or("dma-rebond")?;
-    let mut disque = Disque { port, tables: (t_phys, t_virt as usize), rebond: (r_phys, r_virt as usize), secteurs: 0, vidange: None };
-    if !disque.arrete() || !disque.lance() { return Err("port-muet"); }
-    disque.identifie()?;
-    Ok(disque)
+    let mut disque = Disque { port: 0, tables: (t_phys, t_virt as usize), rebond: (r_phys, r_virt as usize), secteurs: 0, vidange: None };
+    let mut raison = "aucun-disque";
+    for port in (0..32).filter(|p| ports & 1 << p != 0).map(|p| base + 0x100 + p * 0x80) {
+        // 3 : un lien etabli.
+        if lit32(port, SSTS) & 0xF != 3 || AUTRES_SIGNATURES.contains(&lit32(port, SIG)) { continue; }
+        disque.port = port;
+        ECHEANCES.store(0, Ordering::Release);
+        match if disque.eveille() { disque.identifie() } else { Err("port-muet") } {
+            Ok(()) => return Ok(disque),
+            Err(r) => raison = r,
+        }
+        // Rien ne doit plus ecrire dans des tables qui vont servir ailleurs.
+        if !disque.arrete() { return Err("port-bloque"); }
+    }
+    ECHEANCES.store(0, Ordering::Release);
+    memory::free_dma32(t_phys, 4096);
+    memory::free_dma32(r_phys, REBOND);
+    Err(raison)
 }
 
 /// Cherche un disque SATA et l'enregistre comme disque interne.
