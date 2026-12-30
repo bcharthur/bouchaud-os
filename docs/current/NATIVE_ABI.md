@@ -171,7 +171,7 @@ Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le mê
 
 Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers (les clés du banc sont les nôtres) ; un annuaire ou une révocation de clés d'éditeur.
 
-Preuve : `tools/ci/banc_api_native.py` (157 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+Preuve : `tools/ci/banc_api_native.py` (161 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
 
 Limites : la signature est lue avant l'ouverture, pas à chaque page chargée ensuite ; l'éditeur n'est retenu que pour les applications natives ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; un document choisi est à rechoisir au lancement suivant ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 

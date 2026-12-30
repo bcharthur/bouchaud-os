@@ -285,6 +285,20 @@ class Banc(banc_permissions.Banc):
         self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "toujours sans une question ni un acces aux documents")
         time.sleep(0.8)
         self.capture("06-carnet-importe")
+        for echap in (True, False):
+            milieu = self.taille()
+            self.clique(ox + 24 + 98, oy + h - 60 + 30)
+            p = self.panneau(milieu, "Enregistrer")
+            if echap:
+                self.tape("esc")
+                self.exige(self.attend(r"BOUCHAUD_CHOIX_FAIT genre=Enregistrer choisi=0", 5, milieu) is not None, "Échap ferme le panneau sans rien choisir")
+                time.sleep(1)
+        self.tape("backspace", "backspace", "backspace", "backspace", "2")
+        time.sleep(0.5)
+        self.capture("06b-carnet-remplace")
+        self.clique(*p["valider"])
+        self.exige(self.attend(r"BOUCHAUD_CHOIX_FAIT genre=Enregistrer choisi=1 remplace=1", 10, milieu) is not None, "le meme nom : remplacer est annonce")
+        time.sleep(1)
         # Fermee, elle retrouve tout : chaque changement etait deja ecrit.
         self.clique(int(g.group(5)), int(g.group(6)))
         time.sleep(1.5)
