@@ -2084,7 +2084,8 @@ fn boucle() {
             && !wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
             // Lu AVANT le lancement, qui consomme l'URL. Le demarrage de
             // service reste reduit au Dock ; une ouverture d'URL se montre.
-            let montrer = crate::gui::services::url_en_attente();
+            let revient = crate::gui::services::prend_revient_visible();
+            let montrer = crate::gui::services::url_en_attente() || revient;
             lance_navigateur(&mut wins, home, &mut degats);
             if let Some(w) = wins.last_mut() {
                 if let App::Navigateur { client } = &mut w.app {
@@ -3414,6 +3415,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
         }
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
+        let navigateur = matches!(w.app, App::Navigateur { .. });
         let a_le_focus = focus == Some(index);
         let application = matches!(w.app, App::Application { .. });
         if let Some(client) = w.app.client_mut() {
@@ -3478,6 +3480,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
             if client.fermeture_demandee || !client.vivant() {
                 // Le navigateur et Doom ont leur propre reprise.
                 if application { client.explique_sa_fin(&w.window.title); }
+                if navigateur && !client.fermeture_demandee { crate::gui::services::mort_visible(visible); }
                 morts.push(index);
             }
         }

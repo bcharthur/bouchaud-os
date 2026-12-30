@@ -33,6 +33,11 @@ pub fn ouvre_url(url: &[u8]) {
 }
 /// Une page precise attend d'etre ouverte : la fenetre doit alors se voir.
 pub fn url_en_attente() -> bool { URL_DEMANDEE.lock().1 != 0 }
+/// BOUCHAUD_NAVIGATEUR_REVIENT_VISIBLE_V1 : la fenetre etait a l'ecran quand son
+/// processus est mort ; relancee, elle y revient au lieu de rester au Dock.
+static REVIENT_VISIBLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub fn mort_visible(visible: bool) { REVIENT_VISIBLE.store(visible, Ordering::Release); }
+pub fn prend_revient_visible() -> bool { REVIENT_VISIBLE.swap(false, Ordering::AcqRel) }
 /// Consomme l'URL demandee (une seule session l'ouvre).
 pub fn prend_url() -> Option<alloc::string::String> {
     let mut u = URL_DEMANDEE.lock();
