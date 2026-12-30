@@ -24,21 +24,24 @@ fn la_note_se_trouve_apres_d_autres() {
     let mut o = note_elf(b"GNU\0", 3, &[1; 20]);
     o.extend(note_elf(b"Bouchaud\0", 7, b"autre"));
     o.extend(note_elf(NOTE_PROPRIETAIRE, NOTE_GENRE, BASE.as_bytes()));
-    assert_eq!(note(&o), Some(BASE.as_bytes()));
+    assert_eq!(note(&o, NOTE_GENRE), Some(BASE.as_bytes()));
+    assert_eq!(note(&o, NOTE_ICONE), None);
+    o.extend(note_elf(NOTE_PROPRIETAIRE, NOTE_ICONE, &[7; ICONE_OCTETS]));
+    assert_eq!(note(&o, NOTE_ICONE).map(<[u8]>::len), Some(ICONE_OCTETS));
 }
 
 #[test]
 fn une_note_coupee_ou_menteuse_ne_se_lit_pas() {
     let o = note_elf(NOTE_PROPRIETAIRE, NOTE_GENRE, BASE.as_bytes());
     let entier = 12 + 12 + BASE.len();
-    for n in 0..entier { assert_eq!(note(&o[..n]), None, "{n}"); }
+    for n in 0..entier { assert_eq!(note(&o[..n], NOTE_GENRE), None, "{n}"); }
     for i in 0..8 {
         let mut m = o.clone();
         m[i] = 0xFF;
-        assert_eq!(note(&m), None, "octet {i}");
+        assert_eq!(note(&m, NOTE_GENRE), None, "octet {i}");
     }
-    assert_eq!(note(&[0xFF; 64]), None);
-    assert_eq!(note(&[0; 64]), None);
+    assert_eq!(note(&[0xFF; 64], NOTE_GENRE), None);
+    assert_eq!(note(&[0; 64], NOTE_GENRE), None);
 }
 
 #[test]

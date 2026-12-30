@@ -29,6 +29,7 @@ pub struct Installee {
     pub nom: String,
     /// Chemin absolu de l'executable.
     pub exec: String,
+    /// PNG d'un paquet signe, ou pixels bruts d'une application native.
     pub icone: Option<Vec<u8>>,
 }
 
@@ -69,7 +70,40 @@ pub fn rafraichit() {
             v.push(Installee { id: p.id.clone(), nom: p.nom.clone(), exec: alloc::format!("{dir}/{lance}"), icone });
         }
     }
+    natives(&mut v);
     unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
+}
+
+/// BOUCHAUD_API_NATIVE_V1 : chaque `Applications/NOM.bo` qui porte un manifeste.
+/// Le nom montre est celui du FICHIER, celui sous lequel le noyau la connait :
+/// une application ne choisit pas de s'appeler comme une autre.
+fn natives(v: &mut Vec<Installee>) {
+    let mut trouvees: Vec<(usize, String)> = Vec::new();
+    {
+        let fs = crate::fs::ramfs::fs();
+        for racine in crate::kernel::security::permissions::RACINES {
+            let Some(dossier) = fs.resolve(racine.trim_end_matches('/'), 0) else { continue };
+            for n in fs.enfants(dossier).filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File) {
+                let nom = fs.nodes[n].name_str();
+                // Installee par la personne, elle passe avant celle du systeme.
+                if nom.ends_with(NATIVE) && !trouvees.iter().any(|(_, c)| c.ends_with(&alloc::format!("/{nom}"))) { trouvees.push((n, alloc::format!("{racine}{nom}"))); }
+            }
+        }
+    }
+    for (n, exec) in trouvees {
+        if v.len() >= MAX { return; }
+        // Trop recente pour ce systeme : montree, et le clic dira pourquoi.
+        if matches!(crate::kernel::exec::manifeste(n), Ok(None)) { continue; }
+        v.push(Installee { id: exec.clone(), nom: String::from(nom_natif(&exec)), icone: crate::kernel::exec::icone(n), exec });
+    }
+}
+
+pub const NATIVE: &str = ".bo";
+
+/// `/home/atelier/Applications/Carnet.bo` : « Carnet ».
+pub fn nom_natif(chemin: &str) -> &str {
+    let nom = chemin.rsplit('/').next().unwrap_or(chemin);
+    nom.strip_suffix(NATIVE).unwrap_or(nom)
 }
 
 /// Les noms des logiciels que `bo-pkg` declare installes.

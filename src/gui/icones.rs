@@ -204,6 +204,12 @@ pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(EXTERNES) };
     let Some(pixels) = cache.obtient(cle, || {
+        use crate::kernel::security::natif::{ICONE_COTE, ICONE_OCTETS};
+        // Un PNG commence par sa signature : la taille ne suffit pas a s'y tromper.
+        if png.len() == ICONE_OCTETS && !png.starts_with(b"\x89PNG") {
+            let pixels: Vec<u32> = png.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+            return Some(icone_image::rend(&pixels, ICONE_COTE, ICONE_COTE, cote, None));
+        }
         let image = crate::gui::png::decode(png)?;
         Some(icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None))
     }) else { return };

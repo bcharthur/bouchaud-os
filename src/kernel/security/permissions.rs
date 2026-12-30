@@ -80,7 +80,10 @@ pub const WINDOWS: &str = "Programmes Windows";
 /// Ce que ce module refuse de nommer partage une identite, sans permission.
 pub const ILLISIBLE: &str = "Application sans nom";
 
-const RACINES: [&str; 4] = ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/persist/apps/"];
+/// La derniere : les applications natives livrees avec le systeme, confinees et
+/// interrogees comme les autres.
+pub const RACINES: [&str; 5] = ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/persist/apps/",
+    "/usr/share/bouchaud/applications/"];
 
 /// L'application a laquelle ce programme appartient. `chemin` : canonique.
 pub fn application_de(chemin: &str) -> Option<&str> {

@@ -7,6 +7,8 @@ fait son travail avec `bo::Folder`, `File`, `Network`, `Stream`, `Channel` et
 `Window`. Le MEME source compile sans manifeste sert de temoin : ce qui echoue
 dans l'un et reussit dans l'autre, c'est le manifeste qui l'a ferme. La personne
 accorde puis retire les acces, et l'application finit par une faute memoire.
+Enfin Carnet (`userland/apps/carnet`), une vraie application, s'ouvre depuis le
+lanceur, garde ses lignes et ne pose de question que pour copier dans Documents.
 
 Niveau de preuve : QEMU (TCG ou KVM), jamais PHYSICAL.
 Sortie : BANC_API_NATIVE_OK, ou BANC_API_NATIVE_ECHEC (code 1).
@@ -51,13 +53,18 @@ class Banc(banc_permissions.Banc):
     def construit(self):
         scen = self.sortie / "scen"
         installees, documents = scen / "home/atelier/Applications", scen / "home/atelier/Documents"
-        for d in (scen / "bin", installees, documents, scen / "media", scen / "tmp", scen / "persist/.bouchaud"):
+        livrees = scen / "usr/share/bouchaud/applications"
+        for d in (scen / "bin", installees, livrees, documents, scen / "media", scen / "tmp", scen / "persist/.bouchaud"):
             d.mkdir(parents=True, exist_ok=True)
         self.parleur, self.parleur_temoin = Parleur(), Parleur()
         for p in (self.parleur, self.parleur_temoin):
             p.start()
         binaires = compile_essai(self.sortie / "cible", *(f"10.0.2.2:{p.port}" for p in (self.parleur, self.parleur_temoin)))
         shutil.copy(binaires / "essai-natif", installees / "Essai.bo")
+        shutil.copy(binaires / "essai-futur", installees / "Futur.bo")
+        subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
+                        str((livrees / "Carnet.bo").resolve())], check=True,
+                       env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
         for temoin in ("essai-posix", "essai-futur"):
             shutil.copy(binaires / temoin, scen / "bin" / temoin)
         (documents / "journal-intime.txt").write_text("prive\n")
@@ -92,7 +99,7 @@ class Banc(banc_permissions.Banc):
         self.exige(temoin.get("temoin_connecte") == "ok" and self.parleur_temoin.coupe.wait(10),
                    "un programme POSIX meurt sans fermer : l'autre cote voit la connexion finir")
         self.exige("SONDE_NATIF futur=" not in avant, "ecrite pour l'API 1.99, elle ne demarre pas")
-        self.exige(re.search(r"Essai futur 1\.0 demande l'API Bouchaud 1\.99", avant) is not None, "et la raison se lit")
+        self.exige(re.search(r"Mettez Bouchaud à jour : Essai futur 1\.0 demande l'API 1\.99", avant) is not None, "et la raison se lit")
 
         # L'application native.
         debut = len(avant)
@@ -124,7 +131,7 @@ class Banc(banc_permissions.Banc):
         self.vaut("suivi_flux", "ok", "et recoit des donnees")
 
         # Changer d'avis coupe ce qui est deja ouvert.
-        lignes = re.findall(r"PERMISSIONS_BOUTON application=(\d+) permission=\w+ etat=\d x=\d+ y=\d+ nom=Essai\.bo", self.texte())
+        lignes = re.findall(r"PERMISSIONS_BOUTON application=(\d+) permission=\w+ etat=\d x=\d+ y=\d+ nom=Essai\b", self.texte())
         self.exige(bool(lignes) and g is not None, "l'application Permissions la montre")
         self.numero, self.ox, self.oy = lignes[-1], int(g.group(1)) + 1, int(g.group(2)) + 33
         self.clique(self.ox + 60, self.oy + 480)
@@ -141,7 +148,62 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.5)
         self.capture("03-apres-faute")
         self.exige(self.interrupteur("reseau", self.taille()) is not None, "le bureau et les autres applications repondent toujours")
+        self.carnet()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def lance(self, nom: str) -> int:
+        """Ouvre le lanceur et clique la case de `nom`. Rend la position au journal."""
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        avant = self.taille()
+        self.clique(x + l // 2, y + h // 2)
+        case = self.attend(rf"BOUCHAUD_LANCEUR_INSTALLEE x=(\d+) y=(\d+) w=(\d+) h=(\d+) icone=(\d) nom={nom}\b", 10, avant)
+        self.exige(case is not None, f"le lanceur montre {nom}")
+        time.sleep(1.2)
+        self.capture(f"lanceur-{nom}")
+        cx, cy, cl, ch, icone = map(int, case.groups())
+        self.exige(icone == (nom == "Carnet"), f"avec l'icone que porte son fichier ({nom} : {icone})")
+        avant = self.taille()
+        self.clique(cx + cl // 2, cy + ch // 2)
+        return avant
+
+    def tape(self, *touches: str):
+        for t in touches:
+            self.mon.cmd(f"sendkey {t}")
+            time.sleep(0.12)
+
+    def carnet(self):
+        avant = self.lance("Carnet")
+        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "Carnet s'ouvre depuis le lanceur")
+        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+) fermer_x=(\d+) fermer_y=(\d+) titre=Carnet", 10, avant)
+        ox, oy, h = int(g.group(1)) + 1, int(g.group(2)) + 33, int(g.group(4)) - 34
+        time.sleep(1)
+        self.tape("p", "o", "i", "r", "e", "ret", "c", "i", "t", "r", "o", "n", "ret")
+        self.exige(self.attend(r"CARNET lignes=2 faites=0", 10, avant) is not None, "deux lignes tapees")
+        self.clique(ox + 200, oy + 136 + 18)
+        self.exige(self.attend(r"CARNET lignes=2 faites=1", 10, avant) is not None, "un clic en termine une")
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "tout cela sans une question")
+        time.sleep(0.8)
+        self.capture("04-carnet")
+        milieu = self.taille()
+        self.clique(ox + 24 + 98, oy + h - 60 + 30)
+        self.exige(self.attend(r'BOUCHAUD_PERMISSION_DEMANDE application="Carnet.bo" permission=fichiers', 10, milieu) is not None,
+                   "copier dans Documents pose la question")
+        time.sleep(1)
+        self.capture("05-carnet-question")
+        self.repond(True)
+        self.exige(self.attend(r'CARNET copie="Copi', 15, milieu) is not None, "permis : la copie est faite")
+        time.sleep(0.8)
+        self.capture("06-carnet-copie")
+        # Fermee, elle retrouve tout : chaque changement etait deja ecrit.
+        self.clique(int(g.group(5)), int(g.group(6)))
+        time.sleep(1.5)
+        avant = self.lance("Carnet")
+        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "rouverte, elle retrouve ses deux lignes")
+        avant = self.lance("Futur")
+        self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
+                   "une application trop recente dit pourquoi elle ne s'ouvre pas")
+        time.sleep(0.8)
+        self.capture("07-trop-recente")
 
     def bilan(self) -> int:
         print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")

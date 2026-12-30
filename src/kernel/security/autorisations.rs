@@ -197,7 +197,7 @@ pub struct Question { pub application: u16, pub nom: String, pub permission: Per
 
 pub fn question() -> Option<Question> {
     REGISTRE.lock().question(monotonic_ms()).map(|d| Question {
-        application: d.application, nom: d.nom.clone(), permission: d.permission, objet: d.objet.clone(),
+        application: d.application, nom: String::from(crate::gui::bibliotheque::nom_natif(&d.nom)), permission: d.permission, objet: d.objet.clone(),
     })
 }
 

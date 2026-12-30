@@ -20,6 +20,11 @@ use alloc::vec::Vec;
 /// Note ELF : proprietaire (zero final compris) et genre.
 pub const NOTE_PROPRIETAIRE: &[u8] = b"Bouchaud\0";
 pub const NOTE_GENRE: u32 = 0x424F;
+/// L'icone, a part : `ICONE_COTE` pixels de cote, RVBA. Brute, pour que le noyau
+/// n'ait aucun format d'image a decoder d'un programme telecharge.
+pub const NOTE_ICONE: u32 = 0x4249;
+pub const ICONE_COTE: usize = 64;
+pub const ICONE_OCTETS: usize = ICONE_COTE * ICONE_COTE * 4;
 pub const MANIFESTE_MAX: usize = 4096;
 /// Au-dela, un segment de notes n'est pas lu.
 pub const NOTES_MAX: usize = 64 * 1024;
@@ -38,9 +43,9 @@ pub struct Manifeste {
     pub cles: bool,
 }
 
-/// Le manifeste d'un segment `PT_NOTE`, s'il y est. Une note illisible arrete la
+/// La note Bouchaud de ce `genre` dans un segment `PT_NOTE`, si elle y est. Une note illisible arrete la
 /// lecture : rien d'autre ne serait a sa place.
-pub fn note(mut octets: &[u8]) -> Option<&[u8]> {
+pub fn note(mut octets: &[u8], cherche: u32) -> Option<&[u8]> {
     let mot = |o: &[u8], i: usize| Some(u32::from_le_bytes(o.get(i..i + 4)?.try_into().ok()?));
     let arrondi = |n: u32| (n as usize).checked_add(3).map(|n| n & !3);
     loop {
@@ -49,7 +54,7 @@ pub fn note(mut octets: &[u8]) -> Option<&[u8]> {
         let fin = debut.checked_add(taille as usize)?;
         let proprietaire = octets.get(12..12usize.checked_add(nom as usize)?)?;
         let contenu = octets.get(debut..fin)?;
-        if genre == NOTE_GENRE && proprietaire == NOTE_PROPRIETAIRE { return Some(contenu); }
+        if genre == cherche && proprietaire == NOTE_PROPRIETAIRE { return Some(contenu); }
         octets = octets.get(debut.checked_add(arrondi(taille)?)?..)?;
     }
 }

@@ -232,6 +232,10 @@ impl Appli {
         } else if f::editable_dans_notes(genre, e.octets) {
             self.demandes.push(Demande::Notes(chemin.to_string_lossy().into_owned()));
             self.message = Some(format!("« {nom} » ouvert dans Notes"));
+        } else if nom.ends_with(".bo") {
+            // Le bureau la lance confinee, d'ou qu'elle vienne, ou dit pourquoi non.
+            self.demandes.push(Demande::Notes(chemin.to_string_lossy().into_owned()));
+            self.message = Some(format!("Ouverture de « {} »", nom.trim_end_matches(".bo")));
         } else if genre == f::Genre::Executable
             && ["/home/atelier/Downloads", "/persist/Downloads", "/Downloads", "/tmp"].iter().any(|d| chemin.starts_with(d))
         {

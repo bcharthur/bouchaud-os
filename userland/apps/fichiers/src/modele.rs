@@ -373,7 +373,7 @@ pub fn genre(nom: &str, dossier: bool) -> Genre {
         "rs" | "c" | "h" | "cpp" | "py" | "sh" | "js" | "ts" | "html" | "css" | "json"
         | "toml" | "yaml" | "yml" => Genre::Code,
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" => Genre::Archive,
-        "elf" | "bin" | "exe" | "so" | "appimage" | "run" | "apk" => Genre::Executable,
+        "elf" | "bin" | "exe" | "so" | "appimage" | "run" | "apk" | "bo" => Genre::Executable,
         _ => Genre::Fichier,
     }
 }

@@ -123,20 +123,32 @@ pub(crate) fn script(node: usize, path: &str, argv: &[String]) -> Result<Option<
 pub(crate) fn manifeste(node: usize) -> Result<Option<crate::kernel::security::natif::Manifeste>, String> {
     use crate::kernel::native::abi::{ABI_MAJOR, ABI_MINOR};
     use crate::kernel::security::natif;
+    let Some(contenu) = note(node, natif::NOTE_GENRE) else { return Ok(None) };
+    let m = natif::Manifeste::lit(&contenu).map_err(String::from)?;
+    if !m.servie_par((ABI_MAJOR, ABI_MINOR)) {
+        // Ce qu'il faut faire d'abord : une notification coupe la fin.
+        return Err(alloc::format!("Mettez Bouchaud à jour : {} {} demande l'API {}.{}, ce système offre {}.{}.",
+            m.nom, m.version, m.api.0, m.api.1, ABI_MAJOR, ABI_MINOR));
+    }
+    Ok(Some(m))
+}
+
+/// L'icone que porte cet executable, RVBA, s'il en a une a la bonne taille.
+pub(crate) fn icone(node: usize) -> Option<Vec<u8>> {
+    use crate::kernel::security::natif;
+    note(node, natif::NOTE_ICONE).filter(|o| o.len() == natif::ICONE_OCTETS)
+}
+
+fn note(node: usize, genre: u32) -> Option<Vec<u8>> {
+    use crate::kernel::security::natif;
     const PT_NOTE: u32 = 4;
-    let Ok(entete) = elf::parse_node(node) else { return Ok(None) };
+    let entete = elf::parse_node(node).ok()?;
     for ph in entete.headers.iter().filter(|ph| ph.kind == PT_NOTE && ph.filesz <= natif::NOTES_MAX as u64) {
         let mut octets = alloc::vec![0u8; ph.filesz as usize];
         let lus = crate::fs::backing::read_at(node, ph.offset as usize, &mut octets).min(octets.len());
-        let Some(contenu) = natif::note(&octets[..lus]) else { continue };
-        let m = natif::Manifeste::lit(contenu).map_err(String::from)?;
-        if !m.servie_par((ABI_MAJOR, ABI_MINOR)) {
-            return Err(alloc::format!("{} {} demande l'API Bouchaud {}.{} ; ce systeme offre {}.{}. Mettez Bouchaud a jour.",
-                m.nom, m.version, m.api.0, m.api.1, ABI_MAJOR, ABI_MINOR));
-        }
-        return Ok(Some(m));
+        if let Some(contenu) = natif::note(&octets[..lus], genre) { return Some(contenu.to_vec()); }
     }
-    Ok(None)
+    None
 }
 
 #[derive(Clone, Copy)]

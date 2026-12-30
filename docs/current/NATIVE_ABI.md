@@ -144,13 +144,14 @@ let page = bo::Network::vers("exemple.org:80")?.connecte()?;   // la personne es
 canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté, en lecture seule
 ```
 
-- **Un fichier** : un exécutable statique qui porte son manifeste (note ELF `Bouchaud`, genre `0x424F`). L'installer, c'est le poser dans `Applications/NOM.bo` ; le retirer efface ses accès.
+- **Un fichier** : un exécutable statique qui porte son manifeste (note ELF `Bouchaud`, genre `0x424F`). L'installer, c'est le poser dans `Applications/NOM.bo` ; le retirer efface ses accès. `tools/release/build_application.sh DOSSIER SORTIE.bo` le construit et refuse un programme sans manifeste ou lié dynamiquement.
+- **Ouvrir** : le lanceur montre chaque `.bo` sous le nom de son fichier, avec l'icône qu'il porte (note `0x4249`, 64×64 RVBA brut : le noyau ne décode aucune image d'un programme téléchargé) ; un double-clic dans Fichiers l'ouvre d'où qu'il soit, confiné. Hors d'`Applications`, elle n'a pas de dossier privé.
 - **Le manifeste ne donne rien, il ferme.** Dès le lancement et pour toujours, le processus perd POSIX : ni chemin (sauf polices et apparence), ni prise, ni `fork`, ni `execve`, ni signal vers un autre. Reste une **liste** : mémoire, fils, horloge, descripteurs confiés par le bureau. Un appel Linux ajouté demain est donc refusé d'office.
 - **Un accès non annoncé est refusé sans déranger la personne** ; un accès annoncé pose la question une fois.
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
 
-Preuve : `tools/ci/banc_api_native.py` (80 contrôles, KVM ; le même source sans manifeste sert de témoin) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+Preuve : `tools/ci/banc_api_native.py` (94 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
 
 Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 

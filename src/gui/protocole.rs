@@ -92,8 +92,8 @@ pub enum Genre {
     /// qu'a `/bin/assistant-gui`, qui a le foyer, et pour un nom du lanceur
     /// seulement : ni chemin, ni argument, ni extinction.
     OuvreApplication = 14,
-    /// Fichiers demande d'ouvrir un document dans Notes, la personne a double-
-    /// clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
+    /// Fichiers demande d'ouvrir un document dans Notes, ou une application
+    /// native (`.bo`), la personne a double-clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
     /// `/bin/fichiers-gui`, qui a le foyer (BOUCHAUD_FICHIERS_RING3_V1).
     OuvreDocument = 15,
     // --- gestionnaire de fenetres -> client ---
