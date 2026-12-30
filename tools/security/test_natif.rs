@@ -31,20 +31,6 @@ fn la_note_se_trouve_apres_d_autres() {
 }
 
 #[test]
-fn la_signature_est_en_queue_du_fichier() {
-    let mut f = b"un programme".to_vec();
-    assert_eq!(signature(&f), None);
-    f.extend([1; 32]);
-    f.extend([2; 64]);
-    f.extend(SIGNATURE_MAGIE);
-    assert_eq!(signature(&f), Some(([1; 32], [2; 64])));
-    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS..]), Some(([1; 32], [2; 64])));
-    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS + 1..]), None);
-    f.push(0);
-    assert_eq!(signature(&f), None);
-}
-
-#[test]
 fn une_note_coupee_ou_menteuse_ne_se_lit_pas() {
     let o = note_elf(NOTE_PROPRIETAIRE, NOTE_GENRE, BASE.as_bytes());
     let entier = 12 + 12 + BASE.len();

@@ -276,6 +276,7 @@ enum Genre : u16 {
     Previent = 18,
     /// Un fichier est enregistre. Charge : son chemin. Le bureau l'annonce.
     Telecharge = 19,
+    DemandeGeste = 20, // uniquement depuis l'Assistant
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -299,6 +300,7 @@ enum Genre : u16 {
     OuvreOnglet = 0x10A,
     EtatBureau = 0x10B, // uniquement vers la barre
     Partage = 0x10C, // uniquement vers une application native
+    ReponseGeste = 0x10D, // uniquement vers l'Assistant
 };
 
 // Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans
