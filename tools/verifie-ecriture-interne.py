@@ -7,6 +7,8 @@ passe par elle. Ce garde verifie, sur les sources :
   1. ATA : `outb(COMMAND` n'apparait qu'UNE fois dans tout `src/`, dans
      `emet_commande`, apres `ecriture_interne::ata(` ; aucun port de commande
      ATA en dur (`0x1F7`, `0x177`) n'est ECRIT ailleurs ;
+     SATA (AHCI) : le registre CI n'est ecrit que dans `Disque::emet`, apres la
+     meme regle, et une image de laboratoire n'ouvre jamais ce disque ;
   2. NVMe : l'entree de soumission n'est ecrite (`write_volatile(emplacement`)
      que dans `File::pose`, apres `ecriture_interne::nvme(` ; `admin` y est
      deduit de l'identifiant de la file (`admin: file == 0`), jamais passe a
@@ -42,6 +44,8 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 ATA = "src/drivers/block/ata.rs"
+AHCI = "src/drivers/block/ahci.rs"
+INTERNE = "src/drivers/block/interne.rs"
 NVME = "src/drivers/block/nvme.rs"
 XHCI = "src/drivers/usb/xhci_active.rs"
 BBX = "src/drivers/usb/blackbox_storage.rs"
@@ -53,7 +57,7 @@ ECRITURE = "src/drivers/api/ecriture_interne.rs"
 INSTALL = "src/platform/pc/installation.rs"
 CLE = "src/fs/cle_usb.rs"
 UPDATE = "src/kernel/update/mod.rs"
-FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL, CLE, UPDATE)
+FICHIERS = (ATA, AHCI, INTERNE, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL, CLE, UPDATE)
 
 
 def sans_commentaires(t: str) -> str:
@@ -107,6 +111,12 @@ def verifie(racine: Path, tout_src: bool = True) -> list[str]:
     emet = corps(s[ATA], "unsafe fn emet_commande(")
     if not emet or not avant(emet, "ecriture_interne::ata(", "outb(COMMAND"):
         fautes.append(f"{ATA} : emet_commande n'interroge pas la regle avant d'ecrire la commande")
+
+    ahci = corps(s[AHCI], "fn emet(")
+    if s[AHCI].count("CI, 1") != 1 or not ahci or not avant(ahci, "ecriture_interne::ata(commande, lba)", "CI, 1"):
+        fautes.append(f"{AHCI} : une commande SATA part sans interroger la regle")
+    if "Politique::Libre) && ahci::bring_up()" not in s[INTERNE] or "ahci::bring_up()" in "".join(s[f] for f in s if f != INTERNE):
+        fautes.append(f"{INTERNE} : une image de laboratoire ouvrirait un disque SATA")
 
     # 2-3. NVMe
     if s[NVME].count("write_volatile(emplacement") != 1:
@@ -235,6 +245,8 @@ NEGATIFS = [
     (ATA, "    if !crate::drivers::ecriture_interne::ata(commande, lba) {\n        return false;\n    }\n", ""),
     (ATA, "fn flush(drive: Drive) -> bool {", "fn flush_contourne(drive: Drive) { unsafe { outb(COMMAND, 0xE7) } }\nfn flush(drive: Drive) -> bool {"),
     (SONDE, "fn sous_qemu() -> bool {", "fn port() { unsafe { crate::arch::x86_64::ports::outb(0x1F7, 0x30) } }\nfn sous_qemu() -> bool {"),
+    (AHCI, "        if !crate::drivers::ecriture_interne::ata(commande, lba) {\n            return false;\n        }\n", ""),
+    (INTERNE, "Politique::Libre) && ahci", "Politique::Libre) || ahci"),
     # 2-3. NVMe
     (NVME, "        if !crate::drivers::ecriture_interne::nvme(self.admin, sqe) {\n            return Err(\"refus-cle-usb-test\");\n        }\n", ""),
     (NVME, "        admin: file == 0,", "        admin: true,"),
