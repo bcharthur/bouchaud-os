@@ -37,9 +37,9 @@
 //! --, sans quoi « le busy-poll a disparu » resterait une affirmation.
 
 use crate::arch::x86_64::cpu;
-use crate::net::transport::fermees::{Fermees, Reponse};
+use crate::net::transport::fermees::{Arret, Fermees, Reponse};
 use crate::net::transport::reception::{self, Reception, OPTIONS_SYN};
-use crate::net::transport::retransmission::{self, Emission, Expiration};
+use crate::net::transport::retransmission::{self, Emission, Expiration, Sonde};
 use crate::net::ipv4::Ipv4Addr;
 use crate::net;
 use crate::kernel::sync::SpinLock;
@@ -108,6 +108,7 @@ struct Seg {
     seq: u32,
     ack: u32,
     flags: u8,
+    fenetre: u16,
     data_off: usize,
 }
 
@@ -121,6 +122,7 @@ fn parse(seg: &[u8]) -> Option<Seg> {
         seq: u32::from_be_bytes([seg[4], seg[5], seg[6], seg[7]]),
         ack: u32::from_be_bytes([seg[8], seg[9], seg[10], seg[11]]),
         flags: seg[13],
+        fenetre: u16::from_be_bytes([seg[14], seg[15]]),
         data_off,
     })
 }
@@ -494,7 +496,7 @@ impl Poignee {
                 break;
             }
             if h.flags & SYN != 0 {
-                issue = Avancee::Ouverte(self.ouvre(h.seq, &rb[20..h.data_off]));
+                issue = Avancee::Ouverte(self.ouvre(&h, &rb[20..h.data_off]));
                 break;
             }
         }
@@ -535,14 +537,16 @@ impl Poignee {
         issue
     }
 
-    fn ouvre(&self, leur_seq: u32, options: &[u8]) -> TcpConn {
-        let (seq, ack) = (self.isn.wrapping_add(1), leur_seq.wrapping_add(1));
+    fn ouvre(&self, h: &Seg, options: &[u8]) -> TcpConn {
+        let (seq, ack) = (self.isn.wrapping_add(1), h.seq.wrapping_add(1));
         let mut conn = TcpConn {
             dst: self.dst, sport: self.sport, dport: self.dport, seq,
             reception: Reception::neuve(ack, reception::accord(options)),
             peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
             emission: Emission::neuve(seq), abandonnee: false,
         };
+        // Dans un SYN, la fenetre se lit sans echelle.
+        conn.emission.annonce(seq, h.fenetre as u32);
         conn.emet(ACK);
         conn
     }
@@ -581,7 +585,7 @@ impl Demie {
         let (mut options, mut n) = ([1u8; 12], 4);
         options[..4].copy_from_slice(&OPTIONS_SYN[..4]);
         if self.accord.sack { options[n..n + 4].copy_from_slice(&OPTIONS_SYN[4..8]); n += 4; }
-        if self.accord.echelle { options[n..n + 4].copy_from_slice(&OPTIONS_SYN[8..]); n += 4; }
+        if self.accord.echelle.is_some() { options[n..n + 4].copy_from_slice(&OPTIONS_SYN[8..]); n += 4; }
         let mut seg = [0u8; 64];
         let l = build_options(&mut seg, &self.src, self.port, self.sport, self.isn, self.leur_seq.wrapping_add(1), SYN | ACK, WINDOW, &options[..n], &[]);
         self.envoi_ms = crate::kernel::timer::monotonic_ms();
@@ -602,12 +606,14 @@ impl Demie {
             autres.push(rb[..n].to_vec());
             if notre && h.flags & (SYN | ACK) == ACK && h.ack == self.isn.wrapping_add(1) {
                 let seq = h.ack;
-                issue = Issue::Ouverte(TcpConn {
+                let mut conn = TcpConn {
                     dst: self.src, sport: self.port, dport: self.sport, seq,
                     reception: Reception::neuve(self.leur_seq.wrapping_add(1), self.accord),
                     peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
                     emission: Emission::neuve(seq), abandonnee: false,
-                });
+                };
+                conn.emission.annonce(seq, conn.reception.fenetre_pair(h.fenetre));
+                issue = Issue::Ouverte(conn);
                 break;
             }
         }
@@ -711,24 +717,28 @@ impl TcpConn {
     ///
     /// Pour les sockets : l'appelant tient le verrou de la socket et ne peut
     /// pas dormir. Rend le nombre d'octets acceptes -- tous, sauf quand 64
-    /// segments sont deja en vol sans acquittement ; c'est alors une ecriture
-    /// partielle, et `writable` cesse d'annoncer `POLLOUT`.
+    /// segments sont deja en vol sans acquittement ou que le pair n'a plus de
+    /// place ; c'est alors une ecriture partielle, et `writable` cesse
+    /// d'annoncer `POLLOUT`.
     pub fn ecrit(&mut self, data: &[u8]) -> usize {
         if self.closed { return 0; }
         let mss = self.reception.mss_pair();
         let mut off = 0;
         while off < data.len() {
-            if !self.emission.a_de_la_place() {
+            let mut n = self.emission.permis(mss, data.len() - off);
+            if n == 0 {
                 // Un passage de pompe traite les ACK deja arrives.
                 self.pump(200_000);
-                if !self.emission.a_de_la_place() {
-                    retransmission::note_socket_file_pleine();
-                    break;
-                }
+                if self.closed { break; }
+                n = self.emission.permis(mss, data.len() - off);
             }
-            let end = (off + mss).min(data.len());
-            if !self.enfile_et_emet(&data[off..end]) { break; }
-            off = end;
+            self.emission.retient(n == 0);
+            if n == 0 {
+                if !self.emission.a_de_la_place() { retransmission::note_socket_file_pleine(); }
+                break;
+            }
+            if !self.enfile_et_emet(&data[off..off + n]) { break; }
+            off += n;
             // Petite fenetre de drainage des ACK/segments entrants.
             self.pump(200_000);
         }
@@ -737,8 +747,11 @@ impl TcpConn {
 
     /// Peut-on ecrire sans que tout reste en attente ?
     pub fn peut_ecrire(&self) -> bool {
-        self.closed || self.emission.a_de_la_place()
+        self.closed || self.emission.permis(self.reception.mss_pair(), usize::MAX) != 0
     }
+
+    /// Il repond, mais n'a plus de place : l'attendre n'est pas une panne.
+    pub fn pair_plein(&self) -> bool { !self.closed && self.emission.pair_plein() }
 
     /// Envoie des donnees (segmente si necessaire), en attendant de la place
     /// dans la file si besoin. Reserve aux appelants qui PEUVENT dormir : la
@@ -773,8 +786,8 @@ impl TcpConn {
         let mut off = 0;
         while off < data.len() {
             let end = (off + mss).min(data.len());
-            if !self.enfile_et_emet(&data[off..end]) {
-                // File pleine : le chemin qui sait attendre prend le reste.
+            if self.emission.permis(mss, end - off) < end - off || !self.enfile_et_emet(&data[off..end]) {
+                // Plus de place : le chemin qui sait attendre prend le reste.
                 return self.send(&data[off..]);
             }
             off = end;
@@ -842,7 +855,8 @@ impl TcpConn {
             // L'ACK du pair libere la file d'emission et mesure le RTT. Un
             // segment de donnees qui le repete n'est pas un doublon.
             if h.flags & ACK != 0 {
-                self.emission.acquitte_segment(h.ack, plen > 0, maintenant);
+                let fenetre = if h.flags & SYN != 0 { h.fenetre as u32 } else { self.reception.fenetre_pair(h.fenetre) };
+                self.emission.recoit(h.ack, plen > 0, fenetre, maintenant);
             }
             if plen > 0 {
                 let attendu = h.seq == self.reception.ack();
@@ -877,7 +891,19 @@ impl TcpConn {
     /// echeance du RTO. Appele a chaque pompe -- donc toutes les deux
     /// millisecondes tant que l'application attend sur `poll`.
     fn renvoie_si_besoin(&mut self, maintenant: u64) {
-        if self.emission.vide() || self.rst_seen { return; }
+        if self.closed || self.rst_seen { return; }
+        match self.emission.sonde(maintenant) {
+            Sonde::Rien => {}
+            Sonde::Envoie => {
+                // Un numero deja acquitte : il doit y repondre, sans rien recevoir.
+                let mut seg = [0u8; 20];
+                let l = build(&mut seg, &self.dst, self.sport, self.dport, self.seq.wrapping_sub(1), self.reception.ack(), ACK,
+                              self.reception.fenetre(), &[]);
+                net::send_ip_immediat(self.dst, 6, &seg[..l]);
+            }
+            Sonde::Abandon => return self.abandonne(),
+        }
+        if self.emission.vide() { return; }
         let (dst, sport, dport, ack) = (self.dst, self.sport, self.dport, self.reception.ack());
         let fenetre = self.reception.fenetre();
         let bilan = self.emission.renvoie(maintenant, |seq, charge| {
@@ -888,13 +914,15 @@ impl TcpConn {
         if bilan.renvoyes != 0 || bilan.abandon {
             retransmission::note_socket_renvoi(&bilan);
         }
-        if bilan.abandon {
-            // Le pair ne repond plus : le dire, plutot que d'attendre en
-            // silence. Les lectures rendront la fin du flux.
-            self.abandonnee = true;
-            self.closed = true;
-            self.peer_fin = true;
-        }
+        if bilan.abandon { self.abandonne(); }
+    }
+
+    /// Le pair ne repond plus : le dire, a l'application comme a lui, plutot que
+    /// d'attendre en silence. Les lectures rendront la fin du flux.
+    fn abandonne(&mut self) {
+        self.rompt();
+        self.abandonnee = true;
+        self.peer_fin = true;
     }
 
     /// Attend qu'au moins `want` octets soient disponibles (ou FIN/timeout).
@@ -944,24 +972,26 @@ impl TcpConn {
     /// Ferme la connexion (FIN).
     pub fn close(&mut self) {
         if self.closed { return; }
-        self.emet(FIN | ACK);
-        self.seq = self.seq.wrapping_add(1);
         self.oublie(false);
+        self.emet(FIN | ACK);
     }
 
     /// Arrete tout, sans attendre : l'autre l'apprend aussitot, meme en plein envoi.
     pub fn rompt(&mut self) {
         if self.closed { return; }
-        self.emet(RST | ACK);
+        // Le numero qu'il attend, pas celui ou nous en sommes : au-dela de sa
+        // fenetre, il ecarterait le RST.
+        if !self.emission.vide() { self.seq = self.emission.snd_una; }
         self.oublie(true);
+        self.emet(RST | ACK);
     }
 
+    /// A appeler avant d'emettre le dernier mot ([`Fermees::ferme`]).
     fn oublie(&mut self, rompue: bool) {
         self.closed = true;
-        if rompue || !self.peer_fin {
-            FERMEES.lock().ferme((self.dst, self.dport, self.sport), self.seq, rompue, crate::kernel::timer::monotonic_ms());
-            DES_FERMEES.store(true, Ordering::Release);
-        }
+        let arret = Arret { seq: self.seq.wrapping_add(!rompue as u32), ack: self.reception.ack(), rompue, pair_fini: self.peer_fin };
+        FERMEES.lock().ferme((self.dst, self.dport, self.sport), arret, crate::kernel::timer::monotonic_ms());
+        DES_FERMEES.store(true, Ordering::Release);
     }
 }
 
@@ -990,11 +1020,13 @@ pub fn orphelin(src: Ipv4Addr, segment: &[u8]) -> bool {
 
 pub fn repond_aux_orphelins() {
     if !DES_FERMEES.load(Ordering::Acquire) { return; }
-    let file = core::mem::take(&mut *A_REPONDRE.lock());
+    let mut file = core::mem::take(&mut *A_REPONDRE.lock());
+    file.extend(FERMEES.lock().a_redire(crate::kernel::timer::monotonic_ms()).into_iter().map(|((ip, eux, nous), r)| (ip, nous, eux, r)));
     for (dst, sport, dport, reponse) in file {
         let (seq, ack, drapeaux) = match reponse {
             Reponse::Rompt { seq } => (seq, 0, RST),
             Reponse::Acquitte { seq, ack } => (seq, ack, ACK),
+            Reponse::Finit { seq, ack } => (seq, ack, FIN | ACK),
         };
         let mut seg = [0u8; 20];
         let l = build(&mut seg, &dst, sport, dport, seq, ack, drapeaux, 0, &[]);

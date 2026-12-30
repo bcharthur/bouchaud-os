@@ -25,7 +25,7 @@ extern crate alloc;
 mod retransmission;
 
 use retransmission::{
-    seq_apres_ou_egal, seq_avant, Emission, Expiration, DOUBLONS_POUR_RETRANSMISSION,
+    seq_apres_ou_egal, seq_avant, Emission, Expiration, Sonde, DOUBLONS_POUR_RETRANSMISSION,
     RETRANSMISSIONS_MAX, RTO_INITIAL_MS, RTO_MAX_MS, RTO_MIN_MS, SEGMENTS_MAX,
 };
 
@@ -953,4 +953,99 @@ fn une_volee_echelonnee_ne_double_le_rto_qu_une_fois() {
     let mut avant = 0u32;
     e.renvoie(t + RTO_INITIAL_MS * 2 - 50, |_, _| { avant += 1; true });
     assert_eq!(avant, 0, "la volee entiere attend la meme echeance");
+}
+
+// ---------------------------------------------------------------------------
+// BOUCHAUD_TCP_FENETRE_DU_PAIR_V1
+// ---------------------------------------------------------------------------
+
+const MSS: usize = 1_400;
+
+/// Envoie tout ce que `permis` accorde ; rend les octets partis.
+fn remplit(e: &mut Emission, reste: usize, t: u64) -> usize {
+    let mut partis = 0;
+    loop {
+        let n = e.permis(MSS, reste - partis);
+        e.retient(n == 0 && partis < reste);
+        if n == 0 { return partis; }
+        e.enregistre(e.snd_nxt, &vec![7; n], false, t).unwrap();
+        partis += n;
+    }
+}
+
+/// Une perte, soixante-trois segments arrives apres : soixante-trois ACK repetes
+/// dans le meme aller-retour. Huit renvois plus tard, la connexion etait perdue.
+#[test]
+fn une_perte_dans_une_longue_volee_ne_coute_qu_un_renvoi() {
+    let mut e = emission();
+    e.annonce(ISN, 1 << 20);
+    assert_eq!(remplit(&mut e, 1 << 20, 0), SEGMENTS_MAX * MSS);
+    let mut renvoyes = 0;
+    for t in 0..63 {
+        e.recoit(ISN, false, 1 << 20, 50 + t / 8);
+        let b = e.renvoie(50 + t / 8, |s, _| { assert_eq!(s, ISN); true });
+        assert!(!b.abandon);
+        renvoyes += b.renvoyes;
+    }
+    assert_eq!(renvoyes, 1);
+}
+
+#[test]
+fn rien_ne_part_au_dela_de_la_place_annoncee() {
+    let mut e = emission();
+    e.annonce(ISN, 5_000);
+    assert_eq!(remplit(&mut e, 100_000, 0), 3 * MSS, "les 800 octets restants attendent : pas de miettes");
+    // Le telephone acquitte au fil de sa lecture ; il ne reste que 383 octets.
+    e.recoit(ISN + 4_200, false, 383, 10);
+    assert_eq!(remplit(&mut e, 100_000, 10), 383, "seule en vol, une miette part : sinon rien n'avancerait");
+    assert_eq!(remplit(&mut e, 100_000, 10), 0);
+    // Des annonces de place, sans rien acquitter, ne sont pas des doublons.
+    for f in 1..50 { e.recoit(ISN + 4_200, false, 383 + f, 11); }
+    assert_eq!(e.doublons(), 0);
+    assert_eq!(e.renvoie(12, |_, _| true).renvoyes, 0);
+    e.recoit(ISN + 4_583, false, 64_000, 13);
+    assert!(remplit(&mut e, 100_000, 13) > 60_000);
+}
+
+#[test]
+fn une_fenetre_close_se_sonde_sans_fin_tant_qu_il_repond() {
+    let mut e = emission();
+    e.annonce(ISN, 1_400);
+    assert_eq!(e.sonde(0), Sonde::Rien);
+    assert_eq!(remplit(&mut e, 9_000, 0), 1_400);
+    e.recoit(ISN + 1_400, false, 0, 5);
+    assert_eq!(remplit(&mut e, 9_000, 5), 0);
+    assert!(e.pair_plein());
+    let mut sondes = 0;
+    for t in (6..600_000).step_by(20) {
+        match e.sonde(t) {
+            Sonde::Envoie => { sondes += 1; e.recoit(ISN + 1_400, false, 0, t + 1); }
+            Sonde::Abandon => panic!("il repond"),
+            Sonde::Rien => {}
+        }
+        assert_eq!(e.renvoie(t, |_, _| true), Default::default());
+    }
+    assert!((12..30).contains(&sondes), "{sondes} sondes en dix minutes");
+    // L'annonce arrive enfin.
+    e.recoit(ISN + 1_400, false, 20_000, 600_001);
+    assert_eq!(e.sonde(700_000), Sonde::Rien);
+    assert_eq!(remplit(&mut e, 7_600, 700_000), 7_600);
+}
+
+#[test]
+fn une_fenetre_close_et_un_pair_muet_finissent_par_un_abandon() {
+    let mut e = emission();
+    e.annonce(ISN, 0);
+    assert_eq!(remplit(&mut e, 10, 0), 0);
+    let fin = (0..1_000_000).step_by(20).find(|t| e.sonde(*t) == Sonde::Abandon);
+    assert!(fin.is_some_and(|t| t > 30_000), "{fin:?}");
+}
+
+#[test]
+fn la_fenetre_traverse_le_bouclage_des_numeros() {
+    let mut e = Emission::neuve(u32::MAX - 1_000);
+    e.annonce(u32::MAX - 1_000, 4_200);
+    assert_eq!(remplit(&mut e, 50_000, 0), 4_200);
+    e.recoit(3_199, false, 1_400, 5);
+    assert_eq!(remplit(&mut e, 50_000, 6), 1_400);
 }
