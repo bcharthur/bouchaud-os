@@ -79,6 +79,16 @@ pub struct Stream { capacite: Capability, delai: Duration }
 impl Stream {
     /// Le temps laisse a chaque lecture et ecriture (30 s au depart).
     pub fn delai(&mut self, delai: Duration) { self.delai = delai; }
+    /// Attend que l'autre raccroche, apres avoir tout ecrit : lacher la connexion
+    /// plus tot abandonnerait ce que le reseau a perdu et qui reste a renvoyer.
+    pub fn termine(mut self, delai: Duration) {
+        let fin = std::time::Instant::now() + delai;
+        let mut b = [0; 4096];
+        while let Some(reste) = fin.checked_duration_since(std::time::Instant::now()) {
+            self.delai(reste);
+            if !matches!(self.read(&mut b), Ok(n) if n > 0) { return; }
+        }
+    }
     fn echange(&self, numero: u64, ou: u64, n: usize) -> Result<usize> {
         if n == 0 { return Ok(0); }
         let ns = self.delai.as_nanos().clamp(1, u64::MAX as u128) as u64;
@@ -164,6 +174,9 @@ impl Transport for Conduit {
     // La poignee se ferme avec la session.
     fn close(&mut self) { self.fin = true; }
 }
+
+/// Des octets que personne ne devine : un code, une cle.
+pub fn hasard(o: &mut [u8]) { aleatoire(o) }
 
 /// Les cles d'une connexion. Sans hasard, pas de cle.
 fn aleatoire(o: &mut [u8]) {

@@ -1,0 +1,25 @@
+[package]
+name = "relais"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "Relais : un fichier passe d'un telephone a cet ordinateur, ou l'inverse, sans cable ni compte"
+
+[[bin]]
+name = "relais"
+path = "src/main.rs"
+
+[features]
+# Le lien au journal, pour tools/ci/banc_relais.py. Jamais livre.
+banc = []
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true

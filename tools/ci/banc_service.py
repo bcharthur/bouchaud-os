@@ -127,14 +127,14 @@ class Banc(banc_api_native.Banc):
         return bool(self.echecs)
 
 
-def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(banc=Banc) -> int:
+    p = argparse.ArgumentParser(description=sys.modules[banc.__module__].__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--boot", required=True)
     p.add_argument("--sortie", required=True)
     p.add_argument("--accel", default="tcg", choices=["tcg", "kvm"])
     p.add_argument("--smp", type=int, default=4)
     p.add_argument("--attente-boot", type=int, default=180)
-    b = Banc(p.parse_args())
+    b = banc(p.parse_args())
     b.construit()
     b.demarre()
     try:

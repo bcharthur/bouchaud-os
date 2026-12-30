@@ -244,7 +244,7 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.2)
         self.capture(f"lanceur-{nom}")
         cx, cy, cl, ch, icone = map(int, case.groups())
-        self.exige(icone == (nom in ("Carnet", "Ancien", "Météo")), f"avec l'icone que porte son fichier ({nom} : {icone})")
+        self.exige(icone == (nom in ("Carnet", "Ancien", "Météo", "Relais")), f"avec l'icone que porte son fichier ({nom} : {icone})")
         avant = self.taille()
         self.clique(cx + cl // 2, cy + ch // 2)
         return avant

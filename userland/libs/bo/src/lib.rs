@@ -70,7 +70,7 @@ pub use fenetre::{Event, Quoi, Window};
 pub use fichier::{Document, Entree, File, Folder};
 pub use groupe::{Courrier, Group, Poste};
 pub use police::{Corps, Polices};
-pub use reseau::{Network, Reponse, Secure, Service, Stream};
+pub use reseau::{hasard, Network, Reponse, Secure, Service, Stream};
 pub use site::Site;
 pub use tache::{Suivi, Task};
 

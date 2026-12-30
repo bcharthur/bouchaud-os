@@ -54,6 +54,8 @@ impl Document {
     pub fn remplace(&self, contenu: &[u8]) -> Result<()> { self.dossier.remplace(&self.nom, contenu) }
     /// Pour lire par morceaux.
     pub fn fichier(&self) -> Result<File> { self.dossier.fichier(&self.nom) }
+    /// Pour l'ecrire par morceaux : trop gros pour [`Document::remplace`].
+    pub fn a_ecrire(&self) -> Result<File> { self.dossier.modifie(&self.nom) }
     pub fn capacite(&self) -> &Capability { &self.dossier.0 }
 }
 
