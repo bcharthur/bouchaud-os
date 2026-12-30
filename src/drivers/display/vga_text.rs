@@ -380,13 +380,20 @@ fn terminal_trace_active() -> bool {
 }
 
 
+/// Captures en cours, lisible sans le verrou de la console.
+static CAPTURES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+pub fn capture_en_cours() -> bool { CAPTURES.load(Ordering::Acquire) != 0 }
+
 /// Demarre une capture (empile un tampon vide).
 pub fn capture_start() {
+    CAPTURES.fetch_add(1, Ordering::AcqRel);
     avec_console(|console| console.captures.push(alloc::string::String::new()));
 }
 
 /// Termine la capture courante et renvoie le texte accumule.
 pub fn capture_take() -> Option<alloc::string::String> {
+    CAPTURES.fetch_sub(1, Ordering::AcqRel);
     avec_console(|console| console.captures.pop()).flatten()
 }
 
@@ -409,7 +416,7 @@ pub fn serial_mirror() -> bool {
 
 /// Implementation reelle derriere les macros `print!` / `println!`.
 pub fn _print(args: fmt::Arguments) {
-    _print_vers(args, true);
+    _print_vers(args, true, true);
 }
 
 /// BOUCHAUD_SERIE_UNE_COPIE_V1 -- comme `_print`, SANS la copie COM1 : pour un
@@ -417,11 +424,15 @@ pub fn _print(args: fmt::Arguments) {
 /// des programmes de l'anneau 3, `compat::linux::file::console_write`).
 /// Sans elle, un noyau `reference-desktop` (l'image UEFI, le Trigkey) envoyait
 /// CHAQUE ligne de l'anneau 3 deux fois sur COM1, a ~87 us l'octet.
-pub fn _print_sans_serie(args: fmt::Arguments) {
-    _print_vers(args, false);
+///
+/// BOUCHAUD_CAPTURE_A_SOI_V1 -- `capturable` : l'ecrivain appartient a la
+/// commande dont on garde la sortie. Sinon, un programme voisin (Nautile et ses
+/// traces) se retrouvait dans la reponse du Terminal et dans `commande > fichier`.
+pub fn _print_sans_serie(args: fmt::Arguments, capturable: bool) {
+    _print_vers(args, false, capturable);
 }
 
-fn _print_vers(args: fmt::Arguments, serie: bool) {
+fn _print_vers(args: fmt::Arguments, serie: bool, capturable: bool) {
     use core::fmt::Write;
 
     // La blackbox voit la sortie AVANT la capture VGA/pipeline.
@@ -434,11 +445,11 @@ fn _print_vers(args: fmt::Arguments, serie: bool) {
     // Le test et l'ecriture se font sous la meme prise : un `capture_take`
     // concurrent ne peut pas retirer le tampon entre les deux.
     let capturee = avec_console(|console| match console.captures.last_mut() {
-        Some(top) => {
+        Some(top) if capturable => {
             let _ = top.write_fmt(args);
             true
         }
-        None => false,
+        _ => false,
     });
     if capturee == Some(true) {
         return;
