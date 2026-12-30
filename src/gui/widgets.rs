@@ -559,6 +559,8 @@ fn dessine_memoire(b: &window::Rect, pourcent: u8, dixiemes: u32) {
 }
 
 fn draw_ilots(wins: &[Win], centre_ouvert: bool, menu_barre: bool, mx: i32, my: i32) {
+    // Smooth peint toute la rangee (`draw_taskbar`).
+    if crate::gui::smooth::prete() { return; }
     use crate::gui::atelier::ilots::{Ilot, HAUTEUR, REMBOURRAGE};
     let p = crate::gui::atelier::reglages::palette();
     // Les ombres d'abord : aucune ne tombe sur l'ilot voisin.
@@ -657,7 +659,8 @@ fn dessine_marque(x: usize, y: usize) {
 /// Le bouton de la marque (menu Applications). Peintre ET test de clic.
 pub(crate) fn bouton_marque() -> window::Rect {
     let b = window::ilot(crate::gui::atelier::ilots::Ilot::Pastille);
-    window::Rect { x: b.x + 4, y: b.y + 4, w: 36, h: b.h - 8 }
+    // La pastille de Smooth ne montre qu'une chose : elle ouvre la recherche.
+    window::Rect { x: b.x + 4, y: b.y + 4, w: if crate::gui::smooth::prete() { 0 } else { 36 }, h: b.h - 8 }
 }
 
 /// Ecart entre deux elements de la partie droite de la barre, en pixels.
@@ -1159,6 +1162,17 @@ impl Icone {
 }
 
 /// Une seule traduction pour le dock et la barre de titre.
+/// L'image d'une fenetre pour la barre de Smooth : un nom de tuile, ou le
+/// chemin d'un logo officiel.
+pub(crate) fn image_fenetre(w: &Win) -> &'static str {
+    match icone_fenetre(w) {
+        Some(Icone::Tuile(i)) => crate::gui::icones::NOMS[i],
+        #[allow(unreachable_patterns)]
+        Some(_) => "/usr/share/logos/rustrover.png",
+        None => "",
+    }
+}
+
 fn icone_fenetre(w: &Win) -> Option<Icone> {
     if let App::Application { client } = &w.app {
         if client.image == crate::gui::client::CHEMIN_NAVIGATEUR {
@@ -1825,6 +1839,7 @@ pub(crate) fn etat_dock(wins: &[Win], menu_open: bool, mx: i32, my: i32)
 }
 
 pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
+    if crate::gui::smooth::prete() { return crate::gui::smooth::dessine(); }
     use crate::gui::atelier::{dock, dock::Cible, matiere};
     let p = crate::gui::atelier::reglages::palette();
     let h = fb::height() as u32;
@@ -2030,6 +2045,7 @@ fn draw_recherche(mx: i32, my: i32) {
 /// Le bouton loupe, au bout de la pastille.
 pub(crate) fn bouton_recherche() -> window::Rect {
     let b = window::ilot(crate::gui::atelier::ilots::Ilot::Pastille);
+    if crate::gui::smooth::prete() { return b; }
     window::Rect { x: b.x + b.w - 40, y: b.y + 4, w: 36, h: b.h - 8 }
 }
 
@@ -2037,6 +2053,8 @@ pub(crate) fn bouton_recherche() -> window::Rect {
 /// quand aucune fenetre n'a le focus : il n'aurait rien a commander.
 pub(crate) fn bouton_menu_fenetre(wins: &[Win]) -> Option<window::Rect> {
     indice_focus(wins)?;
+    // Dans la barre de Smooth, il s'ouvre d'un clic droit sur l'application.
+    if crate::gui::smooth::prete() { return None; }
     let (m, r) = (bouton_marque(), bouton_recherche());
     Some(window::Rect { x: m.x + m.w, y: m.y, w: r.x - m.x - m.w, h: m.h })
 }

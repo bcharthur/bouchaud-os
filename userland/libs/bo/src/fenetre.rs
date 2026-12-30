@@ -16,8 +16,10 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::time::Duration;
 
-/// Ce qui arrive a une fenetre.
+/// Ce qui arrive a une fenetre. La liste s'allonge d'une version a l'autre : une
+/// application ignore ce qu'elle ne connait pas (`_ => {}`), et reste compilable.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// Une touche s'enfonce : code de [`crate::touche`], point de code.
     Touche { code: u32, unicode: u32, modificateurs: u32 },
@@ -27,6 +29,8 @@ pub enum Event {
     /// `delta` positif : vers le haut.
     Molette { delta: i32, x: i32, y: i32 },
     PressePapiers(Vec<u8>),
+    /// L'etat du bureau, pour le programme qui en dessine la barre.
+    Bureau(Vec<u8>),
     /// La zone utile a change ; [`Window::taille`] donne la nouvelle.
     Taille,
     /// La fenetre se ferme : l'application se termine.
@@ -276,6 +280,7 @@ impl Window {
                 self.file.push_back(Event::Molette { delta: m.delta, x: m.x, y: m.y });
             },
             Some(Genre::PressePapiers) => self.file.push_back(Event::PressePapiers(charge.to_vec())),
+            Some(Genre::EtatBureau) => self.file.push_back(Event::Bureau(charge.to_vec())),
             Some(Genre::CloseRequest) => self.file.push_back(Event::Fermeture),
             // Un message plus recent que cette application : ignore.
             _ => {}

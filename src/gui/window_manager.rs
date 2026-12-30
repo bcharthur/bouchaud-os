@@ -862,15 +862,26 @@ fn boucle() {
     let mut flux_brdp = false;
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
+    let mut smooth = crate::gui::smooth::Barre::default();
     let mut wins: Vec<Win> = Vec::new();
     // BOUCHAUD_ATELIER_ACCUEIL_V1 : le bureau prend sa place.
     if fb::width() != 0 {
         widgets_visuels_tente = true;
         widgets_visuels = crate::gui::visuels_widgets::lance(home);
+        // La barre entre deja a sa place : sans ce court delai, celle du noyau
+        // se verrait d'abord.
+        let limite = crate::kernel::timer::monotonic_ms() + 600;
+        loop {
+            let t = crate::kernel::timer::monotonic_ms();
+            smooth.tour(&wins, home, t);
+            if !smooth.attendue() || t > limite { break; }
+            crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(4).max(1));
+        }
         let (b, d) = (zone_ilots(), window::agencement_dock(&wins, -1, -1).empreinte(fb::height() as u32));
         crate::gui::accueil::arrivee(
             (b.x, b.y, b.largeur as i32, b.hauteur as i32), (d.x, d.y, d.w, d.h),
-            &|| widgets::draw_barre_haute(&wins, false, false, -1, -1),
+            &|| if crate::gui::smooth::prete() { widgets::draw_taskbar(&wins, false, -1, -1) }
+                else { widgets::draw_barre_haute(&wins, false, false, -1, -1) },
             &|| widgets::draw_taskbar(&wins, false, -1, -1),
             || match widgets_visuels.as_mut() {
                 Some(client) => { crate::gui::visuels_widgets::pompe(client); crate::gui::visuels_widgets::prets() }
@@ -1446,6 +1457,29 @@ fn boucle() {
                     && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
                 let (wx, wy, _, _) = widgets::widget_rect();
                 crate::gui::visuels_widgets::pointeur(client, x - wx as i32, y - wy as i32, boutons, nu);
+            }
+            smooth.pointeur(mxu as i32, myu as i32, boutons, !menu_open && !centre_ouvert && !crate::gui::question::visible());
+            // Clic droit sur une application de la barre : le menu de sa fenetre.
+            if boutons & 2 != 0 && derniers_boutons & 2 == 0 && crate::gui::smooth::prete() && !menu_open && !centre_ouvert {
+                use crate::gui::atelier::dock::Cible;
+                let fenetre = widgets::cible_dock(&wins, mx, my).and_then(|cible| match cible {
+                    Cible::Epingle(k) => widgets::fenetre_epinglee(&wins, k),
+                    Cible::Fenetre(j) => widgets::fenetre_autre(&wins, j),
+                    Cible::Applications => None,
+                });
+                if let Some(i) = fenetre {
+                    if widgets::indice_focus(&wins) != Some(i) {
+                        handle_click(mx, my, maintenant, &mut title_clicks, &mut wins, &mut menu_open, &mut centre_ouvert,
+                            &mut drag, &mut quit, home, &mut spawn_n, &mut icon_drag, &mut degats);
+                    }
+                    let agrandie = widgets::indice_focus(&wins).is_some_and(|i|
+                        wins[i].placement == crate::gui::windowing::WindowPlacement::Maximized);
+                    window::regle_menu_fenetre(Some((mx - 20, agrandie)));
+                    menu_open = true;
+                    anime_menu(true);
+                    degats.ajoute(Origine::Menu, empreinte_menu());
+                    sale = true;
+                }
             }
             let avant = if derniere_souris.0 == usize::MAX {
                 None // premier tour : rien n'a encore ete dessine
@@ -2068,6 +2102,12 @@ fn boucle() {
                 }
                 sale = true;
             }
+        }
+
+        // BOUCHAUD_SMOOTH_V1 : la barre, dessinee en anneau 3.
+        if smooth.tour(&wins, home, crate::kernel::timer::monotonic_ms()) {
+            degats.ajoute(Origine::BarreTaches, barre_taches_rect());
+            sale = true;
         }
 
         // L'etat des radios, du son et de l'ecran change sans geste.
@@ -4324,6 +4364,14 @@ fn handle_click(
             anime_menu(true);
             degats.ajoute(Origine::Menu, empreinte_menu());
             degats.ajoute(Origine::BarreHaute, barre_haute_rect());
+            return;
+        }
+    }
+    // Les mesures de la barre de Smooth ouvrent le Moniteur, qui les detaille.
+    if !*menu_open && crate::gui::smooth::prete() {
+        use crate::gui::atelier::ilots::Ilot;
+        if [Ilot::Processeur, Ilot::Memoire].into_iter().any(|i| barre(&window::ilot(i))) {
+            lance_par_kind(wins, home, degats, spawn_n, window::KIND_MONITEUR);
             return;
         }
     }

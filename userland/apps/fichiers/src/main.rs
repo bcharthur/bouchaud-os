@@ -53,7 +53,6 @@ fn main() -> std::io::Result<()> {
                 a.termine();
                 return Ok(());
             }
-            Event::Taille | Event::Delai | Event::PressePapiers(_) => {}
             Event::Autre(0) => a.dossier_change(),
             Event::Autre(_) => a.tache_finie(),
             Event::Survol { x, y } => a.survole(w.polices(), taille, x, y),
@@ -61,6 +60,7 @@ fn main() -> std::io::Result<()> {
             Event::AppuiDroit { x, y } => a.clic_droit(taille, x, y),
             Event::Molette { delta, .. } => a.molette(taille, delta),
             Event::Touche { code, unicode, modificateurs } => a.touche(taille, code, unicode, modificateurs),
+            _ => {}
         }
         for d in std::mem::take(&mut a.demandes) {
             match d {

@@ -28,6 +28,7 @@ le vocabulaire d'interface et toutes les vues. `Cargo.toml` à la racine est d'i
 | `compose/` | `crates/compose` : Direct2D et DirectWrite deviennent un tracé en mémoire, mêmes signatures |
 | `platform/` | `crates/platform` : mêmes types, sans Windows |
 | `src/overlay.rs`, `src/rendu.rs`, `src/ask.rs`, `src/jobs.rs`, `src/icons.rs` | extraits de `crates/shell/src/` du même nom (`render.rs` pour `rendu.rs`) |
+| `src/bureau.rs` | la barre vivante : ce que `surface.rs` et `lib.rs` font sous Windows, avec la bibliothèque `bo` |
 | `polices/signes.ttf` | Segoe Fluent Icons : dessins de Fluent System Icons (MIT, `acc9fdaa`), voir `fabrique_signes.py` |
 
 Le noyau, lui, n'est lié à rien de tout cela.

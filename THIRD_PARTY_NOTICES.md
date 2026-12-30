@@ -31,6 +31,7 @@ par `Cargo.lock`.
 | musl | MIT | libc du userland |
 | Smooth 0.7.1, `crates/motion`, `shapes`, `compose` : ressorts, couleurs, ombre et lisere du verre, reecrits pour ce noyau | MIT OR Apache-2.0 | bureau ; `third_party/smooth/PROVENANCE.md`, texte dans `THIRD_PARTY_LICENSES/smooth-MIT.txt` |
 | Smooth 0.7.1, `crates/shell` : disposition et cotes de la barre, de la carte des applications et des reglages rapides | **GPL-3.0-only**, repris avec l'accord des auteurs | bureau ; meme document, texte dans `THIRD_PARTY_LICENSES/smooth-GPL-3.0.txt` |
+| Smooth 0.7.1, sources d'origine de `third_party/smooth/crates` et `userland/apps/smooth` : le programme `/bin/smooth`, separe du noyau | **GPL-3.0-only** | barre du bureau ; meme document, memes textes |
 | Selawik (Microsoft), non modifiee | OFL-1.1 | police du bureau ; `THIRD_PARTY_LICENSES/selawik-OFL.txt` |
 | Fluent System Icons (Microsoft) | MIT | symboles du bureau ; `THIRD_PARTY_LICENSES/fluent-system-icons-MIT.txt` |
 | Qt 5.15.13 | LGPL-3.0 | ancien navigateur (userland historique, `run.ps1 -Legacy`) |

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 mod ask;
+mod bureau;
 mod icons;
 mod jobs;
 #[path = "../../../../third_party/smooth/crates/shell/src/layout.rs"]
@@ -35,7 +36,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let fait = match args.split_first() {
         Some((mot, reste)) if mot == "rendu" => rendu::run(reste),
-        _ => Err("usage : smooth rendu VUE sortie.png".into()),
+        Some((mot, [entree, sortie, reste @ ..])) if mot == "barre" => bureau::image(entree, sortie, reste),
+        None => bureau::run(),
+        _ => Err("usage : smooth [rendu VUE sortie.png | barre etat.txt sortie.png LARGEUR [x y]]".into()),
     };
     if let Err(e) = fait {
         eprintln!("SMOOTH_ECHEC {e}");

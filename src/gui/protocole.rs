@@ -96,6 +96,10 @@ pub enum Genre {
     /// clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
     /// `/bin/fichiers-gui`, qui a le foyer (BOUCHAUD_FICHIERS_RING3_V1).
     OuvreDocument = 15,
+    /// La barre dit ou sont ses ilots : `gui::smooth::Disposition`. Le bureau n'en
+    /// tient compte que pour le programme qu'il a lui-meme lance pour cela
+    /// (BOUCHAUD_SMOOTH_V1).
+    IlotsBureau = 16,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -119,6 +123,9 @@ pub enum Genre {
     /// Ouvrir cette adresse dans un nouvel onglet. Charge : l'URL en UTF-8.
     /// Envoye au seul navigateur qui l'annonce dans `Hello` (`CAPACITE_ONGLETS`).
     OuvreOnglet = 0x10A,
+    /// L'etat du bureau, pour sa barre : lignes `cle=valeur` (UTF-8). Envoye au
+    /// seul programme de la barre (BOUCHAUD_SMOOTH_V1).
+    EtatBureau = 0x10B,
 }
 
 impl Genre {
@@ -150,6 +157,8 @@ impl Genre {
             0x108 => Genre::Liberation,
             0x109 => Genre::EtatRustRover,
             0x10A => Genre::OuvreOnglet,
+            16 => Genre::IlotsBureau,
+            0x10B => Genre::EtatBureau,
             _ => return None,
         })
     }

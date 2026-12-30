@@ -357,6 +357,9 @@ pub(crate) fn contenu_dock(wins: &[Win]) -> crate::gui::atelier::dock::Contenu {
 /// l'infobulle, le clic et les degats.
 pub(crate) fn agencement_dock(wins: &[Win], mx: i32, my: i32) -> crate::gui::atelier::dock::Agencement {
     let c = contenu_dock(wins);
+    if let Some((ilot, n)) = crate::gui::smooth::applications() {
+        return crate::gui::atelier::dock::pose_par_smooth(ilot, c, n);
+    }
     crate::gui::atelier::dock::agence(width() as u32, height() as u32, rangee(c.autres).gauche, c,
         Some((mx, my)), crate::gui::atelier::effets::loupe() * crate::gui::atelier::reglages::choix().loupe as i32 / 100)
 }
@@ -381,6 +384,10 @@ pub(crate) fn sous_loupe(mx: i32, my: i32) -> bool {
 }
 
 fn dock_au_repos(autres: usize) -> crate::gui::atelier::dock::Agencement {
+    if let Some((ilot, n)) = crate::gui::smooth::applications() {
+        return crate::gui::atelier::dock::pose_par_smooth(ilot,
+            crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres }, n);
+    }
     crate::gui::atelier::dock::agence(width() as u32, height() as u32, rangee(autres).gauche,
         crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres }, None, 0)
 }
@@ -390,6 +397,9 @@ fn dock_au_repos(autres: usize) -> crate::gui::atelier::dock::Agencement {
 static AUTRES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 fn rangee(autres: usize) -> crate::gui::atelier::ilots::Rangee {
+    if let Some(boites) = crate::gui::smooth::ilots() {
+        return crate::gui::atelier::ilots::Rangee::posee(boites);
+    }
     crate::gui::atelier::ilots::agence(width() as u32, height() as u32,
         crate::gui::widgets::largeurs_ilots(),
         crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres })
