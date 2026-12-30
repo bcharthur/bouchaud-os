@@ -168,6 +168,12 @@ class Banc(BancUtilisable):
         m = self.attend(r"BOUCHAUD_CLE_FORMATEE numero=\d+ resultat=(.*)", 60, avant)
         self.exige(m is not None and m.group(1).strip() == "ok", f"la cle est formatee ({m.group(1).strip() if m else 'rien'})")
 
+        # `fsync` rendu : le contenu est deja sur la cle, fichier encore ouvert.
+        m = self.attend(r"SONDE_CLE_DURABLE (-?\d+)", 60, avant)
+        _, durable = self.outil("mtype", "-i", f"{self.cle}{PARTITION}", "::/a-supprimer.txt")
+        self.exige(m is not None and m.group(1) == "0" and durable == b"durable\n",
+                   f"un fichier synchronise est sur la cle au retour ({m and m.group(1)}, {durable[:40]!r})")
+
         # Une application ordinaire ecrit, puis change ce qu'elle a ecrit.
         m = self.attend(r"SONDE_CLE_ECRITE ([-\d ]+)", 60, avant)
         self.exige(m is not None and set(m.group(1).split()) == {"0"}, f"une application ecrit six elements ({m and m.group(1)})")

@@ -244,6 +244,9 @@ pub fn synchronise(idx: usize) -> Result<(), Refus> {
     } else if atelier::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
         atelier::synchronise().map(drop).map_err(|_| Refus::Disque)
+    } else if super::cle_usb::sous_racine(idx) {
+        partage::coherence_avant_lecture(idx);
+        if super::cle_usb::synchronise(idx) { Ok(()) } else { Err(Refus::Disque) }
     } else {
         Ok(())
     }

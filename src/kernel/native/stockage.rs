@@ -356,7 +356,11 @@ pub fn remplace(args: [u64; 6]) -> Result<u64> {
                 Some(c) => fs.nodes[c].mode,
                 None => 0o644,
             };
-            let provisoire = format!(".bo-{}-{}", s.pid, SUITE.fetch_add(1, Ordering::Relaxed));
+            // Jamais un nom deja pris : `touch_at` rendrait le fichier de quelqu'un.
+            let provisoire = loop {
+                let p = format!(".bo-{}-{}", s.pid, SUITE.fetch_add(1, Ordering::Relaxed));
+                if fs.find_child(parent, &p).is_none() { break p; }
+            };
             let n = fs.touch_at(parent, &provisoire).map_err(|_| Error::NoSpace)?;
             approprie(&mut fs, n, mode);
             fs.nodes[n].content = contenu;
