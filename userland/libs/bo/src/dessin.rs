@@ -30,7 +30,7 @@ pub struct Toile<'a> {
     pub h: i32,
     pub polices: &'a Polices,
     /// La palette du bureau, claire ou sombre.
-    pub palette: &'static Palette,
+    pub palette: Palette,
 }
 
 /// Le melange du bureau, au bit pres (`pixels::melange`).
@@ -196,7 +196,7 @@ mod tests {
     fn rien_ne_s_ecrit_hors_de_la_toile() {
         let polices = crate::police::tests::polices();
         let mut px = vec![0u32; 20 * 10];
-        let mut t = Toile { px: &mut px, l: 20, h: 10, polices: &polices, palette: &CLAIRE };
+        let mut t = Toile { px: &mut px, l: 20, h: 10, polices: &polices, palette: CLAIRE };
         for (x, y) in [(-15, -15), (15, 5), (-100, 0), (0, 100), (i32::MIN / 4, i32::MIN / 4)] {
             let b = Boite::neuve(x, y, 30, 30);
             t.bande(b, 1);
