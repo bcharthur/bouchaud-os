@@ -2094,6 +2094,9 @@ fn boucle() {
             if matches!(r, crate::gui::reglage_demande::Reglage::Fonds) {
                 lance_par_kind(&mut wins, home, &mut degats, &mut spawn_n, window::KIND_FONDS);
                 sale = true;
+            } else if let crate::gui::reglage_demande::Reglage::Panneau { bluetooth } = r {
+                ouvre_panneau_radio(&mut wins, home, &mut degats, bluetooth);
+                sale = true;
             } else if applique_reglage(r) {
                 sale = true;
                 degats.tout();
@@ -3763,7 +3766,7 @@ fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage) -> bool {
             false
         }
         Reglage::Personnalise(d) => reglages::personnalise(&d),
-        Reglage::Fonds => false,
+        Reglage::Fonds | Reglage::Panneau { .. } => false,
         Reglage::Luminosite(v) => {
             let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);
@@ -3875,6 +3878,26 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
     } else {
         ouvre_app_integree(wins, home, degats, kind, spawn_n);
     }
+}
+
+/// Le panneau du Wi-Fi ou du Bluetooth, a cote des reglages rapides : la page
+/// des Reglages, seule. Deja ouvert, il revient devant.
+fn ouvre_panneau_radio(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, bluetooth: bool) {
+    let (titre, page) = if bluetooth { ("Bluetooth", "bluetooth") } else { ("Wi\u{2011}Fi", "wifi") };
+    if let Some(i) = wins.iter().position(|w| w.title == titre && w.app.client().is_some_and(|c| c.image == CHEMIN_REGLAGES)) {
+        remonte_fenetre(wins, i);
+        degats.tout();
+        return;
+    }
+    let env = [String::from("VISUELS_PANNEAU=1"), alloc::format!("VISUELS_PAGE={}", page)];
+    if !lance_application_zone_env(wins, cwd, degats, CHEMIN_REGLAGES, titre, (380, 560), &env) { return; }
+    let (wx, wy, ww, _) = widgets::widget_rect();
+    if let Some(w) = wins.last_mut().filter(|_| ww != 0) {
+        w.x = (wx as i32 - w.w - 16).max(0);
+        w.y = wy as i32;
+        clamp_win(w);
+    }
+    degats.tout();
 }
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {

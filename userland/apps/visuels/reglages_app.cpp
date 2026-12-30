@@ -123,6 +123,9 @@ aj::Row curseur(const std::wstring& libelle, std::function<float()> lire, std::f
 // recherche.
 std::vector<std::string> g_reseaux, g_appareils;
 bool g_wifi_cherche = false, g_bt_cherche = false;
+// Voir « Le panneau ».
+enum Panneau { AUCUN, P_WIFI, P_BLUETOOTH };
+Panneau g_panneau = AUCUN;
 
 // La demande en cours de saisie : le nom choisi, le mot de passe tape.
 std::string g_choisi, g_secret;
@@ -192,7 +195,7 @@ aj::Group groupe_saisie() {
     voir.set = [](bool v) { g_montre_secret = v; };
     aj::Row ok;
     ok.kind = aj::Kind::Button;
-    ok.label = L"Le mot de passe a au moins 8 caractères";
+    ok.label = L"8 caractères au moins";
     ok.button = L"Se connecter";
     ok.enabled = g_secret.size() >= 8;
     ok.click = rejoint;
@@ -296,7 +299,7 @@ aj::Group groupe_reseaux() {
         bool ouvert = securite.find("Ouvert") != std::string::npos;
         std::wstring detail = force(rssi) + (ouvert ? L" · réseau ouvert" : L" · protégé");
         if (nom.empty() || nom == "?") { l.push_back(ligne(L"Réseau masqué", L"", detail)); continue; }
-        if (nombre("wifi.connecte") && nom == brut("wifi.reseau")) { l.push_back(ligne(large(nom), L"Connecté", detail)); continue; }
+        if (nombre("wifi.connecte") && nom == brut("wifi.reseau")) { if (!g_panneau) l.push_back(ligne(large(nom), L"Connecté", detail)); continue; }
         aj::Row b;
         b.kind = aj::Kind::Button;
         b.label = large(nom);
@@ -312,8 +315,8 @@ aj::Group groupe_reseaux() {
         };
         l.push_back(b);
     }
-    if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : L"Lance une recherche", L""));
-    return groupe(L"Réseaux à proximité", l);
+    if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : g_panneau ? L"Recherche en cours…" : L"Lance une recherche", L""));
+    return groupe(g_panneau && nombre("wifi.connecte") ? L"Autres réseaux" : L"Réseaux à proximité", l);
 }
 
 // « aa:bb:cc:dd:ee:ff rssi=-60 nom »
@@ -348,8 +351,67 @@ aj::Group groupe_appareils() {
         };
         l.push_back(b);
     }
-    if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : L"Lance une recherche", L""));
+    if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : g_panneau ? L"Recherche en cours…" : L"Lance une recherche", L""));
     return groupe(L"Appareils à proximité", l);
+}
+
+// ================= Le panneau : une radio, sans le reste des Reglages
+// Ouvert par un appui long sur son bouton. La recherche part seule et se
+// refait, sauf pendant la saisie d'un mot de passe.
+
+bool allumee(const char* etat) {
+    const std::string e = brut(etat);
+    return e.rfind("prêt", 0) == 0 || e.rfind("connecté", 0) == 0;
+}
+
+void cherche_seul() {
+    static time_t derniere = 0;
+    bool bt = g_panneau == P_BLUETOOTH;
+    if (!g_panneau || !g_choisi.empty() || nombre("radio.en_cours") || !allumee(bt ? "bluetooth.etat" : "wifi.etat")) return;
+    if (derniere && time(nullptr) - derniere < 20) return;
+    derniere = time(nullptr);
+    regle("radio", bt ? 7 : 3, "radio.en_cours", bt ? 7 : 3);
+}
+
+aj::Row interrupteur(const std::wstring& libelle, const char* cle, const char* etat, int allume, int eteint) {
+    aj::Row b;
+    b.kind = aj::Kind::Toggle;
+    b.label = libelle;
+    long en_cours = nombre("radio.en_cours");
+    b.detail = en_cours == allume ? L"Allumage…" : en_cours == eteint ? L"Extinction…" : L"";
+    b.get = [=] { long c = nombre("radio.en_cours"); return c == allume || (c != eteint && allumee(etat)); };
+    b.set = [=](bool v) { if (!nombre("radio.en_cours")) regle(cle, v, "radio.en_cours", v ? allume : eteint); };
+    return b;
+}
+
+aj::Page page_panneau() {
+    aj::Page p;
+    bool bt = g_panneau == P_BLUETOOTH;
+    if (!g_choisi.empty()) { p.groups.push_back(groupe_saisie()); return p; }
+    std::vector<aj::Row> l = { bt ? interrupteur(L"Bluetooth", "bluetooth", "bluetooth.etat", 6, 17) : interrupteur(L"Wi‑Fi", "wifi", "wifi.etat", 15, 16) };
+    long en_cours = nombre("radio.en_cours");
+    if (!bt && nombre("wifi.connecte")) {
+        aj::Row b = bouton(g_etat.count("wifi.reseau") ? texte("wifi.reseau") : std::wstring(L"Réseau"), L"Oublier", 13);
+        b.detail = L"Connecté";
+        b.click = [] { demande_radio("\2"); };
+        l.push_back(b);
+    } else if (bt && g_etat.count("bluetooth.appareil")) {
+        auto c = champs(brut("bluetooth.appareil"));
+        aj::Row b = bouton(large(c[0]), L"Déconnecter", 0);
+        b.enabled = true;
+        b.button = L"Déconnecter";
+        b.detail = c.size() > 1 && c[1] == "1" ? L"Connecté" : L"Connexion en cours…";
+        b.click = [] { demande_radio("\4"); };
+        l.push_back(b);
+    } else if (en_cours == 12 || en_cours == 4 || en_cours == 14) l.push_back(ligne(L"Connexion en cours…", L""));
+    else if (g_radio_message_bt == bt && !g_radio_message.empty()) l.push_back(ligne(L"Connexion impossible", L"", g_radio_message));
+    p.groups.push_back(groupe(L"", l));
+    if (!allumee(bt ? "bluetooth.etat" : "wifi.etat")) return p;
+    aj::Group g = bt ? groupe_appareils() : groupe_reseaux();
+    if (en_cours == (bt ? 7 : 3)) g.title += L" · recherche…";
+    p.groups.push_back(g);
+    if (bt) p.groups.push_back(groupe(L"", { ligne(L"Claviers et souris", L"", L"Les enceintes et les casques ne sont pas encore pris en charge") }));
+    return p;
 }
 
 // ================= Les pages
@@ -373,6 +435,7 @@ aj::Page page_systeme() {
 }
 
 aj::Page page_wifi() {
+    if (g_panneau) return page_panneau();
     aj::Page p;
     if (!g_choisi.empty()) p.groups.push_back(groupe_saisie());
     std::vector<aj::Row> l;
@@ -394,6 +457,7 @@ aj::Page page_wifi() {
 }
 
 aj::Page page_bluetooth() {
+    if (g_panneau) return page_panneau();
     aj::Page p;
     if (g_etat.count("bluetooth.appareil")) {
         auto c = champs(brut("bluetooth.appareil"));
@@ -664,6 +728,9 @@ void TextField::Draw(ID2D1DeviceContext*, IDWriteTextFormat*, D2D1_RECT_F, ID2D1
 
 // ================= La fenetre
 namespace {
+/// La fenetre du panneau porte deja son titre et n'a pas de barre laterale :
+/// les leurs restent hors de l'image montree, en haut et a gauche.
+int g_cache = 0, g_bord = 0;
 int LARGEUR = 800, HAUTEUR = 540;  // au lancement (window_manager.rs), puis la fenetre
 plutovg_surface_t* g_toile;
 plutovg_surface_t* g_ecran;
@@ -770,6 +837,13 @@ void prepare() {
     retient_recherches();
     g_dark = nombre("ecran.sombre") != 0 || !g_etat.count("ecran.sombre");
     CreateFormats();
+    if (g_panneau) {
+        g_bord = 16;
+        SIDE_W = g_bord;
+        g_cache = (int)TOOL_H;
+        LARGEUR = 380 + g_bord;
+        HAUTEUR = 560 + g_cache;
+    }
     taille(LARGEUR, HAUTEUR);
     UpdateSideVisible();
 }
@@ -777,8 +851,9 @@ void prepare() {
 
 int main(int argc, char** argv) {
     if (!polices::charge()) { fprintf(stderr, "VISUELS_REGLAGES polices illisibles\n"); return 1; }
-    prepare();
     const char* depart = getenv("VISUELS_PAGE");
+    if (getenv("VISUELS_PANNEAU")) g_panneau = depart && !strcmp(depart, "bluetooth") ? P_BLUETOOTH : P_WIFI;
+    prepare();
     int page = depart ? SidebarIndexFor(large(depart)) : -1;
     montre(page < 0 ? SidebarIndexFor(L"systeme") : page);
 
@@ -790,20 +865,21 @@ int main(int argc, char** argv) {
     auto env = [](const char* n) { const char* v = getenv(n); return v ? atoi(v) : 0; };
     int canal = env("BO_GUI_FD"), sfd = env("BO_SURFACE_FD");
     int aw = env("BO_SURFACE_WIDTH"), ah = env("BO_SURFACE_HEIGHT"), pas = env("BO_SURFACE_STRIDE");
-    if (!canal || aw < LARGEUR || ah < HAUTEUR || pas < aw * 4) { fprintf(stderr, "VISUELS_REGLAGES environnement absent\n"); return 1; }
+    if (!canal || aw < LARGEUR - g_bord || ah < HAUTEUR - g_cache || pas < aw * 4) { fprintf(stderr, "VISUELS_REGLAGES environnement absent\n"); return 1; }
     void* m = mmap(nullptr, (size_t)pas * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (m == MAP_FAILED) { perror("VISUELS_REGLAGES mmap"); return 1; }
     auto presente = [&] {
         dessine(g_ecran);
         const unsigned char* src = plutovg_surface_get_data(g_ecran);
-        for (int y = 0; y < HAUTEUR; y++)
-            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(g_ecran), LARGEUR * 4);
-        uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)LARGEUR, (uint32_t)HAUTEUR };
+        for (int y = 0; y < HAUTEUR - g_cache; y++)
+            memcpy((char*)m + (size_t)y * pas, src + (y + g_cache) * plutovg_surface_get_stride(g_ecran) + g_bord * 4, (LARGEUR - g_bord) * 4);
+        uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)(LARGEUR - g_bord), (uint32_t)(HAUTEUR - g_cache) };
         envoie(canal, 6, t, 24);
     };
     g_canal = canal;
     uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
     envoie(canal, 1, bonjour, 8);
+    cherche_seul();
     presente();
     fprintf(stderr, "VISUELS_REGLAGES_PRET pid=%d lignes=%zu\n", (int)getpid(), g_etat.size());
     std::vector<uint8_t> recu;
@@ -817,6 +893,7 @@ int main(int argc, char** argv) {
             relu = time(nullptr);
             if (lit_etat()) {
                 retient_recherches();
+                cherche_seul();
                 g_dark = nombre("ecran.sombre") != 0;
                 ShowPage();
                 redessine = true;
@@ -836,6 +913,8 @@ int main(int argc, char** argv) {
             if (genre == 0x104 && taille_msg >= 16) {
                 int32_t x, y; uint32_t boutons;
                 memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
+                x += g_bord;
+                y += g_cache;
                 bool bas = (boutons & 1) != 0;
                 if (bas && !appuye) redessine |= clic((float)x, (float)y);
                 else if (bas && g_glissant) { SliderTo(g_glisse, (float)x); redessine = true; }
@@ -855,8 +934,8 @@ int main(int argc, char** argv) {
                 uint32_t l, h;
                 memcpy(&l, &recu[20], 4); memcpy(&h, &recu[24], 4);
                 l = std::min(l, (uint32_t)aw); h = std::min(h, (uint32_t)ah);
-                if (l >= 400 && h >= 300 && ((int)l != LARGEUR || (int)h != HAUTEUR)) {
-                    taille((int)l, (int)h);
+                if (l >= 320 && h >= 300 && ((int)l != LARGEUR - g_bord || (int)h != HAUTEUR - g_cache)) {
+                    taille((int)l + g_bord, (int)h + g_cache);
                     g_scroll = g_scrollTarget = std::clamp(g_scroll, 0.f, MaxScroll());
                     redessine = true;
                 }
