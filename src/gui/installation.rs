@@ -120,6 +120,12 @@ fn travaille() {
         let fait = installe(&p);
         crate::serial_println!("BOUCHAUD_INSTALLATION nom=\"{}\" version={} remplace={} resultat={}", p.nom, p.version,
             p.ancienne.as_deref().unwrap_or("-"), fait.as_ref().err().map_or("ok", |r| r));
+        if fait.is_ok() {
+            crate::kernel::historique::note(&match &p.ancienne {
+                Some(a) => format!("{} est passé de la {a} à la {}", p.nom, p.version),
+                None => format!("{} {} est installé", p.nom, p.version),
+            }, if p.discrete { "Mise à jour automatique, signée par le même éditeur" } else { "Vous l'avez accepté" }, "", "");
+        }
         match fait {
             Ok(()) if p.discrete => pose(Icone::Stockage, &format!("{} est à jour", p.nom), &format!("La {} est installée.", p.version),
                 Cible::Application { chemin: p.cible, titre: p.nom, zone: (700, 480) }),

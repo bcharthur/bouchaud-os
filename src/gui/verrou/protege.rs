@@ -59,7 +59,11 @@ impl Vue {
                         Demande::MotDePasse => { efface(&mut self.saisie); self.etape = Etape::Nouveau; }
                         Demande::Chiffrer => { self.mot = core::mem::take(&mut self.saisie); self.chiffre(); }
                         Demande::Retirer => match users::retire_tous_facteurs(COMPTE).and_then(|()| users::identifiants::persiste()) {
-                            Ok(()) => { efface(&mut self.saisie); self.etape = Etape::Fin; }
+                            Ok(()) => {
+                                crate::kernel::historique::note("L'ordinateur s'ouvre sans mot de passe", "Vous, dans les Réglages", "", "");
+                                efface(&mut self.saisie);
+                                self.etape = Etape::Fin;
+                            }
                             Err(e) => self.refuse(e),
                         },
                     }
@@ -79,6 +83,7 @@ impl Vue {
                 match users::pose_facteur(COMPTE, Facteur::MotDePasse, &self.mot).and_then(|()| users::identifiants::persiste()) {
                     Ok(()) => {
                         crate::serial_println!("BOUCHAUD_PROTECTION mot_de_passe=pose");
+                        crate::kernel::historique::note("Un mot de passe protège l'ouverture", "Vous, dans les Réglages", "", "");
                         if self.demande == Demande::Chiffrer { self.chiffre() } else { self.etape = Etape::Fin; }
                     }
                     Err(e) => { self.refuse(e); self.etape = Etape::Nouveau; }
@@ -92,7 +97,11 @@ impl Vue {
 
     fn chiffre(&mut self) {
         match atelier::chiffre(&self.mot) {
-            Ok(s) => { self.secours = s; self.etape = Etape::Secours; }
+            Ok(s) => {
+                crate::kernel::historique::note("Le chiffrement de vos fichiers a commencé", "Vous, dans les Réglages", "", "");
+                self.secours = s;
+                self.etape = Etape::Secours;
+            }
             Err(e) => {
                 crate::serial_println!("BOUCHAUD_PROTECTION chiffrement=refuse raison={}", e);
                 self.refuse("Le disque n'a pas pu être chiffré ; rien n'a changé");

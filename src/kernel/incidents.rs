@@ -28,6 +28,7 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     let trace = PAROLES.lock().prend(pid);
     let Some(cause) = incident::cause(Fin { code, memoire: task::oom_a_tue(pid), native }) else { return false };
     crate::serial_println!("BOUCHAUD_INCIDENT application=\"{}\" pid={} code={} ouverte_ms={}", application, pid, code, ouverte_ms);
+    crate::kernel::historique::note(&alloc::format!("{application} s'est arrêtée toute seule"), &majuscule(&cause), "incident", "");
     charge();
     let fois = REGISTRE.lock().ajoute(Incident {
         quand_s: maintenant_s(), application: application.into(), cause, duree_s: ouverte_ms / 1_000, trace,
@@ -44,6 +45,11 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     // Le disque peut etre lent : hors du fil du bureau.
     if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
     true
+}
+
+fn majuscule(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map_or(String::new(), |p| p.to_uppercase().chain(c).collect())
 }
 
 /// `diagnostic incidents`

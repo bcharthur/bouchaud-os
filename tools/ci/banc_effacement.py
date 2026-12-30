@@ -34,6 +34,9 @@ SECRET = b"SECRET-DE-LA-PERSONNE"
 DEMANDE, ANNULER, PAS = (722, 439), (722, 439), 51
 
 
+ACCELERE = ("-enable-kvm", "-cpu", "host") if os.access("/dev/kvm", os.W_OK) and not os.environ.get("BANC_TCG") else ("-accel", "tcg", "-cpu", "max")
+
+
 class Banc(BancAssistant):
     def construit(self):
         scen = self.sortie / "scen"
@@ -61,6 +64,8 @@ class Banc(BancAssistant):
             octets = f.read()
         return [(debut + i) // 512 for i in range(0, len(octets), 512) if octets.startswith(marque, i)]
 
+    PERIPHERIQUES: tuple = ()
+
     def demarre(self, refuse="", secteurs=()):
         """`refuse` : ce que le disque rate, `write` ou `read` ; `secteurs` : la seulement."""
         nvme = f"format=raw,if=none,id=n,cache=writeback,file={self.nvme}"
@@ -74,9 +79,9 @@ class Banc(BancAssistant):
         self.log = self.sortie / f"serie-{self.tour}.log"
         self.socket = tempfile.mktemp(prefix="bo-eff-", suffix=".sock")
         self.qemu = subprocess.Popen(
-            ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", str(self.o.smp), "-m", "3072", "-nic", "none",
+            ["qemu-system-x86_64", *ACCELERE, "-smp", str(self.o.smp), "-m", "3072", "-nic", "none",
              "-drive", f"format=raw,snapshot=on,file={self.o.boot}", "-drive", f"format=raw,snapshot=on,file={self.disque}",
-             "-drive", nvme, "-device", "nvme,drive=n,serial=EFFACE",
+             "-drive", nvme, "-device", "nvme,drive=n,serial=EFFACE", *self.PERIPHERIQUES,
              "-display", "none", "-no-reboot", "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)

@@ -19,6 +19,7 @@ pub mod applications;
 pub mod arguments;
 pub mod commandes;
 pub mod diagnostic;
+pub mod historique;
 pub mod incident;
 pub mod materiel;
 pub mod modele;

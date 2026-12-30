@@ -870,6 +870,7 @@ fn convertit() -> ! {
         match r {
             Ok(false) => crate::kernel::task::sleep_ticks(2),
             Ok(true) => {
+                crate::kernel::historique::note("Vos fichiers sont chiffrés", "La conversion demandée dans les Réglages est finie", "", "");
                 crate::serial_println!("BOUCHAUD_CHIFFREMENT fini ms={}", crate::kernel::timer::monotonic_ms().saturating_sub(debut));
                 crate::kernel::task::exit_current(0);
             }

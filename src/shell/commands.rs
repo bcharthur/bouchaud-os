@@ -1333,6 +1333,7 @@ pub fn volume(argc: usize, argv: &[&str]) -> i32 {
     }
     if argc > 1 {
         let a = argv[1];
+        let avant = crate::kernel::historique::Reglages::releve();
         match a {
             "muet" => ac97::regle_muet(true),
             "son" => ac97::regle_muet(false),
@@ -1351,6 +1352,7 @@ pub fn volume(argc: usize, argv: &[&str]) -> i32 {
                 ac97::regle_volume(nouveau.clamp(0, 100) as u8);
             }
         }
+        avant.note(crate::gui::reglage_demande::DEMANDE);
     }
     println!("volume: {} %{}", ac97::volume(), if ac97::muet() { " (muet)" } else { "" });
     0

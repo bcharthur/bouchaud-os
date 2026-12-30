@@ -28,7 +28,7 @@ C'est cela, la révolution visée. Écrire son noyau en Rust, remplacer POSIX, c
 ## Ce qui manque, du plus grave au moins grave
 
 1. **Un vrai stockage.** [En place](current/STOCKAGE_S1.md) pour 64 Gio : états d'avant, « Remettre à sa place », chiffrement par le mot de passe, éprouvés par des coupures dans l'émulateur. Il manque la preuve sur un vrai disque, les dossiers déjà remplis et les réglages, encore dans une zone de 64 Mio non chiffrée, et une sauvegarde hors de la machine.
-2. **La démonstration de l'idée.** Les journaux existent, chacun dans son coin. Il manque l'historique unique des causes, puis « Pourquoi ? » et « Annuler » sur chaque élément du bureau.
+2. **La démonstration de l'idée.** [Commencée](current/REGLAGES.md#historique--pourquoi--et-annuler-) : un historique unique dit ce qui a changé et pourquoi, et annule les réglages et les accès accordés. Il manque les fichiers, l'usage d'Internet, et ces deux boutons sur chaque élément du bureau.
 3. **Un petit noyau.** Environ 234 000 lignes tournent avec tous les droits, dont 36 000 pour le bureau et 57 000 pour les pilotes. Une faute dans l'un d'eux emporte la machine : la promesse « une application tombe, le bureau reste » n'est pas encore « le bureau tombe, le système reste ». Le bureau d'abord, puis le Wi‑Fi et l'USB, doivent devenir des services que l'on relance.
 4. **D'autres machines.** Une seule est qualifiée. La révolution d'une seule machine est un prototype : [matériel](current/MATERIEL.md).
 5. **D'autres personnes.** Aucune application n'est écrite par quelqu'un d'autre, personne d'extérieur n'a utilisé le système une semaine, et aucun spécialiste n'a audité la sécurité.

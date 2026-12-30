@@ -15,6 +15,7 @@ pub mod navigateur;
 pub mod clean_page_cache;
 pub mod etat_systeme;
 pub mod diagnostic;
+pub mod historique;
 pub mod incidents;
 #[path = "memory/readahead.rs"]
 pub mod readahead;
