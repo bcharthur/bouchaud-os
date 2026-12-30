@@ -20,7 +20,10 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Un fichier choisi | `Document::ouvre()?`, `Document::enregistre("nom.txt")?` | un panneau ; l'application ne reçoit que ce fichier |
 | Tous les documents | `documents: oui` au manifeste, puis `Folder::documents()?` | une question, une fois |
 | Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
+| Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic ; la personne peut les couper dans Permissions |
 | Un travail long | `Task::lance(\|suivi\| …)`, puis `fenetre.attend(&[tache.fd()], None)` | la fenêtre répond toujours |
+
+Le système signe la bulle, n'en montre pas plus de trois en trente secondes, et se tait quand la fenêtre est devant. Elle ne part pas d'une application fermée.
 
 Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreur ordinaire, `Error::Refuse` : dites à la personne ce qu'elle ne pourra pas faire, et continuez.
 
@@ -28,7 +31,17 @@ Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreu
 
 - **Enregistrer à chaque changement.** `remplace` rend la main quand c'est sur le disque : il n'y a rien à sauver à la fermeture.
 - **Dessiner avec `t.palette`.** Clair, sombre et la couleur du bureau suivent.
-- **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Carnet (`userland/apps/carnet`) montre une application complète en 250 lignes.
+- **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Minuteur (`userland/apps/minuteur`) montre une application complète, tests compris, en 250 lignes ; Carnet et Météo vont plus loin.
+
+## Sur quels systèmes elle marche
+
+Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
+
+```rust
+bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icone.rgba" }
+```
+
+Un système trop ancien refuse alors de l'ouvrir et dit pourquoi : « Mettez Bouchaud à jour : Minuteur 1.0 demande l'API 1.12, ce système offre 1.11. » `bo::version()` donne la version du système, pour qui veut s'adapter.
 
 ## Distribuer une mise à jour
 

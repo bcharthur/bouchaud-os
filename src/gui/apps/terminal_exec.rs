@@ -29,6 +29,8 @@ static ARRET: AtomicBool = AtomicBool::new(false);
 /// Une sortie plus longue n'est plus gardee : la fenetre n'en montre que la fin
 /// d'une page, et la garder entiere viderait le tas du noyau.
 const SORTIE_MAX: usize = 1 << 20;
+/// Vers un tube ou un fichier, tout compte : au-dela, la ligne echoue.
+pub(crate) const TRANSMIS_MAX: usize = 8 << 20;
 
 /// Lance `ligne` sur un fil noyau ; `None` si une autre fenetre en execute une.
 pub(crate) fn lance_shell(ligne: &str, cwd: usize) -> Option<u64> {
@@ -82,19 +84,24 @@ pub(crate) fn ligne_interrompue() -> bool { ARRET.load(Ordering::Acquire) && sur
 
 /// Un programme au milieu d'une ligne (`cd x ; make`, `ls | sort`) : sa sortie
 /// rejoint celle de la ligne, `entree` est ce que l'etage d'avant a ecrit.
-pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<String>) -> Result<i32, String> {
+pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<Vec<u8>>) -> Result<i32, String> {
     if crate::users::session().uid() != 0 {
         return Err(String::from("seul root lance un programme depuis cette fenêtre"));
     }
     let mut c = Commande::lance(args, cwd, entree.is_some())?;
     if let Some(e) = entree { c.dit(&e); }
     c.ecrivain = None; // fin de l'entree
+    let transmet = crate::shell::transmet();
     let (mut reste, mut total) = (Vec::new(), 0usize);
     let code = loop {
         if ARRET.load(Ordering::Acquire) { break 130 }
         let (octets, code) = c.releve();
         let recu = !octets.is_empty();
-        if total < SORTIE_MAX {
+        if transmet {
+            total += octets.len();
+            if total > TRANSMIS_MAX { crate::shell::deborde(); break 1 }
+            crate::drivers::vga::capture_octets(&octets);
+        } else if total < SORTIE_MAX {
             reste.extend_from_slice(&octets);
             total += octets.len();
             // Par lignes entieres : un caractere n'est jamais coupe en deux.
@@ -152,9 +159,9 @@ impl Commande {
     }
 
     /// Ecrit sur l'entree du programme.
-    pub(crate) fn dit(&self, texte: &str) -> bool {
+    pub(crate) fn dit(&self, octets: &[u8]) -> bool {
         let Some(FdKind::Pipe(tube, _)) = self.ecrivain.as_ref().map(|e| &e.kind) else { return false };
-        tube.lock().buffer.extend_from_slice(texte.as_bytes());
+        tube.lock().buffer.extend_from_slice(octets);
         fd::notifie_cle(fd::cle_de(tube));
         task::code_de_sortie(self.pid).is_none()
     }

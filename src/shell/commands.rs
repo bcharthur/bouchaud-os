@@ -640,14 +640,20 @@ pub fn touch(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     0
 }
 
+/// Des octets pour l'etage suivant, un fichier ou l'ecran. Le saut de ligne qui
+/// manque a la `fin` n'est ajoute que pour qui regarde : un fichier copie par
+/// `cat a > b` doit rester le meme.
+fn montre(octets: &[u8], fin: bool) {
+    if crate::shell::transmet() { vga::capture_octets(octets); return; }
+    let saut = if fin && octets.last() != Some(&b'\n') { "\n" } else { "" };
+    print!("{}{}", String::from_utf8_lossy(octets), saut);
+}
+
 pub fn cat(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     if argc < 2 {
         // Sans argument : recopie l'entree standard (utile dans un pipe).
-        if let Some(s) = crate::shell::take_stdin() {
-            print!("{}", s);
-            if !s.ends_with('\n') {
-                println!("");
-            }
+        if let Some(o) = crate::shell::take_stdin_octets() {
+            montre(&o, true);
             return 0;
         }
         println!("usage: cat <file>");
@@ -688,7 +694,6 @@ pub fn cat(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     let taille = crate::fs::backing::logical_len(idx);
     let mut position = 0usize;
     let mut tranche = alloc::vec![0u8; 64 * 1024];
-    let mut dernier = b'\n';
     while position < taille {
         let voulu = core::cmp::min(tranche.len(), taille - position);
         let lus = crate::fs::backing::read_at(idx, position, &mut tranche[..voulu]);
@@ -696,15 +701,13 @@ pub fn cat(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
             println!("cat: lecture interrompue a l'octet {}", position);
             return 1;
         }
-        dernier = tranche[lus - 1];
         position += lus;
         // Comme la branche de l'entree standard : un saut de ligne seulement si
         // le fichier n'en finit pas deja par un (le banc Unix voyait une ligne
         // vide de trop apres chaque fichier texte). Et dans la MEME ecriture que
         // la derniere tranche : une trace du noyau emise entre les deux se
         // collait a la fin de la ligne (banc persistance, `[PERF-RIP-RESUME]`).
-        let fin = if position >= taille && dernier != b'\n' { "\n" } else { "" };
-        print!("{}{}", String::from_utf8_lossy(&tranche[..lus]), fin);
+        montre(&tranche[..lus], position >= taille);
     }
     0
 }
@@ -1188,7 +1191,7 @@ pub fn chown(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 
 /// Ecrit `data` dans le fichier `path` (cree si besoin), en mode ecriture ou
 /// ajout. Utilise par les redirections `>` et `>>` du shell.
-pub fn redirect(path: &str, data: &str, append: bool, cwd: usize) -> i32 {
+pub fn redirect(path: &str, data: &[u8], append: bool, cwd: usize) -> i32 {
     if path.is_empty() {
         println!("redirection: fichier cible manquant");
         return 1;
@@ -1229,10 +1232,9 @@ pub fn redirect(path: &str, data: &str, append: bool, cwd: usize) -> i32 {
         println!("redirection: permission denied");
         return 1;
     }
-    if append {
-        fs.append_node(idx, data);
-    } else {
-        fs.write_node(idx, data);
+    if !(if append { fs.append_node_bytes(idx, data) } else { fs.write_node_bytes(idx, data) }) {
+        println!("redirection: ce fichier ne peut pas recevoir cela");
+        return 1;
     }
     0
 }
@@ -1814,7 +1816,7 @@ pub fn sync_persistant() -> i32 {
 /// par des tubes depuis le fil de commande du Terminal.
 fn execute(chemin: &str, args: &[String], cwd: usize) -> Result<i32, String> {
     use crate::gui::apps::terminal_exec;
-    if terminal_exec::sur_son_fil() { return terminal_exec::execute(args, cwd, crate::shell::take_stdin()) }
+    if terminal_exec::sur_son_fil() { return terminal_exec::execute(args, cwd, crate::shell::take_stdin_octets()) }
     crate::kernel::exec::exec(chemin, args, &crate::kernel::exec::shell_environment(), cwd)
 }
 

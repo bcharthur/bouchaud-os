@@ -303,6 +303,8 @@ enum Genre : uint16_t {
     OuvreDocument = 15,
     IlotsBureau = 16, // uniquement depuis la barre
     EffaceDonnees = 17,
+    Previent = 18,
+    Telecharge = 19,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

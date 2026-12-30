@@ -280,11 +280,11 @@ impl Terminal {
         self.lignes.push(Ligne { genre: Genre::Action(Etat::EnCours), texte: "Assistant".to_string(),
             detail: "Le modèle qui tourne sur cette machine".to_string() });
         let question = format!("{}\n", question.replace(['\n', '\r'], " "));
-        if !self.assistant.as_ref().is_some_and(|a| a.dit(&question)) {
+        if !self.assistant.as_ref().is_some_and(|a| a.dit(question.as_bytes())) {
             self.assistant = None;
             let args = [ASSISTANT.to_string(), "--terminal".to_string()];
             match Commande::lance(&args, self.cwd, true) {
-                Ok(c) => { c.dit(&question); self.assistant = Some(c); }
+                Ok(c) => { c.dit(question.as_bytes()); self.assistant = Some(c); }
                 Err(e) => {
                     self.pousse(Genre::Erreur, &format!("L'Assistant n'est pas disponible : {}", e));
                     self.pousse(Genre::Note, "Je réponds sans lui aux questions sur cette machine. Tapez / pour voir ce que je sais faire.");

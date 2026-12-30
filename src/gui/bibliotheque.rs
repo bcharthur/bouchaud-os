@@ -47,6 +47,12 @@ fn lit(chemin: &str) -> Option<Vec<u8>> {
     crate::fs::backing::contenu(noeud)
 }
 
+/// Une application s'ouvre avant que la liste ait ete lue : le dock et les avis
+/// ont deja besoin de son icone.
+pub fn connait(exec: &str) {
+    if exec.ends_with(NATIVE) && !liste().iter().any(|a| a.exec == exec) { rafraichit(); }
+}
+
 /// Relit l'etat et les manifestes ; appelee a l'ouverture du lanceur.
 pub fn rafraichit() {
     let mut v: Vec<Installee> = Vec::new();
@@ -77,10 +83,8 @@ pub fn rafraichit() {
     unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
 }
 
-/// BOUCHAUD_API_NATIVE_V1 : chaque `Applications/NOM.bo` qui porte un manifeste.
-/// Le nom montre est celui du FICHIER, celui sous lequel le noyau la connait :
-/// une application ne choisit pas de s'appeler comme une autre.
-fn natives(v: &mut Vec<Installee>) {
+/// Chaque `Applications/NOM.bo`, son noeud et son chemin.
+fn fichiers_natifs() -> Vec<(usize, String)> {
     let mut trouvees: Vec<(usize, String)> = Vec::new();
     {
         let fs = crate::fs::ramfs::fs();
@@ -93,7 +97,24 @@ fn natives(v: &mut Vec<Installee>) {
             }
         }
     }
-    for (n, exec) in trouvees {
+    trouvees
+}
+
+/// Le chemin de l'application native de ce nom, accents et majuscules a part.
+pub fn native(nom: &str) -> Option<String> {
+    use bouchaud_agent_core::arguments::sans_accent;
+    let voulu = sans_accent(nom.trim());
+    fichiers_natifs().into_iter().map(|(_, c)| c).find(|c| sans_accent(nom_natif(c)) == voulu)
+}
+
+/// Leurs noms, pour qui en cherche une.
+pub fn noms_natifs() -> Vec<String> { fichiers_natifs().iter().map(|(_, c)| String::from(nom_natif(c))).collect() }
+
+/// BOUCHAUD_API_NATIVE_V1 : celles qui portent un manifeste. Le nom montre est
+/// celui du FICHIER, celui sous lequel le noyau la connait : une application ne
+/// choisit pas de s'appeler comme une autre.
+fn natives(v: &mut Vec<Installee>) {
+    for (n, exec) in fichiers_natifs() {
         if v.len() >= MAX { return; }
         // Trop recente pour ce systeme : montree, et le clic dira pourquoi.
         if matches!(crate::kernel::exec::manifeste(n), Ok(None)) { continue; }

@@ -273,6 +273,9 @@ enum Genre : u16 {
     OuvreDocument = 15,
     IlotsBureau = 16, // uniquement depuis la barre
     EffaceDonnees = 17,
+    Previent = 18,
+    /// Un fichier est enregistre. Charge : son chemin. Le bureau l'annonce.
+    Telecharge = 19,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -2327,9 +2330,9 @@ inline BouchaudDegat::Rect boite_telechargements()
 inline ByteString etat_de_telechargement(State::Telechargement const& t)
 {
     if (t.etat == 1)
-        return "termine";
+        return "terminé";
     if (t.etat == 2)
-        return "echec";
+        return "échec";
     if (t.total_connu && t.total > 0) {
         auto const pourcent = static_cast<u64>((t.recus * 100) / t.total);
         return ByteString::formatted("{} %", min(pourcent, static_cast<u64>(100)));
@@ -3723,8 +3726,11 @@ inline void observe_telechargement(u64 identifiant, ByteString const& nom, u64 r
     t->total_connu = total_connu;
     t->etat = etat;
     s.telechargements_tics = telechargements_duree_tics;
-    if (etat != etat_precedent && etat == 1)
+    if (etat != etat_precedent && etat == 1) {
         outln("[LB:DOWNLOAD] fin id={} nom={} octets={}", identifiant, t->nom, recus);
+        auto const chemin = ByteString::formatted("{}/{}", dossier_de_telechargement(), t->nom);
+        send_message(Genre::Telecharge, reinterpret_cast<u8 const*>(chemin.characters()), chemin.length());
+    }
     if (etat != etat_precedent && etat == 2)
         warnln("[LB:DOWNLOAD] echec id={} nom={}", identifiant, t->nom);
 }

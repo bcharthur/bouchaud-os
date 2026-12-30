@@ -13,6 +13,7 @@ use crate::kernel::native::sync::SleepMutex;
 pub fn texte() -> Vec<u8> {
     let mut t = String::with_capacity(4096);
     systeme(&mut t);
+    t.push_str(&crate::kernel::diagnostic::lignes());
     reseau(&mut t);
     son_et_ecran(&mut t);
     radio(&mut t);

@@ -70,6 +70,9 @@ pub struct Client {
     pub taille_accordee: Option<(u32, u32)>,
     /// Le client demande (vrai) ou rend (faux) l'ecran entier.
     pub plein_ecran_demande: Option<bool>,
+    /// Ce que l'application veut dire a la personne (`Genre::Previent`).
+    pub avis: Vec<String>,
+    cadence_avis: crate::gui::atelier::notification::Cadence,
     /// Ou la barre a pose ses ilots, brut : seul `gui::smooth` le lit.
     pub ilots: Option<Vec<u8>>,
     /// Le programme lance, tel que le bureau l'a demande : c'est lui, pas le
@@ -468,6 +471,8 @@ impl Client {
             generation_presse_papiers: 0,
             taille_demandee: None,
             plein_ecran_demande: None,
+            avis: Vec::new(),
+            cadence_avis: Default::default(),
             ilots: None,
             taille_accordee: None,
             onglets: false,
@@ -1001,10 +1006,12 @@ impl Client {
                 false
             }
             Genre::OuvreApplication => {
-                use crate::gui::window_manager::{CHEMIN_ASSISTANT, CHEMIN_FICHIERS};
+                use crate::gui::window_manager::{CHEMIN_ASSISTANT, CHEMIN_FICHIERS, CHEMIN_REGLAGES};
                 let nom = core::str::from_utf8(charge).unwrap_or_default();
                 // Fichiers n'ouvre que Logiciels, pour un programme telecharge.
-                let permis = self.image == CHEMIN_ASSISTANT || (self.image == CHEMIN_FICHIERS && nom == "Logiciels");
+                let permis = self.image == CHEMIN_ASSISTANT || (self.image == CHEMIN_FICHIERS && nom == "Logiciels")
+                    // Ce qui regle un constat (`agent-core`, `diagnostic::remede`).
+                    || (self.image == CHEMIN_REGLAGES && ["Tâches", "Stockage", "Permissions"].contains(&nom));
                 let acceptee = self.a_le_focus && permis && crate::gui::recherche::demande_application(nom);
                 crate::serial_println!("BOUCHAUD_ASSISTANT_OUVRE acceptee={}", acceptee as u8);
                 false
@@ -1018,6 +1025,32 @@ impl Client {
                     Some(c) if c.ends_with(crate::gui::bibliotheque::NATIVE) => crate::gui::apps::demande_native(crate::fs::dossiers::suit(c)),
                     Some(c) => crate::gui::apps::demande_notes(c),
                     None => {}
+                }
+                false
+            }
+            Genre::Previent => {
+                use crate::gui::{atelier::notification::phrase, bibliotheque::NATIVE};
+                // Une application POSIX choisit son titre : elle signerait ce qu'elle veut.
+                let signee = self.image.ends_with(NATIVE) || self.image.starts_with("/bin/");
+                let texte = phrase(charge);
+                let suite = if !signee { "sans_nom" } else if texte.is_none() { "vide" } else if self.a_le_focus { "devant" }
+                    else if self.image.ends_with(NATIVE) && crate::kernel::security::autorisations::muette(&self.image) { "muette" }
+                    else if !self.cadence_avis.accepte(crate::kernel::timer::monotonic_ms()) { "trop" } else { "ok" };
+                crate::serial_println!("BOUCHAUD_AVIS pid={} suite={}", self.pid, suite);
+                if suite == "ok" { self.avis.extend(texte); }
+                false
+            }
+            Genre::Telecharge => {
+                use crate::gui::{bibliotheque::NATIVE, notifications::{pose, Cible, Icone}};
+                let chemin = core::str::from_utf8(charge).ok().filter(|_| self.image == CHEMIN_NAVIGATEUR)
+                    .and_then(|c| crate::fs::vfs_chemins::normalise_absolu(c).ok()).map(crate::fs::dossiers::suit)
+                    .filter(|c| crate::fs::ramfs::fs().resolve(c, 0).is_some());
+                crate::serial_println!("BOUCHAUD_TELECHARGE accepte={}", chemin.is_some() as u8);
+                if let Some(c) = chemin {
+                    let (dossier, nom) = c.rsplit_once('/').unwrap_or(("", &c));
+                    let (dit, cible) = if c.ends_with(NATIVE) { ("Téléchargé. Cliquez pour l'installer.", Cible::Installation(c.clone())) }
+                        else { ("Téléchargé. Cliquez pour ouvrir son dossier.", Cible::Dossier(dossier.into())) };
+                    pose(Icone::Fichier, nom, dit, cible);
                 }
                 false
             }

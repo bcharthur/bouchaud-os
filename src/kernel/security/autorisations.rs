@@ -324,10 +324,30 @@ pub fn action(charge_utile: &[u8]) -> bool {
     let application = u16::from_le_bytes([*a, *b]);
     if (*p, *permise) == (SES_DONNEES, 0) { return retire(application, false); }
     if (*p, *permise) == (ELLE_MEME, 0) { return retire(application, true); }
+    if *p == SES_AVIS { return avis(application, *permise == 1); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
     decide(application, permission, *permise == 1);
     true
+}
+
+/// Dans `action`, a la place d'une permission : ses avis, montres ou non.
+const SES_AVIS: u8 = 0xFD;
+
+fn avis(application: u16, montres: bool) -> bool {
+    if nom_installee(application).is_none() { return false; }
+    charge();
+    if REGISTRE.lock().rend_muette(application, !montres) { enregistre(); }
+    crate::serial_println!("BOUCHAUD_AVIS_REGLES application={} montres={}", application, montres as u8);
+    change();
+    true
+}
+
+/// La personne a fait taire l'application que cette image lance.
+pub fn muette(image: &str) -> bool {
+    charge();
+    let application = numero_ailleurs(image);
+    REGISTRE.lock().muette(application)
 }
 
 // --- Les donnees d'une application -------------------------------------------------

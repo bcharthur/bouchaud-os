@@ -60,15 +60,15 @@ pub fn prends_demande() -> Option<Entree> {
     crate::gui::window::MENU.get(rang).map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
 }
 
-static A_FERMER: crate::kernel::sync::SpinLock<Option<&'static str>> = crate::kernel::sync::SpinLock::new(None);
+static A_FERMER: crate::kernel::sync::SpinLock<Option<String>> = crate::kernel::sync::SpinLock::new(None);
 
-/// Fermer l'application de ce nom, demande au clavier.
-pub fn demande_fermeture(nom: &'static str) {
-    *A_FERMER.lock() = Some(nom);
+/// Fermer l'application de ce nom, ou de ce programme, demande au clavier.
+pub fn demande_fermeture(nom: &str) {
+    *A_FERMER.lock() = Some(String::from(nom));
     crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
 }
 
-pub fn prends_fermeture() -> Option<&'static str> { A_FERMER.lock().take() }
+pub fn prends_fermeture() -> Option<String> { A_FERMER.lock().take() }
 
 /// Prepare l'index a l'ouverture : il decrit les fichiers de cet instant.
 pub fn ouvre() {

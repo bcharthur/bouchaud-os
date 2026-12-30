@@ -104,7 +104,7 @@ fn save(path: &str, lines: &[String], cwd: usize) {
         if i > 0 { content.push('\n'); }
         content.push_str(l);
     }
-    commands::redirect(path, &content, false, cwd);
+    commands::redirect(path, content.as_bytes(), false, cwd);
 }
 
 fn render(path: &str, lines: &[String], cy: usize, cx: usize, top: usize, dirty: bool) {

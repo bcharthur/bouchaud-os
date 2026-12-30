@@ -693,6 +693,12 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
         Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
         Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
+        Cible::Installation(chemin) => { ouvre_native(wins, home, degats, &chemin); }
+        // Fermee depuis : il n'y a plus rien a ramener.
+        Cible::Fenetre(id) => if let Some(i) = wins.iter().position(|w| w.id.get() == id) {
+            crate::serial_println!("BOUCHAUD_AVIS_OUVERT titre={}", wins[i].title);
+            ramene(wins, degats, i);
+        },
         Cible::Application { chemin, titre, zone } => {
             if chemin.ends_with(crate::gui::bibliotheque::NATIVE) { ouvre_native(wins, home, degats, &chemin); }
             else { lance_application_zone(wins, home, degats, &chemin, &titre, zone); }
@@ -1098,7 +1104,7 @@ fn boucle() {
         if let Some(nom) = crate::gui::recherche::prends_fermeture() {
             // Le titre de Nautile est celui de sa page : son programme le designe.
             let trouve = wins.iter().rposition(|w| w.title == nom
-                || (nom == window::TITRE_NAVIGATEUR && w.app.client().is_some_and(|c| c.image == crate::gui::client::CHEMIN_NAVIGATEUR)));
+                || w.app.client().is_some_and(|c| c.image == nom || (nom == window::TITRE_NAVIGATEUR && c.image == crate::gui::client::CHEMIN_NAVIGATEUR)));
             if let Some(i) = trouve {
                 ferme_fenetre(&mut wins, i, &mut degats);
                 sale = true;
@@ -1479,14 +1485,16 @@ fn boucle() {
             if flux && !flux_brdp { crate::gui::composition::vue_due(); }
             flux_brdp = flux;
             tire_curseur(mxu as i32, myu as i32, boutons & 1 != 0, centre_ouvert, &mut curseur_tenu, &mut degats);
+            // Une bulle ou une question garde son clic : ni les widgets ni la barre, dessous, ne le voient.
+            let decouvert = !menu_open && !centre_ouvert && !crate::gui::question::visible()
+                && !appui_notification && !crate::gui::notifications::sous(mx, my);
             if let Some(client) = widgets_visuels.as_mut() {
                 let (x, y) = (mxu as i32, myu as i32);
-                let nu = !menu_open && !centre_ouvert && !crate::gui::question::visible()
-                    && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+                let nu = decouvert && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
                 let (wx, wy, _, _) = widgets::widget_rect();
                 crate::gui::visuels_widgets::pointeur(client, x - wx as i32, y - wy as i32, boutons, nu);
             }
-            smooth.pointeur(mxu as i32, myu as i32, boutons, !menu_open && !centre_ouvert && !crate::gui::question::visible());
+            smooth.pointeur(mxu as i32, myu as i32, boutons, decouvert);
             // Clic droit sur une application de la barre : le menu de sa fenetre.
             if boutons & 2 != 0 && derniers_boutons & 2 == 0 && crate::gui::smooth::prete() && !menu_open && !centre_ouvert {
                 use crate::gui::atelier::dock::Cible;
@@ -3382,6 +3390,16 @@ fn accorde_taille(w: &mut Win) -> bool {
 
 /// BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : une video, un jeu. Le `Configure` qui suit
 /// part du chemin commun, avec la nouvelle zone utile.
+/// BOUCHAUD_AVIS_V1 : une application previent. Le nom est celui que le systeme
+/// lui connait, pas celui qu'elle se donne.
+fn transmet_avis(w: &mut Win) {
+    use crate::gui::{bibliotheque, notifications::{pose, Cible, Icone}};
+    let Some((avis, image)) = w.app.client_mut().filter(|c| !c.avis.is_empty())
+        .map(|c| (core::mem::take(&mut c.avis), c.image.clone())) else { return };
+    let nom = if image.ends_with(bibliotheque::NATIVE) { bibliotheque::nom_natif(&image) } else { &w.window.title };
+    for dit in &avis { pose(Icone::Application(image.clone()), nom, dit, Cible::Fenetre(w.id.get())); }
+}
+
 fn accorde_plein_ecran(w: &mut Win) -> bool {
     let Some(actif) = w.app.client_mut().and_then(|c| c.plein_ecran_demande.take()) else { return false };
     if !actif { return w.window.quitte_plein_ecran(); }
@@ -3409,6 +3427,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     // la fenetre qui est lue, pas l'intention de celui qui l'a bougee.
     let focus = crate::gui::widgets::indice_focus(wins);
     for (index, w) in wins.iter_mut().enumerate() {
+        transmet_avis(w);
         if accorde_plein_ecran(w) | accorde_taille(w) {
             // L'ancien cadre, le neuf et leurs ombres.
             degats.tout();
@@ -3873,13 +3892,18 @@ fn lance_fichiers(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, dossier:
 /// La fenetre de l'application `image`, si elle est ouverte, passe devant.
 fn remonte_application(wins: &mut Vec<Win>, degats: &mut Degats, image: &str) -> bool {
     let Some(i) = wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == image)) else { return false };
+    ramene(wins, degats, i);
+    true
+}
+
+/// La fenetre `i` passe devant, rouverte si elle etait rangee.
+fn ramene(wins: &mut Vec<Win>, degats: &mut Degats, i: usize) {
     if wins[i].min {
         let id = wins[i].id;
         route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
     }
     remonte_fenetre(wins, i);
     degats.tout();
-    true
 }
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
@@ -4127,6 +4151,7 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
         (fb::width() as i32 - w) / 2, BAR_H as i32 + 8,
         w, h, crate::gui::windowing::WindowFlags::STANDARD,
         App::Application { client: alloc::boxed::Box::new(client) });
+    crate::gui::bibliotheque::connait(chemin);
     clamp_win(&mut win);
     ouvre_fenetre(wins, win, degats);
     if let Some(last) = wins.last_mut() {
