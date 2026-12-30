@@ -150,6 +150,17 @@ fn lit(choix: &mut Choix) {
     }).collect()));
 }
 
+/// Regarde ce que le disque a deja sous le nom ecrit. Rend vrai si cela change.
+fn vise(choix: &mut Choix) -> bool {
+    if !choix.enregistre { return false; }
+    let pris = g::nom_donne(choix.saisie.texte()).and_then(|nom| {
+        let fs = crate::fs::ramfs::fs();
+        let dossier = crate::kernel::native::stockage::sans_lien(&fs, choix.racine(), &choix.dossier())?;
+        fs.find_child(dossier, nom).map(|n| fs.nodes[n].kind != NodeKind::File)
+    });
+    core::mem::replace(&mut choix.pris, pris) != pris
+}
+
 fn publie(v: &Vue) {
     let c = cadre();
     let (o, a) = (g::valider(c), g::annuler(c));
@@ -182,6 +193,7 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
     let mut choix = Choix::neuf(genre == Genre::Enregistrer, &propose, core::array::from_fn(|i|
         crate::fs::dossiers::SOUS_DOSSIERS.get(i).map_or(String::from("/media"), |nom| crate::fs::dossiers::sous_dossier(nom))));
     lit(&mut choix);
+    vise(&mut choix);
     publie(vue.insert(Vue { jeton, genre, application, choix, depuis: maintenant }));
     GRANDE.store(true, Ordering::Relaxed);
     (true, Some(maintenant + ABANDON_MS / 3))
@@ -192,9 +204,10 @@ fn applique(effet: Effet) -> bool {
     let Some(v) = vue().as_mut() else { return false };
     let issue = match effet {
         Effet::Rien => return false,
-        Effet::Peindre => return true,
+        Effet::Peindre => { vise(&mut v.choix); return true; }
         Effet::Lire => {
             lit(&mut v.choix);
+            vise(&mut v.choix);
             publie(v);
             return true;
         }
@@ -203,11 +216,13 @@ fn applique(effet: Effet) -> bool {
             None
         }
         Effet::Valider => {
+            // Apparu depuis : la personne le voit d'abord.
+            if vise(&mut v.choix) { return true; }
             let Some(nom) = v.choix.retenu().map(String::from) else { return false };
             Some(Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom })
         }
     };
-    crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={}", v.genre, issue.is_some() as u8);
+    crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={} remplace={}", v.genre, issue.is_some() as u8, v.choix.remplacera() as u8);
     if let Some(d) = DEMANDE.lock().as_mut().filter(|d| d.jeton == v.jeton) { d.issue = Some(issue); }
     *vue() = None;
     true

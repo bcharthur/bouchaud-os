@@ -75,6 +75,9 @@ pub struct Choix {
     pub defil: usize,
     pub saisie: Saisie,
     pub survol: Option<Cible>,
+    /// Ce que le DISQUE a deja sous le nom ecrit ; vrai : autre chose qu'un
+    /// fichier. La liste montree est bornee, elle ne peut pas en repondre.
+    pub pris: Option<bool>,
     dernier: Option<(usize, u64)>,
     /// La personne a deja fait un geste ici.
     touche: bool,
@@ -91,7 +94,7 @@ impl Choix {
     pub fn neuf(enregistre: bool, propose: &str, racines: [String; 4]) -> Choix {
         Choix {
             enregistre, racines, lieu: 0, sous: Vec::new(), elements: Vec::new(), present: false, choisi: None, defil: 0,
-            saisie: Saisie::neuve(propose), survol: None, dernier: None, touche: false,
+            saisie: Saisie::neuve(propose), survol: None, pris: None, dernier: None, touche: false,
         }
     }
 
@@ -118,14 +121,13 @@ impl Choix {
     pub fn retenu(&self) -> Option<&str> {
         if self.enregistre {
             let nom = nom_donne(self.saisie.texte())?;
-            let pris = self.elements.iter().any(|e| e.dossier && e.nom == nom);
-            return (self.accueille() && !pris).then_some(nom);
+            return (self.accueille() && self.pris != Some(true)).then_some(nom);
         }
         self.elements.get(self.choisi?).filter(|e| !e.dossier).map(|e| e.nom.as_str())
     }
 
     pub fn remplacera(&self) -> bool {
-        self.enregistre && self.retenu().is_some_and(|nom| self.elements.iter().any(|e| e.nom == nom))
+        self.enregistre && self.retenu().is_some() && self.pris.is_some()
     }
 
     // --- Geometrie ---------------------------------------------------------------

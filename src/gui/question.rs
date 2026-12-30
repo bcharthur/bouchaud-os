@@ -95,7 +95,8 @@ pub fn touche(e: &KeyEvent, maintenant: u64) -> Option<bool> {
     drop(avalees);
     use crate::gui::atelier::choix::Touche;
     let t = match e.logique {
-        Key::Char(27) => Touche::Echap,
+        // Echap n'a pas de touche logique a elle.
+        Key::Other if e.scancode == 0x01 && !e.etendue => Touche::Echap,
         Key::Enter => Touche::Entree,
         Key::Up => Touche::Haut,
         Key::Down => Touche::Bas,
