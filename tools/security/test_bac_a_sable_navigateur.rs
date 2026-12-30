@@ -629,14 +629,16 @@ fn le_profil_persistant_n_ouvre_rien_d_autre() {
 fn les_identifiants_et_le_systeme_sont_nommes() {
     for path in ["/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
         "/home/atelier/.config/gh/hosts.yml", "/home/atelier/x/gh/hosts.yml", "/persist/home/root/.git-credentials",
-        "/persist/.bouchaud/wifi", "/home/atelier/.donnees/Carnet.bo/lignes", "/persist/.donnees/Autre/a", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",
+        "/persist/.bouchaud/wifi", "/home/atelier/.donnees/Carnet.bo/lignes", "/persist/.donnees/Autre/a", "/persist/.donnees",
+        "/home/atelier/.avant", "/home/atelier/.avant/Carnet.bo/donnees/lignes", "/persist/.avant/Carnet.bo/programme", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",
         "/tmp/.X11-unix/X64", "/tmp/xfb/64/Xvfb_screen0", "/tmp/xfb/99.verrou", "/tmp/xfb/99999999999", "/home/atelier/.ash_history",
         "/home/atelier/.ssh", "/home/autre/.ssh/known_hosts", "/home/atelier/.cargo/credentials.toml"] {
         assert!(chemins::secret(path), "{path}");
     }
     for path in ["/home/atelier", "/home/atelier/.config", "/home/atelier/.config/putty/x", "/home/atelier/.wine/system.reg",
         "/tmp/.X11-unix/X0", "/tmp/xfb/63/Xvfb_screen0", "/tmp/xfb", "/tmp/.X11-unix", "/tmp/xfb/rustrover.verrou",
-        "/home/atelier/bouchaud-os/.git/config", "/persist", "/persist/Downloads/a.zip", "/etc/resolv.conf", "/tmp/x.ssh"] {
+        "/home/atelier/bouchaud-os/.git/config", "/persist", "/persist/Downloads/a.zip", "/etc/resolv.conf", "/tmp/x.ssh",
+        "/home/atelier/.avantage", "/persist/.donnees-x/a", "/tmp/.avant/a"] {
         assert!(!chemins::secret(path), "{path}");
     }
     for path in ["/home/atelier/bouchaud-os/build.rs", "/home/atelier/a/.git/hooks/pre-commit", "/home/atelier/a/.cargo/config.toml",
