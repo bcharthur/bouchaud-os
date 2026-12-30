@@ -135,7 +135,7 @@ Aucune version stable n'est publiée à ce jour : [ce qui reste à prouver](docs
 
 ## En savoir plus
 
-[Architecture](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Mises à jour](docs/current/UPDATE_RECOVERY.md) · [Développer sur le Trigkey](docs/current/AUTO_DEVELOPPEMENT.md) · [Index de la documentation](docs/current/README.md) · [Contribuer](CONTRIBUTING.md) · [Méthode de travail, pour une IA](BOUCHAUD_AI_CONTEXT.md)
+[Architecture](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Écrire une application](docs/current/ECRIRE_UNE_APPLICATION.md) · [Mises à jour](docs/current/UPDATE_RECOVERY.md) · [Développer sur le Trigkey](docs/current/AUTO_DEVELOPPEMENT.md) · [Index de la documentation](docs/current/README.md) · [Contribuer](CONTRIBUTING.md) · [Méthode de travail, pour une IA](BOUCHAUD_AI_CONTEXT.md)
 
 ## Licences et attributions
 
