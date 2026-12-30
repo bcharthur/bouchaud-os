@@ -115,13 +115,13 @@ def publique_pq_de(cle_pem: Path) -> bytes:
     return r.stdout[len(SPKI_MLDSA65):]
 
 
-def signe_pq(cle_pem: Path, donnees: bytes) -> bytes:
-    """ML-DSA-65, dans le contexte que le noyau exige (manifeste.rs, CONTEXTE). Relue."""
+def signe_pq(cle_pem: Path, donnees: bytes, contexte: str = "bouchaud-systeme") -> bytes:
+    """ML-DSA-65, dans le contexte que le noyau exige (CONTEXTE de `manifeste.rs`, de `editeur.rs`). Relue."""
     publique_pq_de(cle_pem)
     with tempfile.TemporaryDirectory() as d:
         m, s = Path(d, "m"), Path(d, "s")
         m.write_bytes(donnees)
-        commun = ["-inkey", str(cle_pem), "-in", str(m), "-pkeyopt", "context-string:bouchaud-systeme"]
+        commun = ["-inkey", str(cle_pem), "-in", str(m), "-pkeyopt", f"context-string:{contexte}"]
         for sens in (["-sign", "-out", str(s)], ["-verify", "-sigfile", str(s)]):
             if subprocess.run(["openssl", "pkeyutl", sens[0], "-rawin", *commun, *sens[1:]], capture_output=True).returncode != 0:
                 raise Refus("signature_post_quantique_impossible")

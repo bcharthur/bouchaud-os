@@ -142,6 +142,9 @@ pub enum Editeur {
     Systeme,
     /// Signee : la cle publique de son editeur. Une mise a jour garde la meme.
     Cle([u8; 32]),
+    /// BOUCHAUD_EDITEUR_PQ_V1 : signee deux fois ; la meme cle, et l'empreinte de
+    /// sa cle ML-DSA-65, qu'un ordinateur quantique ne sait pas imiter.
+    Double([u8; 32], [u8; 32]),
     /// Non signee : l'empreinte du fichier. La moindre modification en fait une autre.
     Empreinte([u8; 32]),
 }
@@ -151,7 +154,7 @@ impl Editeur {
     pub fn montre(&self) -> String {
         match self {
             Editeur::Systeme => "du système".into(),
-            Editeur::Cle(o) => format!("signée {:02x}{:02x}", o[0], o[1]),
+            Editeur::Cle(o) | Editeur::Double(o, _) => format!("signée {:02x}{:02x}", o[0], o[1]),
             Editeur::Empreinte(_) => "non signée".into(),
         }
     }
@@ -159,17 +162,32 @@ impl Editeur {
         let (genre, o) = match self {
             Editeur::Systeme => return "systeme".into(),
             Editeur::Cle(o) => ("cle", o),
+            Editeur::Double(o, _) => ("double", o),
             Editeur::Empreinte(o) => ("empreinte", o),
         };
         let mut t = format!("{genre}:");
-        for b in o { t.push_str(&format!("{b:02x}")); }
+        let seconde: &[u8] = if let Editeur::Double(_, q) = self { q } else { &[] };
+        for b in o.iter().chain(seconde) { t.push_str(&format!("{b:02x}")); }
         t
     }
     fn lit(t: &str) -> Option<Editeur> {
         if t == "systeme" { return Some(Editeur::Systeme); }
         let (genre, hexa) = t.split_once(':')?;
+        if genre == "double" {
+            return Some(Editeur::Double(octets_lus(hexa.get(..64)?)?, octets_lus(hexa.get(64..)?)?));
+        }
         let o = octets_lus(hexa)?;
         match genre { "cle" => Some(Editeur::Cle(o)), "empreinte" => Some(Editeur::Empreinte(o)), _ => None }
+    }
+
+    fn cle(&self) -> Option<&[u8; 32]> {
+        match self { Editeur::Cle(c) | Editeur::Double(c, _) => Some(c), _ => None }
+    }
+
+    /// Le meme editeur que `ancien`, qui signe maintenant deux fois. Jamais
+    /// l'inverse : une signature de moins ne prouve plus la meme chose.
+    pub fn renforce(&self, ancien: &Editeur) -> bool {
+        matches!((ancien, self), (Editeur::Cle(a), Editeur::Double(c, _)) if a == c)
     }
 }
 
@@ -208,14 +226,15 @@ impl Retirees {
 
     pub fn nombre(&self) -> usize { self.0.len() }
 
-    pub fn retiree(&self, e: &Editeur) -> bool { matches!(e, Editeur::Cle(c) if self.0.iter().any(|(a, _)| a == c)) }
+    pub fn retiree(&self, e: &Editeur) -> bool { e.cle().is_some_and(|c| self.0.iter().any(|(a, _)| a == c)) }
 
     /// L'editeur en a-t-il une autre ? Sinon, rien de lui ne s'installera plus.
-    pub fn remplacee(&self, e: &Editeur) -> bool { matches!(e, Editeur::Cle(c) if self.0.iter().any(|(a, s)| a == c && s.is_some())) }
+    pub fn remplacee(&self, e: &Editeur) -> bool { e.cle().is_some_and(|c| self.0.iter().any(|(a, s)| a == c && s.is_some())) }
 
     /// `nouveau` est-il le meme editeur que `ancien`, sous sa cle d'aujourd'hui ?
     pub fn succede(&self, ancien: &Editeur, nouveau: &Editeur) -> bool {
-        let (Editeur::Cle(ancienne), Editeur::Cle(nouvelle)) = (ancien, nouveau) else { return false };
+        let (Some(ancienne), Some(nouvelle)) = (ancien.cle(), nouveau.cle()) else { return false };
+        if matches!((ancien, nouveau), (Editeur::Double(..), Editeur::Cle(_))) { return false; }
         let mut c = *ancienne;
         // Une boucle dans la liste s'arrete a sa longueur.
         for _ in 0..self.0.len() {

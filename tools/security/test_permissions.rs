@@ -331,3 +331,28 @@ fn changer_de_cle_garde_reponses_et_donnees() {
 fn la_liste_livree_se_lit_entierement() {
     assert_eq!(Retirees::lit(include_str!("../../system/editeurs-retires")).1, 0);
 }
+
+/// BOUCHAUD_EDITEUR_PQ_V1 : d'une signature a deux, oui ; de deux a une, jamais.
+#[test]
+fn une_seconde_signature_ne_se_perd_pas() {
+    let (une, deux) = (Editeur::Cle([1; 32]), Editeur::Double([1; 32], [9; 32]));
+    assert!(deux.renforce(&une) && !une.renforce(&deux) && !deux.renforce(&deux));
+    assert!(!Editeur::Double([2; 32], [9; 32]).renforce(&une), "la cle Ed25519 reste la meme");
+    assert!(!Editeur::Double([1; 32], [8; 32]).renforce(&deux), "la seconde ne se change pas non plus");
+    assert!(!deux.renforce(&Editeur::Empreinte([1; 32])) && !deux.renforce(&Editeur::Systeme));
+
+    let mut r = Registre::neuf();
+    let a = r.numero("Carnet.bo");
+    assert_eq!(r.reconnait(a, deux, false), Reconnue::Nouvelle);
+    let mut relu = Registre::neuf();
+    relu.importe(&r.exporte());
+    let a = relu.numero("Carnet.bo");
+    assert_eq!(relu.editeur(a), Some(deux), "le disque garde les deux");
+    assert_eq!(relu.reconnait(a, une, true), Reconnue::Etrangere);
+
+    let hexa = |n: u8| format!("{n:02x}").repeat(32);
+    let (l, _) = Retirees::lit(&format!("{} {}", hexa(1), hexa(3)));
+    assert!(l.retiree(&deux) && l.remplacee(&deux));
+    assert!(l.succede(&une, &Editeur::Cle([3; 32])) && l.succede(&une, &Editeur::Double([3; 32], [7; 32])));
+    assert!(l.succede(&deux, &Editeur::Double([3; 32], [7; 32])) && !l.succede(&deux, &Editeur::Cle([3; 32])));
+}
