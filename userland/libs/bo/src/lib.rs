@@ -4,7 +4,13 @@
 //! * [`Window`] : une fenetre du bureau, ses evenements, sa trame ;
 //! * [`Toile`] : dessiner dans cette fenetre, avec la palette et la police
 //!   d'Atelier ;
-//! * [`Task`] : un travail long hors de la boucle de la fenetre.
+//! * [`Task`] : un travail long hors de la boucle de la fenetre ;
+//! * [`Folder`] et [`File`] : ses donnees privees, ou ce que la personne accorde ;
+//! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire ;
+//! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
+//! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
+//! * [`application!`] : le manifeste, qui fait d'un programme une application
+//!   native (BOUCHAUD_API_NATIVE_V1). Sans lui, le noyau ne donne rien ci-dessus.
 //!
 //! Le protocole, la palette, la saisie et le decodeur d'images sont les
 //! fichiers MEMES du bureau, inclus par leur chemin : une application ne peut
@@ -34,15 +40,27 @@ mod net {
     pub(crate) use crate::encodage as encoding;
 }
 
+mod abi;
+mod canal;
+mod capacite;
 mod dessin;
 mod fenetre;
+mod fichier;
+#[doc(hidden)]
+pub mod manifeste;
+mod reseau;
 mod police;
 mod tache;
 pub mod touche;
 
+pub use abi::types::Rights;
+pub use canal::{Channel, Message};
+pub use capacite::{Capability, Error, Result};
 pub use dessin::{Boite, Toile};
 pub use fenetre::{Event, Window};
+pub use fichier::{Entree, File, Folder};
 pub use police::{Corps, Polices};
+pub use reseau::{Network, Stream};
 pub use tache::{Suivi, Task};
 
 /// Une ligne au journal, en UNE ecriture : `eprintln!` en fait une par morceau,

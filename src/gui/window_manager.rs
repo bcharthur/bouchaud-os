@@ -2212,6 +2212,10 @@ fn boucle() {
             ouvre_dans_notes(&mut wins, home, &mut degats, &chemin);
             sale = true;
         }
+        if let Some(chemin) = apps::prends_demande_native() {
+            ouvre_native(&mut wins, home, &mut degats, &chemin);
+            sale = true;
+        }
         // ---- Animations (BOUCHAUD_ATELIER_EFFETS_V1) ----
         // Registre vide : rien n'est ajoute, la cadence est celle d'avant. Une
         // animation en cours salit sa zone (ancienne et nouvelle position) ; la
@@ -3559,6 +3563,11 @@ fn journalise_menu() {
         let r = window::rect_ligne_menu(i);
         crate::serial_println!("BOUCHAUD_ATELIER_MENU_LIGNE libelle={} x={} y={} w={} h={}", libelle, r.x, r.y, r.largeur, r.hauteur);
     }
+    for (i, app) in crate::gui::bibliotheque::liste().iter().enumerate() {
+        let r = window::rect_ligne_menu(window::applications() + i);
+        crate::serial_println!("BOUCHAUD_LANCEUR_INSTALLEE x={} y={} w={} h={} icone={} nom={}", r.x, r.y, r.largeur, r.hauteur,
+            app.icone.is_some() as u8, app.nom);
+    }
 }
 
 fn ouvre_fenetre(wins: &mut Vec<Win>, fenetre: Win, degats: &mut Degats) {
@@ -3697,6 +3706,25 @@ fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemi
     let titre = alloc::format!("Notes \u{2014} {}", chemin.rsplit('/').next().unwrap_or(chemin));
     let env = [alloc::format!("BO_NOTES_FICHIER={}", chemin)];
     lance_application_zone_env(wins, home, degats, CHEMIN_NOTES, &titre, ZONE_NOTES, &env);
+}
+
+/// BOUCHAUD_API_NATIVE_V1 : ouvre une application native. Ce qui n'en est pas une
+/// ne se lance pas d'ici, quel que soit son nom : seul le manifeste confine.
+fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) -> bool {
+    let nom = crate::gui::bibliotheque::nom_natif(chemin);
+    let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
+    let raison = match noeud.map(crate::kernel::exec::manifeste) {
+        Some(Ok(Some(_))) => {
+            if lance_application_zone(wins, home, degats, chemin, nom, (700, 480)) { return true; }
+            String::from("Elle n'a pas démarré.")
+        }
+        Some(Ok(None)) => String::from("Ce fichier n'est pas une application Bouchaud."),
+        Some(Err(raison)) => raison,
+        None => String::from("Le fichier n'est plus là."),
+    };
+    crate::gui::notifications::pose(crate::gui::notifications::Icone::Alerte, &alloc::format!("{nom} ne s'ouvre pas"),
+        &raison, crate::gui::notifications::Cible::Aucune);
+    false
 }
 
 /// BOUCHAUD_FICHIERS_RING3_V1 : Fichiers ne liste, ne copie, ne supprime ni ne
@@ -4336,7 +4364,11 @@ fn handle_click(
                 // Une application de la bibliotheque (BOUCHAUD_PAQUETS_V1).
                 if let Some(app) = crate::gui::bibliotheque::liste().get(row - window::applications()) {
                     crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", app.id, app.exec);
-                    fenetre_ouverte = lance_application_zone(wins, home, degats, &app.exec, &app.nom, (700, 480));
+                    fenetre_ouverte = if app.exec.ends_with(crate::gui::bibliotheque::NATIVE) {
+                        ouvre_native(wins, home, degats, &app.exec)
+                    } else {
+                        lance_application_zone(wins, home, degats, &app.exec, &app.nom, (700, 480))
+                    };
                 }
             } else if let Some(&(_, kind)) = MENU.get(row) {
                 if kind == usize::MAX {

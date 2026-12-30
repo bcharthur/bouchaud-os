@@ -174,7 +174,9 @@ fn check_mutation(
 /// elle attend une personne. Faux : refuse, et deja inscrit au journal des
 /// permissions ; le controle qui suit rend alors l'erreur.
 fn demande_permission(security: policy::Snapshot, dirfd: i32, raw_path: &str, fin: bool) {
-    if security.application == 0 { return; }
+    // Une application native n'ouvre pas de document par un chemin : lui poser la
+    // question ferait accorder ce qui sera refuse de toute facon.
+    if security.application == 0 || security.natif { return; }
     if let Some(canonique) = filesystem::canonical_at(dirfd, raw_path, fin) {
         // Un secret reste refuse quoi qu'on reponde : ne pas le proposer.
         if super::chemins::secret(&canonique) && !security.capabilities.contains(Capabilities::SECRETS) { return; }
@@ -331,6 +333,10 @@ fn gate_native(number: u64, args: [u64; 6]) -> GateDecision {
     // un transfert de capacites, soumis a la meme porte qu'un envoi sur canal.
     // Le droit de lancer tout court est verifie plus loin, sur le chemin
     // d'exec, par `execution::authorize_node` (profil de l'APPELANT).
+    if number == crate::kernel::native::abi::numbers::PROCESS_SPAWN && security.natif {
+        audit::deny(security.pid, security.credentials.euid, "natif-lancement", 0);
+        return GateDecision::Return(NativeError::AccessDenied.neg());
+    }
     if number == crate::kernel::native::abi::numbers::PROCESS_SPAWN
         && args[3] != 0
         && !security.capabilities.contains(Capabilities::IPC_TRANSFER)
@@ -391,6 +397,17 @@ fn gate_native(number: u64, args: [u64; 6]) -> GateDecision {
 pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
     if native {
         return gate_native(number, args);
+    }
+
+    // BOUCHAUD_API_NATIVE_V1 : une liste de ce qui reste, pas de ce qui manque.
+    // Un appel ajoute demain a la couche POSIX leur est ferme d'office.
+    let process = task::current_process();
+    if process.natif.load(core::sync::atomic::Ordering::Acquire)
+        && !super::natif::appel_permis(number, &args, process.pid, task::current().tid as u32)
+    {
+        let security = policy::current();
+        audit::deny(security.pid, security.credentials.euid, "natif-appel-posix", number);
+        return GateDecision::Return(-errno::EPERM);
     }
 
     match number {

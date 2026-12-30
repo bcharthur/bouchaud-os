@@ -292,6 +292,24 @@ pub fn note_modification(fs: &ramfs::FileSystem, idx: usize) {
     MODIFICATIONS.fetch_add(1, Ordering::Release);
 }
 
+pub fn sous_racine(idx: usize) -> bool {
+    let media = MEDIA.load(Ordering::Relaxed);
+    media != usize::MAX && sous(&ramfs::fs(), idx, media)
+}
+
+/// Ecrit maintenant la cle qui porte ce noeud, fichiers ouverts compris. Faux :
+/// la cle ne porte pas l'etat du noeud (retiree, pleine, protegee, en erreur).
+pub fn synchronise(idx: usize) -> bool {
+    let mut montages = MONTAGES.lock();
+    let porteuse = {
+        let fs = ramfs::fs();
+        montages.iter().position(|m| sous(&fs, idx, m.racine))
+    };
+    let Some(m) = porteuse.and_then(|i| montages.get_mut(i)).filter(|m| !m.lecture_seule) else { return false };
+    let _ = enregistre(m, true);
+    idx == m.racine || parcourt(m).iter().any(|(c, t)| t.noeud == idx && m.connus.get(c).is_some_and(|k| inchange(k, t)))
+}
+
 /// A chaque tour du bureau : lance le travail s'il y en a. Rend dans combien de
 /// millisecondes repasser, ou `None` si seul un branchement peut en creer.
 pub fn tour() -> Option<u64> {

@@ -25,6 +25,7 @@ use crate::kernel::sync::SpinLock;
 use crate::kernel::abi::{errno, user_read, user_write};
 use crate::kernel::fd::{FdKind, FileDesc};
 use crate::kernel::task;
+use crate::net::flux::{prend, Fin};
 use crate::net::internet::ipv4::Ipv4Addr;
 use crate::net::transport::tcp::{Avancee, Poignee, TcpConn};
 
@@ -1020,30 +1021,13 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
             let patience = state.lock().patience_lecture_ms;
             let debut = crate::kernel::timer::monotonic_ms();
             loop {
-                let pret = section_reseau(|| {
-                    let mut borrowed = state.lock();
-                    let conn = match borrowed.conn.as_mut() {
-                        Some(conn) => conn,
-                        None => return Err(-errno::ENOTCONN),
-                    };
-                    // Pomper aussi quand il reste a lire : attendre le tampon
-                    // vide laissait l'anneau deborder pendant la lecture.
-                    if conn.rx().len() < crate::net::transport::reception::FENETRE / 4 && !conn.peer_fin && !conn.closed {
-                        conn.pump(50_000);
-                    }
-                    if !conn.rx().is_empty() {
-                        Ok(Some(if apercu { conn.rx()[..len.min(conn.rx().len())].to_vec() } else { conn.take(len) }))
-                    } else if conn.abandonnee {
-                        // BOUCHAUD_TCP_SOCKETS_FIABLES_V1 : un pair qui n'a
-                        // plus rien acquitte apres tous les renvois n'a pas
-                        // FERME -- la connexion est perdue. Une fin de flux
-                        // ferait croire a une reponse complete.
-                        Err(-errno::ETIMEDOUT)
-                    } else if conn.peer_fin || conn.closed {
-                        Err(0)
-                    } else {
-                        Ok(None)
-                    }
+                let pret = section_reseau(|| match state.lock().conn.as_mut() {
+                    None => Err(-errno::ENOTCONN),
+                    // Une fin de flux n'est pas une connexion perdue.
+                    Some(conn) => prend(conn, len, apercu).map_err(|fin| match fin {
+                        Fin::Normale => 0,
+                        Fin::Perdue => -errno::ETIMEDOUT,
+                    }),
                 });
 
                 let pret = match pret {

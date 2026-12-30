@@ -18,6 +18,7 @@
 /// Choix du resolveur DNS remis au navigateur, pur : voir `resolveur.rs`.
 pub mod tableau;
 pub mod connexions;
+pub mod flux;
 pub mod releve_osi;
 pub mod wifi;
 pub mod bascule;

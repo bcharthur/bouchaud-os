@@ -25,6 +25,14 @@ pub fn table_for(pid: u32) -> Arc<HandleTable> {
     table
 }
 
+/// Visit every live object, outside both locks: `f` may send or wait.
+pub fn pour_chaque(mut f: impl FnMut(&super::super::object::Object)) {
+    let tables: Vec<Arc<HandleTable>> = REGISTRY.lock().iter().map(|row| Arc::clone(&row.table)).collect();
+    for table in tables {
+        for objet in table.objets() { f(&objet); }
+    }
+}
+
 /// Drop a dead process' handle table.
 ///
 /// The table is detached under the registry lock and dropped AFTER it: the

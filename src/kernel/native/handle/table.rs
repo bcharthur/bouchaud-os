@@ -124,6 +124,10 @@ impl HandleTable {
         Ok(())
     }
 
+    pub fn objets(&self) -> Vec<Arc<Object>> {
+        self.inner.lock().slots.iter().filter_map(|slot| slot.entry.as_ref().map(|e| Arc::clone(&e.object))).collect()
+    }
+
     /// Close every handle (process death). Same rule: destructors run after
     /// the lock is released.
     pub fn clear(&self) {

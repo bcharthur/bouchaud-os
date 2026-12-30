@@ -998,7 +998,11 @@ impl Client {
                     .filter(|_| self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_FICHIERS)
                     .and_then(|c| crate::fs::vfs_chemins::normalise_absolu(c).ok());
                 crate::serial_println!("BOUCHAUD_FICHIERS_OUVRE acceptee={}", chemin.is_some() as u8);
-                if let Some(c) = chemin { crate::gui::apps::demande_notes(c); }
+                match chemin {
+                    Some(c) if c.ends_with(crate::gui::bibliotheque::NATIVE) => crate::gui::apps::demande_native(c),
+                    Some(c) => crate::gui::apps::demande_notes(c),
+                    None => {}
+                }
                 false
             }
             Genre::ReglageRadio => {

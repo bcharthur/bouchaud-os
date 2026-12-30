@@ -64,6 +64,12 @@ int main(void)
 {
     while (!la()) dors(100);
     dors(300);
+    /* Durable : sur la cle au retour de fsync, le fichier encore ouvert. */
+    int d = open(ch("a-supprimer.txt"), O_WRONLY | O_CREAT, 0644);
+    int r0 = d < 0 || write(d, "durable\n", 8) != 8 || fsync(d) ? -errno : 0;
+    fprintf(stderr, "SONDE_CLE_DURABLE %d\n", r0);
+    dors(3000);
+    close(d);
     int r1 = ecrit(ch("gros.bin"), GROS);
     int r2 = ecrit(ch("petit.txt"), 100);
     int r3 = mkdir(ch("Dossier accentué"), 0755) ? -errno : 0;

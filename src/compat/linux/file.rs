@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use crate::drivers::keyboard::{self, Key};
 use crate::fs::backing;
 use crate::fs::ramfs::{self, NodeKind};
+use crate::fs::contenu::{self, agrandit, doit_grossir, Refus, ECRITURES_CREUX, TRANCHE_COPIE};
 use crate::kernel::abi::{errno, user_read, user_read_u64, user_write, verrous};
 use crate::kernel::fd::{device_for_path, FdKind, FileDesc};
 use crate::kernel::input;
@@ -674,138 +675,26 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
     ecrits as i64
 }
 
-/// Taille d'une tranche de copie entre espace utilisateur et noyau.
-///
-/// BOUCHAUD_COPIE_BORNEE_V1 : un `read`/`write` ne tient jamais plus que cela
-/// de tas noyau, quelle que soit la taille demandee par le programme.
-pub(crate) const TRANCHE_COPIE: usize = 256 * 1024;
-
-/// Lit `wanted` octets de `node` a `offset` vers `buffer`, par tranches.
-///
-/// Rend le nombre d'octets copies (moins que `wanted` seulement en fin de
-/// fichier), ou `-EFAULT` si rien n'a pu etre ecrit chez l'appelant.
-fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usize) -> Result<usize, i64> {
-    crate::kernel::partage::coherence_avant_lecture(node);
-    let mut tampon = alloc::vec![0u8; wanted.min(TRANCHE_COPIE)];
-    let mut copies = 0usize;
-    while copies < wanted {
-        let n = (wanted - copies).min(tampon.len());
-        let got = backing::read_at(node, offset + copies, &mut tampon[..n]);
-        if got == 0 {
-            break;
-        }
-        if !user_write(buffer.wrapping_add(copies as u64), &tampon[..got]) {
-            return if copies > 0 { Ok(copies) } else { Err(-errno::EFAULT) };
-        }
-        copies += got;
-        // PAS d'arret sur une lecture courte : `backing::read_at` s'arrete a
-        // la frontiere d'une etendue du disque paresseux (64 Kio), sans que ce
-        // soit la fin du fichier. Rendre ce morceau a l'appelant donnait des
-        // `read`/`pread` courts au milieu d'un fichier ordinaire -- ce
-        // qu'aucun lecteur n'attend : la JVM lisait des classes tronquees
-        // dans `lib/modules` (ClassFormatError). Seul `got == 0` est la fin.
+/// L'erreur Linux d'un refus de `fs::contenu`.
+fn code(refus: Refus) -> i64 {
+    -match refus {
+        Refus::Place => errno::ENOSPC,
+        Refus::TropGrand => errno::EFBIG,
+        Refus::Systeme => errno::EROFS,
+        Refus::Adresse => errno::EFAULT,
+        Refus::Disque => errno::EIO,
     }
-    Ok(copies)
 }
 
-/// Ecrit dans un `memfd` creux et l'agrandit au besoin. Les pages recoivent
-/// les octets AVANT que la taille ne les rende visibles.
-/// Serialise les ecritures par descripteur dans les `memfd` creux
-/// (BOUCHAUD_MEMFD_CREUX_SERIALISE_V1). Dormant : tenu pendant l'allocation.
-static ECRITURES_CREUX: crate::kernel::sync::SleepMutex<()> = crate::kernel::sync::SleepMutex::new(());
+fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usize) -> Result<usize, i64> {
+    contenu::lit(node, offset, wanted, |i, o| user_write(buffer.wrapping_add(i as u64), o)).map_err(code)
+}
 
 fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
-    let Some(fin) = debut.checked_add(data.len()).filter(|fin| *fin <= ramfs::MAX_CREUX) else {
-        return -errno::EFBIG;
-    };
-    let ecrits = crate::kernel::partage::ecrit_creux(node, debut, data);
-    if ecrits == 0 && fin > debut {
-        return -errno::ENOSPC;
-    }
-    let mut fs = ramfs::fs();
-    let creux = &mut fs.nodes[node].creux;
-    *creux = (*creux).max(debut + ecrits);
-    fs.touche(node);
-    ecrits as i64
+    contenu::ecrit_creux(node, debut, data).map_or_else(code, |n| n as i64)
 }
 
-/// Un fichier qui atteindrait `fin` doit-il quitter le tas
-/// (BOUCHAUD_GROS_FICHIERS_V1) ? Jamais sous `/persist`.
-fn doit_grossir(fs: &ramfs::FileSystem, node: usize, fin: usize) -> bool {
-    fin > ramfs::SEUIL_GROS && fs.nodes[node].creux == 0
-        && fs.racine_durable(node) != Some(ramfs::Durable::Persist)
-}
-
-/// Agrandit un fichier ordinaire, zeros a la fin. La longueur vient d'un
-/// programme : `resize` seul ferait paniquer le noyau quand le tas n'a pas de
-/// bloc assez grand. `false` = plus de place.
-fn agrandit(content: &mut Vec<u8>, longueur: usize) -> bool {
-    if longueur <= content.len() {
-        return true;
-    }
-    let manque = longueur - content.len();
-    if content.try_reserve(manque).is_err() && content.try_reserve_exact(manque).is_err() {
-        return false;
-    }
-    content.resize(longueur, 0);
-    true
-}
-
-/// Change la taille d'un fichier que l'appelant tient.
-fn retaille(node: usize, length: usize) -> i64 {
-    if length > ramfs::MAX_CREUX {
-        return -errno::EFBIG;
-    }
-    // BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 : une troncature d'un fichier creux
-    // choisit la taille logique, efface les pages au-dela, puis la publie ;
-    // une ecriture creuse fait les memes pas dans l'autre sens. Les deux
-    // doivent s'exclure : sinon une reduction efface le contenu d'une page
-    // qu'une ecriture concurrente vient de remplir (donnees perdues), ou la
-    // taille `creux` publiee ne designe plus les pages reellement remplies.
-    // Le meme verrou dormant que l'ecriture, pris AVANT `fs` comme elle.
-    let _ecriture = ECRITURES_CREUX.lock();
-    let (nomme, creux, grossir) = {
-        let fs = ramfs::fs();
-        // Un `memfd` vide sait devenir creux sans rien recopier.
-        let direct = fs.est_anonyme(node) && fs.nodes[node].content.is_empty();
-        (!fs.est_anonyme(node), fs.nodes[node].creux != 0, !direct && doit_grossir(&fs, node, length))
-    };
-    if grossir && crate::kernel::partage::grossit(node).is_none() {
-        return -errno::ENOSPC;
-    }
-    if nomme && creux && length == 0 {
-        // Vide, un fichier nomme reprend la forme ordinaire. Ses pages encore
-        // projetees se relisent a zero.
-        crate::kernel::partage::efface_creux_apres(node, 0);
-        let mut fs = ramfs::fs();
-        fs.nodes[node].creux = 0;
-        crate::kernel::partage::abandonne(node);
-        fs.touche(node);
-        return 0;
-    }
-    let mut fs = ramfs::fs();
-    match fs.retaille_creux(node, length) {
-        Some(Ok(ancienne)) => {
-            drop(fs);
-            if length < ancienne {
-                crate::kernel::partage::efface_creux_apres(node, length);
-            }
-            return 0;
-        }
-        Some(Err(())) => return -errno::EFBIG,
-        None => {}
-    }
-    if length > ramfs::MAX_FILE_SIZE {
-        return -errno::EFBIG;
-    }
-    let content = &mut fs.nodes[node].content;
-    content.truncate(length);
-    if !agrandit(content, length) {
-        return -errno::ENOSPC;
-    }
-    fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
-    0
-}
+fn retaille(node: usize, length: usize) -> i64 { contenu::retaille(node, length).map_or_else(code, |()| 0) }
 
 /// `write`, une fois les octets deja en memoire noyau.
 ///
@@ -1432,74 +1321,8 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
         None => return -errno::EBADF,
     };
     match kind {
-        FdKind::File(node) => {
-            if !crate::fs::atelier::rend_modifiable(node) {
-                return -errno::EROFS;
-            }
-            // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 : le mode creux se juge SOUS le
-            // verrou des ecritures creuses. Juge avant, il pouvait changer
-            // entre le test et la prise (troncature a zero, puis ecriture
-            // ordinaire) : l'ecriture creuse en retard aurait alors republie
-            // une taille logique qui masque les octets ecrits entre-temps.
-            // Un petit fichier nomme ne prend pas ce verrou global.
-            let Some(fin) = offset.checked_add(count) else { return -errno::EFBIG };
-            let voulu = {
-                let fs = ramfs::fs();
-                fs.est_anonyme(node) || fs.nodes[node].creux != 0 || doit_grossir(&fs, node, fin)
-            };
-            let ecriture = if voulu { Some(ECRITURES_CREUX.lock()) } else { None };
-            // Rejuge sous le verrou : un autre ecrivain a pu s'en charger.
-            let grossir = ecriture.is_some() && fin <= ramfs::MAX_CREUX && doit_grossir(&ramfs::fs(), node, fin);
-            if grossir && crate::kernel::partage::grossit(node).is_none() {
-                return -errno::ENOSPC;
-            }
-            if ecriture.is_some() && crate::kernel::partage::est_creux(node) {
-                let _ecriture = ecriture;
-                let mut ecrits = 0usize;
-                while ecrits < count {
-                    let n = (count - ecrits).min(TRANCHE_COPIE);
-                    let r = match user_read(buffer.wrapping_add(ecrits as u64), n) {
-                        Some(data) => ecrit_memfd_creux(node, offset.saturating_add(ecrits), &data),
-                        None => -errno::EFAULT,
-                    };
-                    if r <= 0 {
-                        return if ecrits > 0 { ecrits as i64 } else { r };
-                    }
-                    ecrits += r as usize;
-                }
-                return ecrits as i64;
-            }
-            // Garde jusqu'au bout pour un memfd : rendu ici, un `ftruncate`
-            // pouvait le rendre creux avant l'ecriture ordinaire, dont les
-            // octets seraient alors invisibles.
-            let _ecriture = ecriture;
-            let data = match user_read(buffer, count) {
-                Some(data) => data,
-                None => return -errno::EFAULT,
-            };
-            // Meme discipline que `write` : la table des descripteurs est deja
-            // rendue ; tout se fait sous une seule prise de `fs()`.
-            let mut fs = ramfs::fs();
-            if fs.nodes[node].creux != 0 {
-                // Devenu gros pendant la copie : reprendre par l'autre chemin.
-                drop(fs);
-                drop(_ecriture);
-                return sys_pwrite(fd, buffer, count, offset as i64);
-            }
-            let content = &mut fs.nodes[node].content;
-            let end = offset.saturating_add(data.len());
-            if end > ramfs::MAX_FILE_SIZE {
-                return -errno::EFBIG;
-            }
-            if !agrandit(content, end) {
-                return -errno::ENOSPC;
-            }
-            content[offset..end].copy_from_slice(&data);
-            fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
-            drop(fs);
-            crate::kernel::partage::coherence_apres_ecriture(node, offset, &data);
-            data.len() as i64
-        }
+        FdKind::File(node) => contenu::ecrit(node, offset, count, &|i, n| user_read(buffer.wrapping_add(i as u64), n))
+            .map_or_else(code, |n| n as i64),
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
         FdKind::Pty(..) | FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
         _ => sys_write(fd, buffer, count),
