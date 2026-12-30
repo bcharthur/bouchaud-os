@@ -8,7 +8,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 CHAINE=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$RACINE/rust-toolchain.toml")
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$T/cible} BO_APPLICATIONS_TARGET_DIR=${CARGO_TARGET_DIR:-$T/cible}
 
-"$OUTIL" "Mes Études & moi" "$T/app" | grep -q "id=mes-etudes-moi "
+DIT=$("$OUTIL" "Mes Études & moi" "$T/app")
+[[ $DIT == *"id=mes-etudes-moi "* ]] || { echo "NOUVELLE_APPLICATION_ECHEC identifiant : $DIT" >&2; exit 1; }
 ( cd / && cargo +"$CHAINE" test -q --locked --manifest-path "$T/app/Cargo.toml" --target x86_64-unknown-linux-gnu )
 "$RACINE/tools/release/build_application.sh" "$T/app" "$T/Mes Études & moi.bo"
 grep -aq "nom=Mes Études & moi" "$T/Mes Études & moi.bo"
