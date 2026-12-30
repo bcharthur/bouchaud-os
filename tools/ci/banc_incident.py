@@ -40,6 +40,9 @@ class Banc(banc_api_native.Banc):
         shutil.copy(compile_essai(self.sortie / "cible", "10.0.2.2:1", "10.0.2.2:1", "10.0.2.2:1") / "essai-chute", installees / "Chute.bo")
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
                         "-o", str(scen / "bin/permissions-gui"), str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
+        # Le widget des radios, sous la premiere bulle.
+        subprocess.run(["sh", "userland/apps/visuels/construit.sh", str((scen / "bin/visuels-widgets").resolve())], cwd=RACINE, check=True)
+        shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices", dirs_exist_ok=True)
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Chute.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
@@ -70,10 +73,12 @@ class Banc(banc_api_native.Banc):
         self.capture("01b-avis")
         suites = re.findall(r"BOUCHAUD_AVIS pid=\d+ suite=(ok|trop)", self.texte()[avant:])
         self.exige(suites == ["ok"] * 3 + ["trop"] * 3, f"trois avis, pas davantage ({' '.join(suites)})")
-        largeur, hauteur, marge, haut = self.bulle
-        self.clique(self.largeur - marge - largeur // 2, haut + marge + hauteur // 2)
+        _, hauteur, marge, haut = self.bulle
+        self.exige("BOUCHAUD_VISUELS_WIDGETS_AFFICHES" in self.texte(), "le widget des radios est dessous")
+        self.clique(self.largeur - 246, haut + marge + hauteur // 2)  # juste au-dessus du Bluetooth
         self.exige(self.attend(r"BOUCHAUD_AVIS_OUVERT titre=Chute", 5, avant) is not None, "un clic la ramene")
-        time.sleep(0.8)
+        time.sleep(1.5)
+        self.exige("REGLAGE " not in self.texte()[avant:], "et ne touche pas le Bluetooth, dessous")
         self.capture("01c-ramenee")
         avant = self.taille()
         self.tape("n")

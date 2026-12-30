@@ -17,7 +17,7 @@ Principe : attribuer un symptôme avant de modifier un budget ou une architectur
 
 ## Une application qui s'arrête toute seule (`BOUCHAUD_INCIDENT_V1`)
 
-La personne lit « Carnet s'est arrêtée » et la rouvre d'un clic. `diagnostic incidents` dit pourquoi, avec des mots, et donne ses huit dernières lignes, message de panique compris ; l'Assistant reçoit la cause avec l'état de la machine. Une fermeture voulue, un arrêt demandé et le code de sortie d'un programme non natif ne sont pas des incidents ; le manque de mémoire en est un. Trente incidents sont gardés dans `/persist/.bouchaud/incidents` ; rien ne quitte la machine. Le navigateur garde sa propre reprise. Règles : `system/agent-core/src/incident.rs` ; constat : `src/kernel/incidents.rs`. Preuve : `tools/ci/banc_incident.py` (15 contrôles, KVM).
+La personne lit « Carnet s'est arrêtée » et la rouvre d'un clic. `diagnostic incidents` dit pourquoi, avec des mots, et donne ses huit dernières lignes, message de panique compris ; l'Assistant reçoit la cause avec l'état de la machine. Une fermeture voulue, un arrêt demandé et le code de sortie d'un programme non natif ne sont pas des incidents ; le manque de mémoire en est un. Trente incidents sont gardés dans `/persist/.bouchaud/incidents` ; rien ne quitte la machine. Le navigateur garde sa propre reprise. Règles : `system/agent-core/src/incident.rs` ; constat : `src/kernel/incidents.rs`. Preuve : `tools/ci/banc_incident.py` (32 contrôles, KVM).
 
 ## L'ordinateur s'explique (`BOUCHAUD_DIAGNOSTIC_V1`)
 

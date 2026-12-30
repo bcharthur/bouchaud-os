@@ -1485,14 +1485,16 @@ fn boucle() {
             if flux && !flux_brdp { crate::gui::composition::vue_due(); }
             flux_brdp = flux;
             tire_curseur(mxu as i32, myu as i32, boutons & 1 != 0, centre_ouvert, &mut curseur_tenu, &mut degats);
+            // Une bulle ou une question garde son clic : ni les widgets ni la barre, dessous, ne le voient.
+            let decouvert = !menu_open && !centre_ouvert && !crate::gui::question::visible()
+                && !appui_notification && !crate::gui::notifications::sous(mx, my);
             if let Some(client) = widgets_visuels.as_mut() {
                 let (x, y) = (mxu as i32, myu as i32);
-                let nu = !menu_open && !centre_ouvert && !crate::gui::question::visible()
-                    && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+                let nu = decouvert && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
                 let (wx, wy, _, _) = widgets::widget_rect();
                 crate::gui::visuels_widgets::pointeur(client, x - wx as i32, y - wy as i32, boutons, nu);
             }
-            smooth.pointeur(mxu as i32, myu as i32, boutons, !menu_open && !centre_ouvert && !crate::gui::question::visible());
+            smooth.pointeur(mxu as i32, myu as i32, boutons, decouvert);
             // Clic droit sur une application de la barre : le menu de sa fenetre.
             if boutons & 2 != 0 && derniers_boutons & 2 == 0 && crate::gui::smooth::prete() && !menu_open && !centre_ouvert {
                 use crate::gui::atelier::dock::Cible;
