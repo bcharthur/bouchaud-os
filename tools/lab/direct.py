@@ -302,7 +302,7 @@ def page(bureau: Bureau, obs, port: int = PORT_PAGE, lecteur=None) -> ThreadingH
                     return
                 r = {"accepted": True}
                 for champs in json.loads(self.rfile.read(n)):
-                    if champs.get("cmd") not in ("souris", "touche"):
+                    if champs.get("cmd") not in ("souris", "geste", "touche"):
                         raise ValueError("ordre refuse")
                     r = bureau.ordre(champs)
                     if not r.get("accepted"):

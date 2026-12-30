@@ -150,9 +150,25 @@ jobs:
       # ouvert. Le meme source sans manifeste sert de temoin.
       - name: Bureau noyau -- application native (TCG)
         run: |
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages 'cryptography==46.0.3'
           python3 tools/ci/banc_api_native.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
+
+      # BOUCHAUD_INSTALLATION_V1 : un double-clic installe ou met a jour, un
+      # autre editeur est refuse, « Annuler » n'installe rien.
+      - name: Bureau noyau -- installer une application (TCG)
+        run: |
+          python3 tools/ci/banc_installation.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/installation-bureau
+
+      # BOUCHAUD_BO_SUR_V1 : HTTPS des applications natives, bon serveur et mauvais.
+      - name: Bureau noyau -- reseau chiffre des applications (TCG)
+        run: |
+          python3 tools/ci/banc_reseau_sur.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/reseau-sur
 
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des

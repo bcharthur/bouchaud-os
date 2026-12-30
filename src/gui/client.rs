@@ -1009,7 +1009,7 @@ impl Client {
                     .and_then(|c| crate::fs::vfs_chemins::normalise_absolu(c).ok());
                 crate::serial_println!("BOUCHAUD_FICHIERS_OUVRE acceptee={}", chemin.is_some() as u8);
                 match chemin {
-                    Some(c) if c.ends_with(crate::gui::bibliotheque::NATIVE) => crate::gui::apps::demande_native(c),
+                    Some(c) if c.ends_with(crate::gui::bibliotheque::NATIVE) => crate::gui::apps::demande_native(crate::fs::dossiers::suit(c)),
                     Some(c) => crate::gui::apps::demande_notes(c),
                     None => {}
                 }
@@ -1357,7 +1357,8 @@ fn applique_profil_durable(base: &mut Vec<String>) {
     crate::serial_println!("BOUCHAUD_PROFIL_NAVIGATEUR durable={}", durable as u8);
     if durable {
         base.retain(|e| e != EPHEMERE);
-        base.push(alloc::format!("BOUCHAUD_TELECHARGEMENTS={}/Downloads", crate::fs::atelier::RACINE));
+        base.push(alloc::format!("BOUCHAUD_TELECHARGEMENTS={}/{}", crate::fs::atelier::RACINE,
+            crate::fs::dossiers::TELECHARGEMENTS_DU_NAVIGATEUR));
     }
 }
 

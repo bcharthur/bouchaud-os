@@ -114,6 +114,13 @@ fn approprie(fs: &mut FileSystem, n: usize, mode: u16) {
 /// `/home/atelier/.donnees/NOM`. Cree au premier usage.
 fn dossier_prive(nom: &str) -> Result<String> {
     if !natif::nom_valide(nom) { return Err(Error::AccessDenied); }
+    dossier_durable(&[chemins::DONNEES_PRIVEES, nom])
+}
+
+/// Ou la personne installe ses applications. Cree au premier usage.
+pub fn dossier_applications() -> Result<String> { dossier_durable(&["Applications"]) }
+
+fn dossier_durable(morceaux: &[&str]) -> Result<String> {
     // Un disque d'abord : une racine en memoire oublierait tout a l'arret.
     let racines: Vec<(&str, usize)> = {
         let fs = ramfs::fs();
@@ -125,7 +132,7 @@ fn dossier_prive(nom: &str) -> Result<String> {
     let base = base.ok_or(Error::NotFound)?;
     let mut chemin = String::from(base);
     let mut ou = dossier_en(&fs, base).ok_or(Error::NotFound)?;
-    for morceau in [chemins::DONNEES_PRIVEES, nom] {
+    for &morceau in morceaux {
         ou = match fs.find_child(ou, morceau) {
             Some(n) if fs.nodes[n].kind == NodeKind::Dir => n,
             Some(_) => return Err(Error::AccessDenied),
@@ -141,12 +148,25 @@ fn dossier_prive(nom: &str) -> Result<String> {
     Ok(chemin)
 }
 
+/// Ce que les applications natives ont range chez elles : (nom, dossier), sur
+/// chaque volume. Un lien pose la ne mene nulle part.
+pub fn dossiers_prives(fs: &FileSystem) -> Vec<(String, usize)> {
+    let mut v: Vec<(String, usize)> = Vec::new();
+    for base in ["/home/atelier", "/persist"] {
+        let Some(tous) = sans_lien(fs, base, &format!("{base}/{}", chemins::DONNEES_PRIVEES)) else { continue };
+        for n in fs.enfants(tous) {
+            if fs.nodes[n].kind == NodeKind::Dir && !v.iter().any(|d| d.1 == n) { v.push((String::from(fs.nodes[n].name_str()), n)); }
+        }
+    }
+    v
+}
+
 /// `obtient(genre, objet, longueur)` : le seul moyen d'avoir une racine.
 pub fn obtient(args: [u64; 6]) -> Result<u64> {
     let manifeste = policy::manifeste_courant().ok_or_else(|| refus("natif-sans-manifeste", args[0]))?;
     let s = policy::current();
-    let demande = |permission, objet: &str| {
-        if s.application == 0 || autorisations::demande_acces(s.application, permission, objet) { Ok(()) } else { Err(Error::AccessDenied) }
+    let demande = |permission, objet: &str, tout: &str| {
+        if s.application == 0 || autorisations::demande_acces(s.application, permission, objet, tout) { Ok(()) } else { Err(Error::AccessDenied) }
     };
     let (objet, droits) = match args[0] {
         ACCES_PRIVE => {
@@ -164,7 +184,7 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
                 (manifeste.cles, Permission::Cles, String::from("/media"))
             };
             if !annonce { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(permission, &racine)?;
+            demande(permission, &racine, &racine)?;
             if dossier_en(&ramfs::fs(), &racine).is_none() { return Err(Error::NotFound); }
             let porte = Porte { application: s.application, permission: Some(permission) };
             (Object::Dossier(Dossier::racine(racine, porte)), Rights::STOCKAGE_DEFAULT)
@@ -174,7 +194,7 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
             let vers = String::from_utf8(usercopy::read(args[1], args[2] as usize)?).map_err(|_| Error::InvalidArgument)?;
             let (hote, port) = natif::destination(&vers).ok_or(Error::InvalidArgument)?;
             if !manifeste.reseau.iter().any(|r| *r == vers) { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(Permission::Reseau, &vers)?;
+            demande(Permission::Reseau, &vers, &natif::lieux(&manifeste.reseau))?;
             let porte = Porte { application: s.application, permission: Some(Permission::Reseau) };
             (Object::Reseau(super::flux::Reseau::vers(hote, port, porte)), Rights::RESEAU_DEFAULT)
         }

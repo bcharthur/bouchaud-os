@@ -451,7 +451,10 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     if elf::parse_node(node).is_err() {
         return Err(-errno::ENOEXEC);
     }
-    let manifeste = crate::kernel::exec::manifeste(node).map_err(|raison| {
+    let manifeste = crate::kernel::exec::manifeste(node).and_then(|m| {
+        if m.is_some() { crate::kernel::security::autorisations::reconnait(&path, node)?; }
+        Ok(m)
+    }).map_err(|raison| {
         crate::serial_println!("BOUCHAUD_NATIF_REFUS chemin={} {}", path, raison);
         -errno::ENOEXEC
     })?;

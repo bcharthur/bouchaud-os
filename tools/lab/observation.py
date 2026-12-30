@@ -130,13 +130,21 @@ def pointeur(client, x: int, y: int, boutons: int = 0, molette: int = 0) -> None
 
 
 def clic(client, x: int, y: int, bouton: int = 1, fois: int = 1) -> None:
-    pointeur(client, x, y)
-    time.sleep(0.15)
-    for _ in range(fois):
+    if fois == 1:
+        pointeur(client, x, y)
+        time.sleep(0.15)
         pointeur(client, x, y, bouton)
         time.sleep(0.08)
         pointeur(client, x, y)
         time.sleep(0.08)
+        return
+    # La machine joue elle-meme un double-clic : le reseau (~200 ms par ordre)
+    # en separait trop les deux appuis.
+    etapes = [(0, 100)] + [(bouton, 80), (0, 80)] * fois
+    for boutons, ms in etapes:
+        if not ordre(client, "geste", x=max(0, x), y=max(0, y), ms=ms, boutons=boutons, molette=128, courbe=128)["accepted"]:
+            raise UtilisateurActif("la souris reelle a bouge il y a moins de 10 s")
+    time.sleep(sum(ms for _, ms in etapes) / 1000)
 
 
 def glisse(client, x1: int, y1: int, x2: int, y2: int, pas: int = 20, duree: float = 0.5) -> None:

@@ -27,6 +27,7 @@
 pub mod apps;
 pub mod notifications;
 pub mod question;
+pub mod installation;
 pub mod genre_fichier;
 pub mod choix;
 /// Geometrie de dessin partagee, pure et totale : voir `geometrie.rs`.

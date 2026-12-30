@@ -59,6 +59,20 @@ pub fn note(mut octets: &[u8], cherche: u32) -> Option<&[u8]> {
     }
 }
 
+/// BOUCHAUD_EDITEUR_V1 : la signature de l'editeur, en QUEUE du fichier : sa cle
+/// publique Ed25519, la signature, puis `SIGNATURE_MAGIE`. Un chargeur ELF ne lit
+/// pas ces octets. Signe : `SIGNATURE_DOMAINE`, puis le SHA-512 de ce qui precede.
+pub const SIGNATURE_MAGIE: &[u8; 16] = b"BOUCHAUD-SIGNE1\n";
+pub const SIGNATURE_OCTETS: usize = 32 + 64 + 16;
+pub const SIGNATURE_DOMAINE: &[u8] = b"bouchaud-application-v1\n";
+
+/// (cle, signature), si ces derniers octets en portent une.
+pub fn signature(queue: &[u8]) -> Option<([u8; 32], [u8; 64])> {
+    let q = queue.get(queue.len().checked_sub(SIGNATURE_OCTETS)?..)?;
+    if &q[96..] != SIGNATURE_MAGIE { return None; }
+    Some((q[..32].try_into().ok()?, q[32..96].try_into().ok()?))
+}
+
 fn texte_simple(t: &str) -> bool {
     !t.is_empty() && t.len() <= NOM_MAX && !t.chars().any(char::is_control) && t.trim() == t
 }
@@ -71,6 +85,16 @@ pub fn destination(texte: &str) -> Option<(&str, u16)> {
     let lisible = !hote.is_empty() && hote.len() <= 253 && !hote.starts_with(['.', '-']) && !hote.ends_with('.')
         && hote.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-'));
     (lisible && !hote.contains("..") && hote != "localhost" && !hote.ends_with(".localhost")).then_some((hote, port))
+}
+
+/// Ces destinations, pour une personne. Un accord vaut pour toutes : aucune n'est
+/// passee sous silence. 443 est le port de ce qui est chiffre, il se tait.
+pub fn lieux(reseau: &[String]) -> String {
+    let noms: Vec<&str> = reseau.iter().map(|r| r.strip_suffix(":443").unwrap_or(r)).collect();
+    match noms.as_slice() {
+        [a, b, suite @ ..] if suite.len() > 1 => alloc::format!("{a}, {b} et {} autres adresses", suite.len()),
+        tous => tous.join(", "),
+    }
 }
 
 impl Manifeste {

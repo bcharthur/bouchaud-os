@@ -690,6 +690,7 @@ pub fn demarre() {
             *DISQUE.lock() = Some(disque);
             ECRITE.store(GENERATION.load(Acquire), Release);
             ETAT.store(PRET, Release);
+            super::dossiers::relie_telechargements();
             crate::kernel::task::spawn_noyau(fil, "atelier-durable");
             crate::kernel::task::spawn_noyau(verifie, "atelier-verifie");
         }

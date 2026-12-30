@@ -59,6 +59,9 @@ pub enum Vue {
     Liste,
 }
 
+/// Le bureau dit ou la personne installe ses applications (`BO_APPLICATIONS`).
+pub const APPLICATIONS: &str = "@applications";
+
 /// Un raccourci de la barre laterale : libelle, chemin (`~` = accueil),
 /// section (0 Favoris, 1 Emplacements).
 pub const RACCOURCIS: [(&str, &str, u8); 9] = [
@@ -69,7 +72,7 @@ pub const RACCOURCIS: [(&str, &str, u8); 9] = [
     ("Corbeille", "~/.corbeille", 0),
     ("Racine", "/", 1),
     ("Cl\u{e9}s USB", "/media", 1),
-    ("Applications", "/apps", 1),
+    ("Applications", APPLICATIONS, 1),
     ("Temporaire", "/tmp", 1),
 ];
 

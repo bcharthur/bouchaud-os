@@ -1,0 +1,151 @@
+//! BOUCHAUD_INSTALLATION_V1 : ouvrir un `.bo` telecharge propose de l'installer.
+//!
+//! La personne lit de qui il vient et ce qu'il pourra lui demander, puis dit oui.
+//! La copie est verifiee AVANT de prendre la place : on installe ce qui a ete
+//! montre, ou rien. Le panneau est celui des permissions (`question.rs`).
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use crate::fs::ramfs;
+use crate::gui::bibliotheque::NATIVE;
+use crate::gui::notifications::{pose, Cible, Icone};
+use crate::kernel::security::natif::{self, Manifeste};
+use crate::kernel::security::permissions::{self, Editeur};
+use crate::kernel::security::autorisations;
+use crate::kernel::sync::{signale_interface, SourceReveil, SpinLock};
+use crate::kernel::task;
+
+#[derive(Clone)]
+pub struct Proposition {
+    source: String,
+    /// `.../Applications/NOM.bo` : le nom vient du manifeste, pas du fichier
+    /// (« Carnet (1).bo » est toujours Carnet).
+    cible: String,
+    editeur: Editeur,
+    empreinte: [u8; 64],
+    pub nom: String,
+    pub version: String,
+    /// La version qu'elle remplace.
+    pub ancienne: Option<String>,
+    pub acces: String,
+}
+
+impl Proposition {
+    pub fn editeur(&self) -> String { self.editeur.montre() }
+}
+
+pub enum Suite { Propose(Proposition), Ouvre(String) }
+
+/// Deja la ou les applications vivent : rien a installer.
+pub fn installee(chemin: &str) -> bool {
+    permissions::application_de(chemin).is_some() || ["/bin/", "/usr/"].iter().any(|r| chemin.starts_with(r))
+}
+
+fn resout(chemin: &str) -> Option<usize> { ramfs::fs().resolve(chemin, 0) }
+
+/// Que faire de ce fichier ? L'erreur est pour la personne.
+pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String> {
+    let fichier = format!("{}{NATIVE}", m.nom);
+    if !natif::nom_valide(&fichier) || fichier.starts_with('.') || fichier.len() > 64 {
+        return Err("Son nom ne peut pas être celui d'un fichier.".into());
+    }
+    if resout(&format!("/usr/share/bouchaud/applications/{fichier}")).is_some() {
+        return Err(format!("{} fait déjà partie du système.", m.nom));
+    }
+    let (editeur, empreinte) = autorisations::editeur_de(node)?;
+    let presente = permissions::RACINES.iter().map(|r| format!("{r}{fichier}")).find_map(|c| resout(&c).map(|n| (c, n)));
+    let (cible, ancienne) = match presente {
+        Some((cible, n)) => {
+            // Illisible ou abimee : ce qui la remplace vaut mieux.
+            if let Ok((e, h)) = autorisations::editeur_de(n) {
+                if h == empreinte && e == editeur { return Ok(Suite::Ouvre(cible)); }
+                if e != editeur {
+                    return Err(format!("Une autre application s'appelle déjà {}. Désinstallez-la d'abord dans Permissions.", m.nom));
+                }
+            }
+            (cible, crate::kernel::exec::manifeste(n).ok().flatten().map(|m| m.version))
+        }
+        None => (format!("{}/{fichier}", crate::kernel::native::stockage::dossier_applications()
+            .map_err(|_| String::from("Aucun disque où la ranger."))?), None),
+    };
+    autorisations::accepterait(&cible, &editeur)?;
+    let mut acces: Vec<String> = Vec::new();
+    if !m.reseau.is_empty() { acces.push(format!("Internet ({})", crate::kernel::security::natif::lieux(&m.reseau))); }
+    if m.documents { acces.push("vos documents".into()); }
+    if m.cles { acces.push("vos clés USB".into()); }
+    let acces = if acces.is_empty() { "Elle ne demandera aucun accès.".into() } else { format!("Pourra demander : {}.", acces.join(", ")) };
+    Ok(Suite::Propose(Proposition {
+        source: source.into(), cible, editeur, empreinte, nom: m.nom.clone(), version: m.version.clone(), ancienne, acces,
+    }))
+}
+
+/// Une copie peut etre longue : elle ne se fait pas sur le fil du bureau.
+static A_FAIRE: SpinLock<Vec<Proposition>> = SpinLock::new(Vec::new());
+
+/// La personne a dit oui.
+pub fn accepte(p: Proposition) {
+    if autorisations::ouverte(&p.cible) {
+        return pose(Icone::Alerte, &format!("Fermez d'abord {}", p.nom), "Puis recommencez.", Cible::Aucune);
+    }
+    A_FAIRE.lock().push(p);
+    if !task::spawn_noyau(fil, "installe-application") { travaille(); }
+}
+
+fn fil() -> ! {
+    travaille();
+    task::exit_current(0)
+}
+
+fn travaille() {
+    loop {
+        let Some(p) = A_FAIRE.lock().pop() else { return };
+        let fait = installe(&p);
+        crate::serial_println!("BOUCHAUD_INSTALLATION nom=\"{}\" version={} remplace={} resultat={}", p.nom, p.version,
+            p.ancienne.as_deref().unwrap_or("-"), fait.as_ref().err().map_or("ok", |r| r));
+        match fait {
+            Ok(()) => {
+                pose(Icone::Stockage, &format!("{} est installé{}", p.nom, if p.ancienne.is_some() { " : à jour" } else { "" }),
+                    "Retrouvez-le dans le lanceur.", Cible::Aucune);
+                crate::gui::apps::demande_native(p.cible);
+                signale_interface(SourceReveil::Explicite);
+            }
+            Err(raison) => pose(Icone::Alerte, &format!("{} n'est pas installé", p.nom), &raison, Cible::Aucune),
+        }
+    }
+}
+
+fn installe(p: &Proposition) -> Result<(), String> {
+    let source = resout(&p.source).ok_or("Le fichier n'est plus là.")?;
+    let (dossier, fichier) = p.cible.rsplit_once('/').ok_or("Aucun disque où la ranger.")?;
+    let parent = resout(dossier).ok_or("Aucun disque où la ranger.")?;
+    let provisoire = format!(".installe-{fichier}");
+    // Restee d'une installation coupee.
+    {
+        let mut fs = ramfs::fs();
+        if let Some(n) = fs.find_child(parent, &provisoire) { fs.libere_noeud(n); }
+    }
+    let copie = crate::fs::operations::copie_entiere(source, parent, &provisoire)?;
+    // Le fichier a pu changer depuis qu'il a ete montre.
+    if autorisations::editeur_de(copie)? != (p.editeur, p.empreinte) {
+        ramfs::fs().libere_noeud(copie);
+        return Err("Le fichier a changé entre-temps.".into());
+    }
+    {
+        let mut fs = ramfs::fs();
+        let ancienne = fs.find_child(parent, fichier);
+        if ancienne.is_some_and(|n| fs.nodes[n].kind != ramfs::NodeKind::File) {
+            fs.libere_noeud(copie);
+            return Err("Un dossier porte déjà son nom.".into());
+        }
+        // Sous une seule prise : l'ancienne ou la nouvelle, jamais ni l'une ni l'autre.
+        if let Some(n) = ancienne { fs.libere_noeud(n); }
+        if !fs.nodes[copie].set_name(fichier) { fs.libere_noeud(copie); return Err("Son nom ne convient pas.".into()); }
+        fs.nodes[copie].mode = 0o755;
+        fs.touche(copie);
+        fs.touche(parent);
+    }
+    crate::kernel::partage::balaie();
+    let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+    if atelier && crate::fs::persistance::synchronise().is_ok() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+}

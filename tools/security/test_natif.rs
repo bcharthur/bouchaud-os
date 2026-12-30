@@ -31,6 +31,20 @@ fn la_note_se_trouve_apres_d_autres() {
 }
 
 #[test]
+fn la_signature_est_en_queue_du_fichier() {
+    let mut f = b"un programme".to_vec();
+    assert_eq!(signature(&f), None);
+    f.extend([1; 32]);
+    f.extend([2; 64]);
+    f.extend(SIGNATURE_MAGIE);
+    assert_eq!(signature(&f), Some(([1; 32], [2; 64])));
+    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS..]), Some(([1; 32], [2; 64])));
+    assert_eq!(signature(&f[f.len() - SIGNATURE_OCTETS + 1..]), None);
+    f.push(0);
+    assert_eq!(signature(&f), None);
+}
+
+#[test]
 fn une_note_coupee_ou_menteuse_ne_se_lit_pas() {
     let o = note_elf(NOTE_PROPRIETAIRE, NOTE_GENRE, BASE.as_bytes());
     let entier = 12 + 12 + BASE.len();
@@ -70,6 +84,14 @@ fn une_application_d_hier_marche_demain_pas_l_inverse() {
     for (noyau, servie) in [((1, 10), true), ((1, 42), true), ((1, 9), false), ((2, 0), false), ((2, 10), false), ((0, 99), false)] {
         assert_eq!(m.servie_par(noyau), servie, "{noyau:?}");
     }
+}
+
+#[test]
+fn la_question_nomme_ou_compte_chaque_destination() {
+    let l = |d: &[&str]| lieux(&d.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(l(&["a.fr:443"]), "a.fr");
+    assert_eq!(l(&["a.fr:443", "b.fr:80", "c.fr:443"]), "a.fr, b.fr:80, c.fr");
+    assert_eq!(l(&["a.fr:443", "b.fr:443", "c.fr:443", "d.fr:443"]), "a.fr, b.fr et 2 autres adresses");
 }
 
 #[test]
