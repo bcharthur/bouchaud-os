@@ -1,0 +1,114 @@
+//! BOUCHAUD_MATERIEL_V1 -- ce que cet ordinateur contient, et ce que le systeme
+//! sait en faire, avec des mots. Un composant sans pilote est nomme : la personne
+//! ne le decouvre pas en cherchant pourquoi « ca ne marche pas ».
+//!
+//! Pur : le noyau releve le bus et dit quel pilote repond, ce module juge.
+use alloc::{format, string::String, vec::Vec};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role { Ecran, Disque, Raid, Cable, Wifi, Son, Usb }
+
+/// Un composant du bus ; `pilote` : le systeme a le sien.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Piece { pub vendeur: u16, pub appareil: u16, pub role: Role, pub pilote: bool }
+
+/// Le role d'une classe PCI ; `None` : rien dont une personne se serve elle-meme.
+pub fn role(classe: u8, sous_classe: u8) -> Option<Role> {
+    Some(match (classe, sous_classe) {
+        (0x01, 0x04) => Role::Raid,
+        (0x01, 0x01 | 0x06 | 0x08) => Role::Disque,
+        (0x02, 0x00) => Role::Cable,
+        (0x02, 0x80) | (0x0d, _) => Role::Wifi,
+        (0x03, _) => Role::Ecran,
+        // 03 : HD Audio ; 01 et 80 : un DSP, ou une carte plus ancienne.
+        (0x04, 0x01 | 0x03 | 0x80) => Role::Son,
+        (0x0c, 0x03) => Role::Usb,
+        _ => return None,
+    })
+}
+
+pub fn marque(vendeur: u16) -> Option<&'static str> {
+    Some(match vendeur {
+        0x8086 => "Intel", 0x1002 | 0x1022 => "AMD", 0x10de => "NVIDIA", 0x10ec => "Realtek", 0x14c3 => "MediaTek",
+        0x168c | 0x17cb => "Qualcomm", 0x14e4 => "Broadcom", 0x1969 => "Atheros", 0x1b21 => "ASMedia", 0x144d => "Samsung",
+        0x15b7 => "SanDisk", 0x1c5c => "SK hynix", 0x1344 | 0xc0a9 => "Micron", 0x2646 => "Kingston", 0x1987 => "Phison",
+        0x126f => "Silicon Motion", 0x1e0f => "Kioxia", 0x025e => "Solidigm", 0x1234 | 0x1af4 | 0x1b36 => "machine virtuelle",
+        _ => return None,
+    })
+}
+
+const ROLES: [Role; 7] = [Role::Ecran, Role::Disque, Role::Raid, Role::Cable, Role::Wifi, Role::Son, Role::Usb];
+
+fn sujet(r: Role) -> &'static str {
+    match r {
+        Role::Ecran => "L'écran", Role::Disque => "Le disque", Role::Raid => "Le disque", Role::Cable => "Le réseau par câble",
+        Role::Wifi => "Le Wi-Fi", Role::Son => "Le son", Role::Usb => "L'USB",
+    }
+}
+
+fn nom(p: &Piece) -> String {
+    match marque(p.vendeur) {
+        Some(m) => format!("{m} {:04x}:{:04x}", p.vendeur, p.appareil),
+        None => format!("{:04x}:{:04x}", p.vendeur, p.appareil),
+    }
+}
+
+/// Un role et ses composants : il marche si l'un d'eux a son pilote. Un portable a
+/// souvent deux puces de son ou deux cartes graphiques.
+struct Fonction { role: Role, marche: bool, noms: String }
+
+fn fonctions(pieces: &[Piece]) -> Vec<Fonction> {
+    ROLES.iter().filter_map(|&role| {
+        let siens: Vec<&Piece> = pieces.iter().filter(|p| p.role == role).collect();
+        let marche = siens.iter().any(|p| p.pilote);
+        let mut noms: Vec<String> = siens.iter().filter(|p| p.pilote == marche).map(|p| nom(p)).collect();
+        noms.dedup();
+        (!siens.is_empty()).then(|| Fonction { role, marche, noms: noms.join(", ") })
+    }).collect()
+}
+
+/// Ce que la personne peut faire en attendant un pilote. Jamais une promesse.
+fn conseil(role: Role, marche: impl Fn(Role) -> bool) -> &'static str {
+    match role {
+        Role::Wifi if marche(Role::Cable) => "En attendant, reliez l'ordinateur à la box par un câble réseau.",
+        Role::Cable if marche(Role::Wifi) => "En attendant, servez-vous du Wi-Fi.",
+        Role::Raid => "Le stockage est réglé sur « RAID », « RST » ou « VMD ». Le réglage « AHCI » du BIOS le rendrait visible, mais un Windows déjà installé pourrait ne plus démarrer : notez l'ancien réglage.",
+        _ => "",
+    }
+}
+
+/// Les composants sans pilote : (ce que la personne ne pourra pas faire, conseil).
+pub fn manques(pieces: &[Piece]) -> Vec<(String, &'static str)> {
+    let f = fonctions(pieces);
+    let marche = |r: Role| f.iter().any(|x| x.role == r && x.marche);
+    f.iter().filter(|x| !x.marche && x.role != Role::Ecran).map(|x| (match x.role {
+        Role::Raid => format!("{} interne est caché derrière un contrôleur RAID ({}).", sujet(x.role), x.noms),
+        r => format!("{} de cet ordinateur n'a pas encore de pilote ({}).", sujet(r), x.noms),
+    }, conseil(x.role, marche))).collect()
+}
+
+/// `diagnostic materiel`
+pub fn raconte(pieces: &[Piece]) -> String {
+    if pieces.is_empty() { return "Aucun composant n'a pu être relevé.".into(); }
+    let manques = manques(pieces);
+    let mut t = String::from(match manques.len() {
+        0 => "Tous les composants reconnus de cet ordinateur ont leur pilote.",
+        1 => "Un composant de cet ordinateur n'a pas de pilote :",
+        _ => "Plusieurs composants de cet ordinateur n'ont pas de pilote :",
+    });
+    for (dit, conseil) in &manques {
+        t.push_str("\n  !  ");
+        t.push_str(dit);
+        if !conseil.is_empty() { t.push_str("\n     -> "); t.push_str(conseil); }
+    }
+    for f in fonctions(pieces) {
+        if f.role == Role::Ecran && !f.marche {
+            // Le micrologiciel a pose l'image : elle sert, sans plus.
+            t.push_str(&format!("\n  ok L'écran marche dans le mode choisi au démarrage, sans accélération ({}).", f.noms));
+        } else if f.marche {
+            t.push_str(&format!("\n  ok {} a son pilote ({}).", sujet(f.role), f.noms));
+        }
+    }
+    t.push_str("\n  --  Un pavé tactile, une caméra ou une batterie ne se voient pas ici.\n  --  Rien de tout cela n'a quitté cette machine.");
+    t
+}

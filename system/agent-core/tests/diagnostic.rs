@@ -5,7 +5,7 @@ fn saine() -> Machine {
         coeurs: 16, cpu_pct: Some(7), programmes: vec![("/bin/bo-navigateur".into(), 40)],
         ram_utilisee_mo: 3000, ram_totale_mo: 14000, cpu_c: Some(58), gpu_c: Some(50), gpu_pct: Some(30),
         puissance_w: Some(12), retenue_puissance: false, retenue_chaleur: false, ecran_hz: Some(100), images_par_s: Some(100),
-        disque: Some((20 << 30, 200 << 30)), reseau_present: true, reseau_adresse: true, mise_a_jour_saine: Some(true), refus: vec![], incidents: vec![],
+        disque: Some((20 << 30, 200 << 30)), reseau_present: true, reseau_adresse: true, mise_a_jour_saine: Some(true), refus: vec![], incidents: vec![], pieces: vec![],
     }
 }
 fn trouve(m: &Machine, s: Sujet) -> Constat { examine(m).into_iter().find(|c| c.sujet == s).expect("constat") }

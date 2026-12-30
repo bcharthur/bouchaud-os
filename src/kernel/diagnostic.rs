@@ -5,6 +5,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use bouchaud_agent_core::diagnostic::{self as d, Machine, Veille};
+use bouchaud_agent_core::materiel::{self, Piece, Role};
 use crate::drivers::amd::telemetrie::{BRIDE_CHALEUR, BRIDE_PUISSANCE};
 use crate::kernel::security::{autorisations, permissions::{Evenement, Permission}};
 use crate::kernel::sync::SpinLock;
@@ -31,8 +32,34 @@ fn machine() -> Machine {
     m.disque = crate::fs::atelier::occupation();
     m.reseau_adresse = crate::net::bail_obtenu();
     m.incidents = crate::kernel::incidents::recents();
+    m.pieces = pieces();
     m.mise_a_jour_saine = crate::kernel::update::passage().map(|_| crate::kernel::update::sante_confirmee());
     m
+}
+
+/// Les composants du bus dont une personne se sert, et si le systeme a leur
+/// pilote. Pas s'il sert en ce moment : le son, par exemple, attend d'etre utile.
+fn pieces() -> Vec<Piece> {
+    use crate::drivers::{amd, iwx, rtl8168};
+    let mut v = Vec::new();
+    crate::arch::x86_64::pci::parcours(&mut |d| {
+        let Some(role) = materiel::role(d.class, d.subclass) else { return true };
+        let pilote = match role {
+            Role::Ecran => amd::telemetrie::nom().is_some() && d.vendor == 0x1002,
+            // IDE, AHCI, NVMe : des interfaces communes a toutes les marques.
+            Role::Disque => true,
+            Role::Raid => false,
+            Role::Cable => rtl8168::is_supported(d) || (d.vendor, d.device) == (0x8086, 0x100e),
+            Role::Wifi => iwx::pilote::present().is_some_and(|w| (w.vendor, w.device) == (d.vendor, d.device)),
+            // HD Audio est une interface commune ; un DSP (04:01, 04:80) ne l'est pas.
+            Role::Son => d.subclass == 0x03 || (d.vendor, d.device) == (0x8086, 0x2415),
+            // xHCI seulement : les anciens controleurs doublent souvent ses ports.
+            Role::Usb => d.prog_if == 0x30,
+        };
+        v.push(Piece { vendeur: d.vendor, appareil: d.device, role, pilote });
+        true
+    });
+    v
 }
 
 fn vers(p: Permission) -> &'static str {
@@ -63,9 +90,13 @@ fn programmes() -> Vec<(String, u32)> {
     }).collect()
 }
 
-/// `diagnostic [lenteur|chaleur|incidents]`
+/// `diagnostic [lenteur|chaleur|incidents|materiel]`
 pub fn commande(theme: &str) -> String {
-    if theme == "incidents" { return crate::kernel::incidents::raconte(); }
+    match theme {
+        "incidents" => return crate::kernel::incidents::raconte(),
+        "materiel" | "matériel" => return bouchaud_agent_core::materiel::raconte(&pieces()),
+        _ => {}
+    }
     let mut m = machine();
     m.programmes = programmes();
     m.refus = autorisations::journal().into_iter()
