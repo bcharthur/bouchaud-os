@@ -62,7 +62,7 @@ pub fn dessine(maintenant: u64) {
         matiere::ombre_douce(r, 14, n::OMBRE as u32, p.ombre_flottant);
         matiere::pave(r, 14, p.contenu, 0xf6);
         matiere::filet(r, 14, p.filet, p.filet_opacite);
-        dessine_icone(b.icone, x + 14, c.y + 14);
+        dessine_icone(&b.icone, x + 14, c.y + 14);
         let place = (c.w - 14 - 40 - 12 - 34).max(0) as usize;
         let tx = x + 66;
         if tx >= fb::width() as i32 { continue; }
@@ -78,11 +78,17 @@ fn texte(x: i32, y: i32, t: &str, place: usize, couleur: u32, corps: f32, gras: 
     fb::draw_text_prop(x.max(0) as usize, y.max(0) as usize, &t, couleur, corps, gras);
 }
 
-/// Un pictogramme de 40 pixels, dans un carre arrondi de couleur.
-fn dessine_icone(icone: Icone, x: i32, y: i32) {
+/// L'icone de l'application, ou un pictogramme de 40 pixels dans un carre arrondi de couleur.
+fn dessine_icone(icone: &Icone, x: i32, y: i32) {
+    if let Icone::Application(exec) = icone {
+        let sienne = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == *exec).and_then(|a| a.icone.as_deref());
+        if let Some(image) = sienne {
+            return crate::gui::icones::dessine_externe(image, x.max(0) as usize, y.max(0) as usize, 40);
+        }
+    }
     let p = crate::gui::atelier::reglages::palette();
     let blanc = |dx: i32, dy: i32, w: u32, h: u32, rayon: u32, a: u8| matiere::pave(Rect::new(x + dx, y + dy, w, h), rayon, 0xffffff, a);
-    let fond = if icone == Icone::Alerte { p.danger } else { p.accent };
+    let fond = if *icone == Icone::Alerte { p.danger } else { p.accent };
     matiere::pave(Rect::new(x, y, 40, 40), 11, fond, 0xff);
     match icone {
         Icone::Stockage => {
@@ -103,7 +109,7 @@ fn dessine_icone(icone: Icone, x: i32, y: i32) {
             blanc(12, 9, 16, 12, 2, 0xff);
             blanc(17, 21, 6, 10, 1, 0xff);
         }
-        Icone::Application => {
+        Icone::Application(_) => {
             blanc(9, 10, 22, 20, 4, 0xff);
             matiere::pave(Rect::new(x + 9, y + 16, 22, 2), 0, fond, 0xff);
         }

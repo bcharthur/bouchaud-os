@@ -3397,7 +3397,7 @@ fn transmet_avis(w: &mut Win) {
     let Some((avis, image)) = w.app.client_mut().filter(|c| !c.avis.is_empty())
         .map(|c| (core::mem::take(&mut c.avis), c.image.clone())) else { return };
     let nom = if image.ends_with(bibliotheque::NATIVE) { bibliotheque::nom_natif(&image) } else { &w.window.title };
-    for dit in &avis { pose(Icone::Application, nom, dit, Cible::Fenetre(w.id.get())); }
+    for dit in &avis { pose(Icone::Application(image.clone()), nom, dit, Cible::Fenetre(w.id.get())); }
 }
 
 fn accorde_plein_ecran(w: &mut Win) -> bool {

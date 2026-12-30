@@ -25,8 +25,12 @@ const LECTURE_ALERTE_MS: u64 = 12_000;
 /// Cote du bouton de fermeture.
 const CROIX: i32 = 26;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte, Application, Fichier }
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Icone {
+    Stockage, Clavier, Souris, Autre, Alerte, Fichier,
+    /// Celle de l'application que ce fichier execute.
+    Application(String),
+}
 
 /// Ce qu'ouvre un clic.
 #[derive(Clone, PartialEq, Eq, Debug)]
