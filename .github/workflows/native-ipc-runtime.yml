@@ -231,6 +231,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/reglages
 
+      # BOUCHAUD_HISTORIQUE_V1 : quoi, pourquoi, et « Annuler » ; garde apres un arret brutal.
+      - name: Bureau noyau -- « Pourquoi ? » et « Annuler » (TCG)
+        run: |
+          python3 tools/ci/banc_historique.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/historique
+
       # BOUCHAUD_ASSISTANT_AGIT_V1 : l'accord vient de la personne, jamais du modele.
       - name: Bureau noyau -- l'Assistant agit apres accord (TCG)
         run: |

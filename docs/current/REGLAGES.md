@@ -34,6 +34,22 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 3. Wi‑Fi et Bluetooth complets.
 4. Ce qui demande un pilote : capteurs, ports USB nommés, jack, clavier/souris.
 
+## Historique : « Pourquoi ? » et « Annuler »
+
+`BOUCHAUD_HISTORIQUE_V1`. Un seul registre dit ce que la machine a changé : quoi, quand, d'où vient le geste, et ce qui le défait. Il vit dans `/persist/.bouchaud/historique` (300 faits, lisible par le système seul), ne sort jamais de la machine, et disparaît avec « Supprimer toutes mes données ». La page Historique des Réglages et la commande `historique [mot]` lisent le même.
+
+| Fait noté | Annulable d'ici |
+|---|---|
+| Volume, muet, luminosité, Wi‑Fi et Bluetooth allumés ou éteints, toute la Personnalisation | oui : la valeur d'avant ce geste |
+| Accès accordé à une application | oui : il est repris, transfert en cours compris |
+| Accès refusé ou repris | non : accorder se fait dans Permissions, en lisant ce qu'on accorde |
+| Application installée, mise à jour, désinstallée, revenue à la version d'avant, arrêtée toute seule | non |
+| Autre version du système au démarrage | non |
+
+Annuler est un geste comme un autre : il s'inscrit et s'annule. Un curseur tiré compte pour un geste. Les fichiers n'y sont pas : le registre ne dit pas encore quelle application a modifié un document ni qui a utilisé Internet.
+
+Preuves : règles pures dans `system/agent-core/src/historique.rs` (hôte) ; `tools/ci/banc_historique.py` (QEMU) : deux réglages notés, annulés d'un clic, rétablis, et retrouvés après un arrêt brutal. PHYSICAL : `NOT_RUN`.
+
 ## Etat
 
 - Etape 1 faite (TCG) : `/bin/visuels-reglages` (`userland/apps/visuels/reglages_app.cpp`)

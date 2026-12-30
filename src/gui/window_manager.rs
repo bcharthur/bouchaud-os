@@ -528,11 +528,11 @@ fn regle_curseur(action: crate::gui::atelier::centre::Action, mx: i32, degats: &
     let tout = if action == c::Action::VolumePiste {
         if !crate::drivers::ac97::muet() && crate::drivers::ac97::volume() == v { return; }
         let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
-        applique_reglage(Reglage::Volume(v))
+        applique_reglage(Reglage::Volume(v), AU_CENTRE)
     } else {
         let v = 20 + (v as u32 * 80 / 100) as u8;
         if reglages::luminosite() == v { return; }
-        applique_reglage(Reglage::Luminosite(v))
+        applique_reglage(Reglage::Luminosite(v), AU_CENTRE)
     };
     // Le voile de luminosite couvre l'ecran ; le volume rallume aussi sa tuile.
     if tout { degats.tout(); } else { degats.ajoute(Origine::Menu, empreinte_centre()); }
@@ -2135,7 +2135,7 @@ fn boucle() {
         if let Some(client) = widgets_visuels.as_mut() {
             let avant = widgets::widget_rect();
             let (image, reglage) = crate::gui::visuels_widgets::pompe(client);
-            if let Some(r) = reglage { crate::gui::reglage_demande::demande_reglage(r); }
+            if let Some(r) = reglage { crate::gui::reglage_demande::demande_reglage_de(r, "Vous, dans les widgets du bureau"); }
             if image {
                 for (x, y, l, h) in [avant, widgets::widget_rect()] {
                     degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
@@ -2163,25 +2163,26 @@ fn boucle() {
         let des_reglages = wins.iter_mut().find_map(|w| {
             let client = w.app.client_mut()?;
             let r = match client.image.as_str() {
-                CHEMIN_REGLAGES => crate::gui::reglage_demande::lit_reglage(&client.titre)?,
-                CHEMIN_PERSONNALISATION => crate::gui::reglage_demande::lit_personnalisation(&client.titre)?,
+                CHEMIN_REGLAGES => (crate::gui::reglage_demande::lit_reglage(&client.titre)?, "Vous, dans les Réglages"),
+                CHEMIN_PERSONNALISATION => (crate::gui::reglage_demande::lit_personnalisation(&client.titre)?, "Vous, dans Personnalisation"),
                 _ => return None,
             };
             client.titre.clear();
             Some(r)
         });
-        for r in des_reglages.into_iter().chain(crate::gui::reglage_demande::prends_reglages()) {
+        for (r, ou) in des_reglages.into_iter().chain(crate::gui::reglage_demande::prends_reglages()) {
             if matches!(r, crate::gui::reglage_demande::Reglage::Fonds) {
                 lance_par_kind(&mut wins, home, &mut degats, &mut spawn_n, window::KIND_FONDS);
                 sale = true;
             } else if let crate::gui::reglage_demande::Reglage::Panneau { bluetooth } = r {
                 ouvre_panneau_radio(&mut wins, home, &mut degats, bluetooth);
                 sale = true;
-            } else if applique_reglage(r) {
+            } else if applique_reglage(r, ou) {
                 sale = true;
                 degats.tout();
             }
         }
+        crate::kernel::historique::tour(t);
         if crate::gui::atelier::reglages::tour_choix(t) {
             sale = true;
             degats.tout();
@@ -3923,7 +3924,17 @@ fn ramene(wins: &mut Vec<Win>, degats: &mut Degats, i: usize) {
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
 /// tout redessiner.
-fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage) -> bool {
+const AU_CENTRE: &str = "Vous, dans le centre de contrôle";
+
+/// Applique, et note ce qui a change : `ou` dit d'ou vient le geste.
+fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage, ou: &'static str) -> bool {
+    let avant = crate::kernel::historique::Reglages::releve();
+    let change = applique(reglage, ou);
+    avant.note(ou);
+    change
+}
+
+fn applique(reglage: crate::gui::reglage_demande::Reglage, ou: &'static str) -> bool {
     use crate::gui::atelier::{reglages, theme::Apparence};
     use crate::gui::reglage_demande::Reglage;
     match reglage {
@@ -3945,11 +3956,20 @@ fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage) -> bool {
         }
         Reglage::Radio(n) => {
             let lancee = crate::drivers::radio_pilotage::lance(n);
+            let (radio, cle, allumee) = if n >= 15 && n < 17 { ("Wi-Fi", "wifi", n == 15) } else { ("Bluetooth", "bluetooth", n == 6) };
+            if lancee && matches!(n, 6 | 15 | 16 | 17) {
+                crate::kernel::historique::note(&alloc::format!("{radio} {}", if allumee { "allumé" } else { "éteint" }), ou, cle,
+                    &alloc::format!("{cle}={}", !allumee as u8));
+            }
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);
             false
         }
         Reglage::Personnalise(d) => reglages::personnalise(&d),
         Reglage::Fonds | Reglage::Panneau { .. } => false,
+        Reglage::Annule(n) => {
+            let _ = crate::kernel::historique::annule(n);
+            false
+        }
         Reglage::Luminosite(v) => {
             let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);
@@ -4396,16 +4416,16 @@ fn handle_click(
             }
             Some(c::Action::VolumeMuet) => {
                 let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
-                applique_reglage(Reglage::Muet(!crate::drivers::ac97::muet()));
+                applique_reglage(Reglage::Muet(!crate::drivers::ac97::muet()), AU_CENTRE);
             }
             Some(c::Action::TesterSon) => { crate::drivers::son_test::clic(); }
             Some(c::Action::Wifi) if widgets::wifi_pilotable() => {
                 let allume = crate::drivers::radio_pilotage::wifi_allume();
-                applique_reglage(Reglage::Radio(if allume { 16 } else { 15 }));
+                applique_reglage(Reglage::Radio(if allume { 16 } else { 15 }), AU_CENTRE);
             }
             Some(c::Action::Bluetooth) => {
                 let allume = crate::drivers::radio_pilotage::bluetooth_allume();
-                applique_reglage(Reglage::Radio(if allume { 17 } else { 6 }));
+                applique_reglage(Reglage::Radio(if allume { 17 } else { 6 }), AU_CENTRE);
             }
             Some(c::Action::Sortie) => {
                 // Automatique, puis chaque prise branchee, puis de nouveau
@@ -4417,7 +4437,7 @@ fn handle_click(
                 } else {
                     s.actives.first().map(|a| a.0)
                 };
-                applique_reglage(Reglage::Sortie(suivante));
+                applique_reglage(Reglage::Sortie(suivante), AU_CENTRE);
             }
             // Un appui essaie l'autre vitesse, un second la garde ; sans
             // second appui, l'ecran revient seul a la precedente.
@@ -4425,7 +4445,7 @@ fn handle_click(
             Some(c::Action::Apparence) => {
                 // Tout change : fond, verre, fenetres.
                 let sombre = reglages::apparence() == Apparence::Sombre;
-                if applique_reglage(Reglage::Sombre(!sombre)) { degats.tout(); }
+                if applique_reglage(Reglage::Sombre(!sombre), AU_CENTRE) { degats.tout(); }
             }
             Some(c::Action::Animations) => {
                 reglages::regle_animations(match reglages::animations() {

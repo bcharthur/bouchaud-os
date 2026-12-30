@@ -260,7 +260,7 @@ pub const INTERNES: &[&str] = &[
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
     "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free", "git",
     "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
-    "gui", "gui-surface", "halt", "head", "help", "history", "http", "https", "hwinfo", "hwtest",
+    "gui", "gui-surface", "halt", "head", "help", "historique", "history", "http", "https", "hwinfo", "hwtest",
     "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
@@ -280,7 +280,7 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
-    "diagnostic", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
+    "diagnostic", "historique", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
@@ -2022,6 +2022,14 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
             0
         }
         "diagnostic" => { println!("{}", crate::kernel::diagnostic::commande(argv.get(1).copied().unwrap_or(""))); 0 }
+        "historique" => match (argv.get(1).copied(), argv.get(2).and_then(|n| n.parse().ok())) {
+            (Some("annule"), Some(n)) => match crate::kernel::historique::annule(n) {
+                Ok(quoi) => { println!("Annulé : {}.", quoi); 0 }
+                Err(e) => { println!("{}", e); 1 }
+            },
+            (Some("annule"), None) => { println!("usage : historique annule NUMERO"); 1 }
+            (mot, _) => { print!("{}", crate::kernel::historique::raconte(mot.unwrap_or(""))); 0 }
+        },
         "permissions" => { print!("{}", crate::kernel::diagnostic::permissions(argv.get(1) == Some(&"journal"))); 0 }
         "version" => { c::version(); 0 }
         "uname" => { c::uname(); 0 }
