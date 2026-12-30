@@ -62,14 +62,15 @@ pub struct Choix {
     pub processeur: bool,
     pub memoire: bool,
     pub date: bool,
-    /// Horloge et calendrier du bureau.
-    pub widgets: bool,
+    /// Les cartes du bureau, chacune a part : reglages rapides, calendrier,
+    /// etat de la machine.
+    pub widgets: [bool; 3],
     pub barre: Barre,
 }
 
 pub const ORIGINE: Choix = Choix {
     accent: None, verre: 62, flou: 1, ombres: 100, contour: 1, coins: 100, souple: true, vitesse: 1,
-    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: true,
+    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: [true; 3],
     // Nautile, Commande, Fichiers, Notes, Calculatrice, Moniteur, Journal,
     // Fonds d'ecran, Reglages.
     barre: Barre::de(&[6, 0, 1, 9, 4, 3, 7, 16, 8]),
@@ -108,7 +109,14 @@ impl Choix {
             "processeur" => oui(valeur, &mut self.processeur),
             "memoire" => oui(valeur, &mut self.memoire),
             "date" => oui(valeur, &mut self.date),
-            "widgets" => oui(valeur, &mut self.widgets),
+            "controle" => oui(valeur, &mut self.widgets[0]),
+            "calendrier" => oui(valeur, &mut self.widgets[1]),
+            "machine" => oui(valeur, &mut self.widgets[2]),
+            // Un choix ecrit quand les trois n'en faisaient qu'un.
+            "widgets" => {
+                let mut tous = false;
+                oui(valeur, &mut tous) && { self.widgets = [tous; 3]; true }
+            }
             "barre" => Barre::lit(valeur).map(|b| self.barre = b).is_some(),
             _ => false,
         }
@@ -118,9 +126,10 @@ impl Choix {
         let accent = self.accent.map_or(String::from("fond"), |c| format!("{:06x}", c));
         let barre: alloc::vec::Vec<String> = self.barre.kinds().iter().map(|k| format!("{}", k)).collect();
         format!("accent={}\nverre={}\nflou={}\nombres={}\ncontour={}\ncoins={}\nsouple={}\nvitesse={}\nloupe={}\n\
-            bond={}\nprocesseur={}\nmemoire={}\ndate={}\nwidgets={}\nbarre={}\n",
+            bond={}\nprocesseur={}\nmemoire={}\ndate={}\ncontrole={}\ncalendrier={}\nmachine={}\nbarre={}\n",
             accent, self.verre, self.flou, self.ombres, self.contour, self.coins, self.souple as u8, self.vitesse,
-            self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8, self.widgets as u8,
+            self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8,
+            self.widgets[0] as u8, self.widgets[1] as u8, self.widgets[2] as u8,
             barre.join(","))
     }
 

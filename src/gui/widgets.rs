@@ -145,7 +145,7 @@ const MOIS_LONGS: [&str; 12] = ["JANVIER", "F\u{c9}VRIER", "MARS", "AVRIL", "MAI
 /// Bornes du widget : peintre, calque et degats, une seule definition. Elles
 /// majorent ce qu'il peint, ombre comprise.
 pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
-    if !crate::gui::atelier::reglages::choix().widgets { return (0, 0, 0, 0); }
+    if crate::gui::atelier::reglages::choix().widgets == [false; 3] { return (0, 0, 0, 0); }
     if crate::gui::visuels_widgets::prets() {
         use crate::gui::visuels_widgets::{HAUTEUR, LARGEUR};
         return (fb::width().saturating_sub(LARGEUR + WIDGET_MARGE), BAR_H + WIDGET_MARGE, LARGEUR, HAUTEUR);
@@ -159,8 +159,8 @@ pub(crate) fn zones_widgets() -> alloc::vec::Vec<(i32, i32, i32, i32)> {
     let (x, y, l, h) = widget_rect();
     if l == 0 { return alloc::vec::Vec::new(); }
     if crate::gui::visuels_widgets::prets() {
-        return crate::gui::visuels_widgets::CARTES.iter()
-            .map(|c| (x as i32 + c.0, y as i32 + c.1, c.2 as i32, c.3 as i32)).collect();
+        return crate::gui::visuels_widgets::cartes(x as i32, y as i32).iter().filter(|c| c.height != 0)
+            .map(|c| (c.x, c.y, c.width as i32, c.height as i32)).collect();
     }
     let moitie = l as i32 / 2;
     alloc::vec![(x as i32, y as i32, moitie, h as i32), (x as i32 + moitie, y as i32, l as i32 - moitie, h as i32)]
@@ -182,12 +182,19 @@ pub(crate) fn draw_widget() {
     let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE) as i32;
     let y = (BAR_H + WIDGET_MARGE) as i32;
     let cote = WIDGET_H as i32;
-    for k in 0..2 {
+    // Sans le programme des widgets : l'horloge suit les deux autres cartes.
+    let [controle, calendrier, machine] = crate::gui::atelier::reglages::choix().widgets;
+    for (k, _) in [(0, controle || machine), (1, calendrier)].into_iter().filter(|(_, montree)| *montree) {
         let carte = Rect::new(x + k * (cote + WIDGET_ECART), y, cote as u32, cote as u32);
         matiere::ombre_douce(carte, 26, 8, crate::gui::atelier::reglages::palette().ombre_flottant);
         matiere::plaque_dock(carte, 26);
     }
-    // Horloge : cadran sombre, douze chiffres, aiguilles.
+    if controle || machine { draw_horloge(x, y, cote, &dt); }
+    if calendrier { draw_calendrier(x, y, cote, &dt); }
+}
+
+/// Horloge : cadran sombre, douze chiffres, aiguilles.
+fn draw_horloge(x: i32, y: i32, cote: i32, dt: &rtc::DateTime) {
     let (cx, cy) = (x + cote / 2, y + cote / 2);
     let r = cote / 2 - 10;
     disque_lisse(cx, cy, r, 0, 0x141416, 235);
@@ -226,8 +233,10 @@ pub(crate) fn draw_widget() {
     aiguille(direction(heures), r * 52 / 100, 3, 0xffffff);
     aiguille(direction(dt.minute as u32), r * 78 / 100, 2, 0xffffff);
     disque_lisse(cx, cy, 4, 0, 0xff9f0a, 255);
+}
 
-    // Calendrier : mois et jour a l'accent, sur le verre de l'apparence.
+/// Calendrier : mois et jour a l'accent, sur le verre de l'apparence.
+fn draw_calendrier(x: i32, y: i32, cote: i32, dt: &rtc::DateTime) {
     let p = crate::gui::atelier::reglages::palette();
     let gx = x + cote + WIDGET_ECART;
     let mois = MOIS_LONGS[(dt.month.clamp(1, 12) - 1) as usize];
