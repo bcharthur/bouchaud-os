@@ -495,6 +495,12 @@ impl Client {
         crate::kernel::native::partage::livre(pid, &image, |charge| self.envoie(Genre::Partage, charge));
     }
 
+    /// Ce qu'est devenu le geste que l'Assistant a transmis.
+    pub fn recoit_gestes(&mut self) {
+        if self.image != crate::gui::window_manager::CHEMIN_ASSISTANT { return; }
+        crate::gui::geste::livre(self.pid, |charge| self.envoie(Genre::ReponseGeste, charge));
+    }
+
     pub fn envoie_etat_bureau(&mut self, texte: &str) -> bool { self.envoie(Genre::EtatBureau, texte.as_bytes()) }
 
     fn envoie(&mut self, genre: Genre, charge: &[u8]) -> bool {
@@ -1025,6 +1031,10 @@ impl Client {
                 crate::serial_println!("BOUCHAUD_ASSISTANT_OUVRE acceptee={}", acceptee as u8);
                 false
             }
+            Genre::DemandeGeste => {
+                if self.image == crate::gui::window_manager::CHEMIN_ASSISTANT { crate::gui::geste::demande(self.pid, charge, self.a_le_focus); }
+                false
+            }
             Genre::OuvreDocument => {
                 let chemin = core::str::from_utf8(charge).ok()
                     .filter(|_| self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_FICHIERS)
@@ -1393,6 +1403,7 @@ impl Drop for Client {
         self.clot_composition();
         // Ce qu'on lui envoyait et qu'elle n'a pas pris rend sa place.
         if self.image.ends_with(crate::gui::bibliotheque::NATIVE) { crate::kernel::native::partage::renonce(&self.image); }
+        crate::gui::geste::oublie(self.pid);
         if self.mesure || self.surface.tampons > 1 {
             let b = self.bilan;
             crate::serial_println!(

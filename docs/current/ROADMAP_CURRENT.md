@@ -9,7 +9,7 @@ Au 25 décembre 2026, dans l'ordre.
 5. **GPU** : Vulkan, bureau entier par la carte, quota de mémoire vidéo ([étapes](PILOTE_AMD_3D.md)).
 6. **Stockage** : exFAT, puis un vrai système de fichiers pour `/persist`.
 7. **Matériel** : gestion d'énergie, son HDMI, mesures de cartes autres qu'AMD Cezanne.
-8. **Assistant** : qu'il propose une action et l'exécute après accord, sous les mêmes permissions que les applications.
+8. **Assistant** : il agit après accord sur le son, l'écran et les applications (`BOUCHAUD_ASSISTANT_AGIT_V1`) ; reste à lui faire comprendre plus de formulations, sans jamais laisser le modèle agir.
 9. **Se développer lui-même** : demander une modification dans Bouchaud OS, la construire, l'installer et redémarrer depuis la machine.
 
 Network, IPC et Intelligence Fabric restent des directions, pas des chantiers ouverts. Un jalon se ferme sur un comportement mesuré, au SHA et sur le matériel nommés.

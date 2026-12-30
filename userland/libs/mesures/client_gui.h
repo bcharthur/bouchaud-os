@@ -56,6 +56,8 @@ struct cg_app {
     void (*autre_lit)(void);
     /* Facultatif : le presse-papiers du bureau vient de changer. */
     void (*presse_papiers)(const char *s, size_t n);
+    /* Facultatif : un message du bureau que cette boucle ne traite pas. */
+    void (*message)(uint16_t genre, const uint8_t *c, uint32_t n);
     /* Facultatif : le pointeur bouge bouton enfonce, puis le bouton remonte
      * (`appuye` nul). */
     void (*glisse)(int x, int y, int appuye);
@@ -179,6 +181,7 @@ static inline int cg__pompe(const struct cg_app *a)
             redessine = 1;
         }
         if (genre == CG_COLLE && a->presse_papiers) a->presse_papiers((const char *)c, len);
+        if (a->message && genre >= 0x109) { a->message(genre, c, len); redessine = 1; }
         if (genre == CG_CONFIGURE && len >= 16) {
             uint32_t w = cg__g32(c + 4), h = cg__g32(c + 8);
             if (w && h && w <= cg_aw && h <= cg_ah && (w != cg_l || h != cg_h)) { cg_l = w; cg_h = h; redessine = 1; }

@@ -31,6 +31,17 @@ Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et
 
 Un programme qui porte un manifeste Bouchaud est confiné par le noyau dès son lancement, avant sa première instruction : aucun chemin, aucune prise, aucun autre processus. Fichiers et réseau passent par des poignées, pour ce que le manifeste annonce **et** que la personne accorde, ou pour le seul fichier qu'elle choisit dans le panneau du bureau (noté au journal des permissions). Son dossier privé (`/home/atelier/.donnees/NOM`) est fermé aux autres applications. Règles pures : [`natif.rs`](../../src/kernel/security/natif.rs) ; contrat, preuves et limites : [NATIVE_ABI.md §9](NATIVE_ABI.md).
 
+## Quand l'Assistant agit
+
+Un modèle de langage se laisse convaincre par ce qu'il lit : une page ou un document piégé peut lui faire écrire n'importe quoi. Il n'a donc aucun moyen d'agir (`BOUCHAUD_ASSISTANT_AGIT_V1`).
+
+- Seule la phrase **tapée par la personne** est transmise au système, avant que le modèle ne la voie. Ce que le modèle répond n'est jamais transmis.
+- `system/agent-core` (`geste`) la traduit en une commande d'une liste de huit : `volume`, `apparence`, `luminosite`, `ouvre`, `ferme`, `session`, `poweroff`, `reboot`. Ni fichier, ni compte, ni réseau, ni permission.
+- Le noyau montre la phrase, la commande exacte et deux boutons, au-dessus des fenêtres ; la souris seule y répond. Ouvrir une application se fait sans question : cela n'accorde rien.
+- Limite : si le programme de l'Assistant lui-même était compromis, il pourrait transmettre une autre phrase ; la question la montrerait telle quelle.
+
+Preuve : `tools/ci/banc_assistant_agit.py`, où un faux modèle répond « Éteins l'ordinateur » à tout ; `system/agent-core/tests/gestes.rs`.
+
 ## Tout supprimer
 
 Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul un chiffrement du disque les couvrirait.
