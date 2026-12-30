@@ -32,7 +32,6 @@ static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Le bureau tourne : quelqu'un peut repondre.
 pub fn bureau_ouvert(ouvert: bool) {
-    if ouvert { charge_retirees(); }
     BUREAU.store(ouvert, Ordering::Release);
 }
 
@@ -40,9 +39,10 @@ const FICHIER_RETIREES: &str = "/usr/share/bouchaud/editeurs-retires";
 static CLES_RETIREES: SpinLock<Retirees> = SpinLock::new(Retirees::aucune());
 static RETIREES_LUES: AtomicBool = AtomicBool::new(false);
 
-/// Une fois, avant la premiere application : aucune ne peut reecrire la liste.
-fn charge_retirees() {
-    if RETIREES_LUES.swap(true, Ordering::AcqRel) { return; }
+/// Lue une fois, au demarrage, avant le premier programme : aucun ne peut la
+/// reecrire. Tant qu'elle manque, chaque verification la cherche encore.
+pub fn charge_retirees() {
+    if RETIREES_LUES.load(Ordering::Acquire) { return; }
     let texte = {
         let fs = crate::fs::ramfs::fs();
         let Some(n) = fs.resolve(FICHIER_RETIREES, 0) else { return };
@@ -51,6 +51,7 @@ fn charge_retirees() {
     let (liste, illisibles) = Retirees::lit(&texte);
     crate::serial_println!("BOUCHAUD_CLES_RETIREES nombre={} illisibles={}", liste.nombre(), illisibles);
     *CLES_RETIREES.lock() = liste;
+    RETIREES_LUES.store(true, Ordering::Release);
 }
 
 /// `nouveau` signe-t-il au nom de `ancien` ? Le meme, ou la cle qui l'a remplace.
@@ -72,6 +73,7 @@ fn change() {
 /// Les reponses gardees sur le disque. Relu jusqu'a trouver le fichier : le
 /// volume personnel arrive apres le bureau.
 fn charge() {
+    charge_retirees();
     if CHARGE.load(Ordering::Acquire) { return; }
     let texte = {
         let fs = crate::fs::ramfs::fs();
@@ -253,6 +255,7 @@ fn tourne(application: u16) -> bool {
 /// L'editeur de ce fichier, et l'empreinte de son programme. Une cle retiree ne
 /// prouve plus qui l'a signe : c'est une erreur, pour la personne.
 pub fn editeur_de(node: usize) -> Result<(Editeur, [u8; 64]), String> {
+    charge_retirees();
     let lu = signataire(node)?;
     let (retiree, remplacee) = { let l = CLES_RETIREES.lock(); (l.retiree(&lu.0), l.remplacee(&lu.0)) };
     if retiree {

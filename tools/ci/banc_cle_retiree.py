@@ -35,13 +35,17 @@ class Banc(banc_installation.Banc):
                                (".bouchaud/permissions", f"PERMISSIONS1\n?+?? Outil.bo\n= cle:{publique(volee).hex()} Outil.bo\n".encode())):
             (persist / chemin).parent.mkdir(parents=True, exist_ok=True)
             (persist / chemin).write_bytes(octets)
+            (persist / chemin).chmod(0o755)
         liste = scen / "usr/share/bouchaud/editeurs-retires"
         liste.parent.mkdir(parents=True)
         liste.write_text(f"# banc\n{publique(volee).hex()} {publique(suivante).hex()}\n{publique(perdue).hex()}\n")
-        return "desktop\n"
+        return "/persist/Applications/Outil.bo\necho AVANT_BUREAU_FINI\ndesktop\n"
 
     def joue(self):
         self.exige(self.attend(r"BOUCHAUD_CLES_RETIREES nombre=2 illisibles=0", self.o.attente_boot) is not None, "le systeme lit sa liste avant la premiere application")
+        self.exige(self.attend(r"AVANT_BUREAU_FINI", 30) is not None, "un script lance l'application avant le bureau")
+        avant_bureau = self.texte().split("AVANT_BUREAU_FINI")[0]
+        self.exige("BOUCHAUD_CLE_RETIREE_REFUSEE" in avant_bureau and "SONDE_NATIF" not in avant_bureau, "elle est deja refusee")
         self.exige(self.attend(r"APP_GUI_PRETE titre=Fichiers", 60) is not None, "Fichiers s'ouvre")
         time.sleep(2.5)
         self.capture("1-fichiers")

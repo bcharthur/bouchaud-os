@@ -501,6 +501,9 @@ fn construit_tache(
     for s in &scripts { crate::kernel::security::policy::script_de(&process, s); }
     if let ImageSource::Node(node) = source {
         if let Some(m) = manifeste(node).map_err(|m| alloc::format!("{} : {}", name, m))? {
+            // Le terminal et les scripts lancent par ici : la meme regle que le bureau.
+            let chemin = process.metadata.lock().name.clone();
+            crate::kernel::security::autorisations::reconnait(&chemin, node).map_err(|m| alloc::format!("{} : {}", name, m))?;
             crate::kernel::security::policy::confine_natif(&process, m);
         }
     }

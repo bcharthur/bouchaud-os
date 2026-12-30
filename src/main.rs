@@ -418,6 +418,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
 
     // 6. Mode non interactif : si le disque de donnees a depose un `/autorun`,
     //    on le joue et la machine s'eteint. Ne rend la main que sans script.
+    kernel::security::autorisations::charge_retirees();
     kernel::autorun::run_if_present();
 
     // 7. Boucle interactive.
