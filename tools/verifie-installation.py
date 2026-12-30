@@ -214,6 +214,13 @@ def regle_disque_occupe(install, fautes):
             "installation.rs : un disque portant des partitions etrangeres "
             "n'est plus refuse ; elles seraient detruites sans avertissement."
         )
+    # Sans table GPT, un disque peut porter un ancien Windows (MBR), un volume
+    # chiffre, ou ne plus se lire : il n'est pas vierge pour autant.
+    if "Err(_) => sans_table(&mut disque)?" not in bloc:
+        fautes.append(
+            "installation.rs : un disque sans table GPT est pris pour un disque "
+            "vierge."
+        )
     # Le refus doit precede la premiere ecriture.
     refus = bloc.find("DisqueOccupe")
     ecriture = bloc.find("ecrit_table")

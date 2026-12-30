@@ -485,7 +485,7 @@ pub fn installe(
             .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid)),
         Err(_) => sans_table(&mut disque)?.is_some(),
     };
-    if etrangere && !ecrase {
+    if !ecrase && etrangere {
         return Err(Erreur::DisqueOccupe);
     }
 
