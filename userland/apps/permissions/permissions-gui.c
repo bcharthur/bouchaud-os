@@ -104,6 +104,7 @@ static void demande(const struct appli *a, int perm, int accordee)
 
 /* Supprimer se confirme sur place : le premier clic arme le bouton, un second,
  * distinct, l'exécute. Armé, il se désarme seul. */
+#define ENTETE 118 /* fin des titres de colonnes */
 #define ARME_MIN_MS 500
 #define ARME_MAX_MS 5000
 static unsigned arme;
@@ -154,6 +155,18 @@ static void bouton_sur(int x, int y, int l, const struct appli *a, int i, int qu
 
 static void nom_court(int x, int y, const char *s, int xmax) { at_ecrit_court(cg_toile(), &cg_p14, x, y, s, AT_ENCRE, 1, xmax); }
 
+/* Les titres restent en place : sans eux, un interrupteur ne dit pas ce qu'il
+ * permet. */
+static void dessine_titres(int W)
+{
+    int x = 16, col = (W - 32 - G) / N_PERM;
+    cg_boite(0, 88, W, ENTETE - 88, AT_CONTENU);
+    for (int p = 0; p < N_PERM; p++) {
+        int cx = x + G + col * p + col / 2, l = atelier_largeur(&cg_p12, titres[p]);
+        cg_texte(&cg_p12, cx - l / 2, 96, titres[p], AT_DOUCE, 1, W);
+    }
+}
+
 static int dessine_applis(int y, int W)
 {
     const struct at_toile *t = cg_toile();
@@ -163,11 +176,7 @@ static int dessine_applis(int y, int W)
         cg_texte(&cg_p13, x, y + 34, "Installez un programme Linux ou Windows depuis Logiciels : il apparaîtra ici, sans aucun droit.", AT_DOUCE, 0, W - 16);
         return y + 70;
     }
-    for (int p = 0; p < N_PERM; p++) {
-        int cx = x + G + col * p + col / 2, l = atelier_largeur(&cg_p12, titres[p]);
-        cg_texte(&cg_p12, cx - l / 2, y, titres[p], AT_DOUCE, 1, W);
-    }
-    y += 24;
+    y += 24; /* la place de `dessine_titres` */
     for (int i = 0; i < n_applis; i++, y += 62) {
         const struct appli *a = &applis[i];
         char s[120];
@@ -254,6 +263,7 @@ static void dessine(uint32_t l, uint32_t h)
     int fin = page ? dessine_journal(98 - defile, W, H) : dessine_applis(98 - defile, W);
     /* L'en-tete passe devant la liste qui defile. */
     cg_boite(0, 0, W, 88, AT_CONTENU);
+    if (!page && n_applis) dessine_titres(W);
     cg_texte(&cg_p16, 16, 14, "Ce que vos applications ont le droit de faire", AT_ENCRE, 1, W - 230);
     cg_texte(&cg_p12, 16, 38, "Rien n'est permis sans votre accord. Un accès retiré est coupé tout de suite.", AT_DOUCE, 0, W - 230);
     at_segments(cg_toile(), &cg_p13, W - 226, 16, 210, 30, onglets, 2, page);
@@ -293,7 +303,7 @@ static void clic(int x, int y)
         const struct zone *z = &zones[i];
         if (x < z->x || x >= z->x + z->l || y < z->y || y >= z->y + z->h) continue;
         if (z->page >= 0) { page = z->page; defile = 0; }
-        else if (y < 88) return;
+        else if (y < (page ? 88 : ENTETE)) return;
         else if (z->perm >= N_PERM) supprime(&applis[z->appli], z->perm);
         else demande(&applis[z->appli], z->perm, applis[z->appli].etat[z->perm] != PERMISE);
         return;
