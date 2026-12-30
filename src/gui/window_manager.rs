@@ -3885,6 +3885,7 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 fn ouvre_panneau_radio(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, bluetooth: bool) {
     let (titre, page) = if bluetooth { ("Bluetooth", "bluetooth") } else { ("Wi\u{2011}Fi", "wifi") };
     if let Some(i) = wins.iter().position(|w| w.title == titre && w.app.client().is_some_and(|c| c.image == CHEMIN_REGLAGES)) {
+        wins[i].min = false;
         remonte_fenetre(wins, i);
         degats.tout();
         return;
