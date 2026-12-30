@@ -305,6 +305,7 @@ enum Genre : uint16_t {
     EffaceDonnees = 17,
     Previent = 18,
     Telecharge = 19,
+    DemandeGeste = 20,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -320,6 +321,7 @@ enum Genre : uint16_t {
     OuvreOnglet = 0x10A,
     EtatBureau = 0x10B,
     Partage = 0x10C,
+    ReponseGeste = 0x10D,
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans
