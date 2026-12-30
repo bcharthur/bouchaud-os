@@ -68,6 +68,7 @@ struct Disque {
 static DISQUE: SleepMutex<Option<Disque>> = SleepMutex::new(None);
 static PRESENT: AtomicBool = AtomicBool::new(false);
 static ECHEANCES: AtomicU32 = AtomicU32::new(0);
+static ERREURS: AtomicU32 = AtomicU32::new(0);
 
 fn lit32(base: usize, d: usize) -> u32 { unsafe { read_volatile((base + d) as *const u32) } }
 fn ecrit32(base: usize, d: usize, v: u32) { unsafe { write_volatile((base + d) as *mut u32, v) } }
@@ -136,8 +137,12 @@ impl Disque {
         let bon = fini && lit32(self.port, IS) & IS_ERREUR == 0 && lit32(self.port, TFD) & 1 == 0;
         if fini { ECHEANCES.store(0, Ordering::Release) } else { ECHEANCES.fetch_add(1, Ordering::AcqRel); }
         if !bon {
-            crate::serial_println!("BOUCHAUD_AHCI_ERREUR commande={:#04x} lba={} fini={} is={:#x} tfd={:#x} serr={:#x}",
-                commande, lba, fini as u8, lit32(self.port, IS), lit32(self.port, TFD), lit32(self.port, SERR));
+            // Un appelant qui reessaie sans fin ne doit pas noyer le journal.
+            let n = ERREURS.fetch_add(1, Ordering::Relaxed) + 1;
+            if n <= 8 || n.is_power_of_two() {
+                crate::serial_println!("BOUCHAUD_AHCI_ERREUR n={} commande={:#04x} lba={} fini={} is={:#x} tfd={:#x} serr={:#x}",
+                    n, commande, lba, fini as u8, lit32(self.port, IS), lit32(self.port, TFD), lit32(self.port, SERR));
+            }
             // Une erreur fige le port : on le relance pour la commande suivante.
             if !self.eveille() { ECHEANCES.store(HORS_SERVICE, Ordering::Release); }
         }
