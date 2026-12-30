@@ -7,7 +7,8 @@
   3. elle confirme : la machine redemarre ;
   4. QEMU est TUE pendant l'effacement ;
   5. au demarrage suivant, le disque refuse d'ecrire : rien n'est ouvert ;
-  6. le demarrage d'apres termine : la machine est comme neuve.
+  6. au suivant, la demande elle-meme est illisible : rien n'est ouvert ;
+  7. le demarrage d'apres termine : la machine est comme neuve.
 
 Le juge est EXTERIEUR : les octets des documents sont cherches dans l'image du
 disque, avant et apres. Niveau de preuve : QEMU, jamais PHYSICAL.
@@ -51,13 +52,23 @@ class Banc(BancAssistant):
         self.nvme.unlink(missing_ok=True)
         disque(self.nvme)
 
-    def demarre(self, refuse=False):
-        """`refuse` : le disque lit, mais rend une erreur a chaque ecriture."""
+    def marques(self) -> list:
+        """Les secteurs qui portent la demande, dans l'image."""
+        marque, taille = b"BOUCHAUD-EFFACE1", self.nvme.stat().st_size
+        with self.nvme.open("rb") as f:
+            debut = taille - (300 << 20)
+            f.seek(debut)
+            octets = f.read()
+        return [(debut + i) // 512 for i in range(0, len(octets), 512) if octets.startswith(marque, i)]
+
+    def demarre(self, refuse="", secteurs=()):
+        """`refuse` : ce que le disque rate, `write` ou `read` ; `secteurs` : la seulement."""
         nvme = f"format=raw,if=none,id=n,cache=writeback,file={self.nvme}"
         if refuse:
             regle = self.sortie / "refuse.conf"
-            regle.write_text('[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nonce = "off"\n')
-            nvme = ("driver=raw,if=none,id=n,cache=writeback,werror=report,file.driver=blkdebug,"
+            regle.write_text("".join(f'[inject-error]\nevent = "none"\niotype = "{refuse}"\nerrno = "5"\nonce = "off"\n{ou}'
+                                     for ou in [f'sector = "{s}"\n' for s in secteurs] or [""]))
+            nvme = ("driver=raw,if=none,id=n,cache=writeback,werror=report,rerror=report,file.driver=blkdebug,"
                     f"file.config={regle},file.image.driver=file,file.image.filename={self.nvme}")
         self.tour = getattr(self, "tour", 0) + 1
         self.log = self.sortie / f"serie-{self.tour}.log"
@@ -122,9 +133,19 @@ class Banc(BancAssistant):
         self.exige("BOUCHAUD_EFFACEMENT fin" not in self.texte() and "TEMOIN_RESTE" not in self.texte(), "coupee en plein effacement")
         self.arrete()
 
-        self.demarre(refuse=True)
+        self.demarre(refuse="write")
         self.exige(self.attend(r"BOUCHAUD_EFFACEMENT fin=0", self.o.attente_boot) is not None, "un disque qui refuse d'ecrire est dit")
         self.exige(self.attend(r"PERSIST_MONTAGE etat=echec raison=effacement_incomplet", 30) is not None, "la suppression reste due")
+        time.sleep(10)
+        self.exige("ATELIER_MONTE" not in self.texte() and not FATAL.search(self.texte()), "et rien de la personne n'est ouvert")
+        self.qemu.kill()
+        self.qemu.wait()
+        self.arrete()
+
+        marques = self.marques()
+        self.exige(len(marques) == 2, f"la demande est sur deux secteurs ({len(marques)})")
+        self.demarre(refuse="read", secteurs=marques)
+        self.exige(self.attend(r"PERSIST_MONTAGE etat=echec", self.o.attente_boot) is not None, "une demande illisible n'est pas une absence de demande")
         time.sleep(10)
         self.exige("ATELIER_MONTE" not in self.texte() and not FATAL.search(self.texte()), "et rien de la personne n'est ouvert")
         self.qemu.kill()

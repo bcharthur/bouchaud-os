@@ -27,17 +27,42 @@ pub fn demande_effacement() -> bool {
 
 pub fn effacement_demande() -> bool { etat_montage() == EtatMontage::Echec("effacement_demande") }
 
-/// Avant le montage : termine un effacement demande. `None` : rien n'etait
-/// demande. `Some(false)` : le disque a refuse, la marque reste pour la suite.
-fn termine_l_effacement() -> Option<bool> {
-    let base = debut()?;
-    let mut deux = vec![0u8; 2 * SECTOR_SIZE];
-    if volume_lit(base, 2, &mut deux) != 2 || !deux.chunks(SECTOR_SIZE).any(|s| s.starts_with(MARQUE_EFFACEMENT)) {
-        return None;
+/// Les donnees de la personne doivent-elles rester fermees ? Leur suppression
+/// est due, ou l'on ne sait pas lire si elle l'est.
+pub fn donnees_fermees() -> bool {
+    matches!(etat_montage(), EtatMontage::Echec("effacement_incomplet" | "effacement_inconnu"))
+}
+
+/// Une suppression est-elle demandee ? `None` : aucun des deux secteurs ne se
+/// lit. Un seul suffit a repondre : la demande n'est confirmee a la personne
+/// qu'une fois la marque sur les deux.
+fn effacement_du(base: u64) -> Option<bool> {
+    let mut un = vec![0u8; SECTOR_SIZE];
+    let mut lus = 0;
+    for i in 0..2 {
+        if volume_lit(base + i, 1, &mut un) != 1 { continue; }
+        if un.starts_with(MARQUE_EFFACEMENT) { return Some(true); }
+        lus += 1;
+    }
+    (lus > 0).then_some(false)
+}
+
+/// Avant le montage : termine un effacement demande. `Err` : rien de la
+/// personne ne doit etre ouvert, et pourquoi. La marque reste pour la suite.
+fn termine_l_effacement() -> Result<(), &'static str> {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    let Some(base) = debut() else { return Ok(()) };
+    match effacement_du(base) {
+        Some(false) => return Ok(()),
+        Some(true) => {}
+        None => {
+            crate::serial_println!("BOUCHAUD_EFFACEMENT marque=illisible");
+            pose(Icone::Alerte, "Vos donn\u{e9}es restent ferm\u{e9}es", "Le disque ne r\u{e9}pond pas bien. Red\u{e9}marrez pour r\u{e9}essayer.", Cible::Aucune);
+            return Err("effacement_inconnu");
+        }
     }
     let debut_ms = crate::kernel::timer::monotonic_ms();
     crate::serial_println!("BOUCHAUD_EFFACEMENT debut");
-    use crate::gui::notifications::{pose, Cible, Icone};
     pose(Icone::Stockage, "Suppression de vos donn\u{e9}es", "Encore une minute ou deux. \u{c9}teindre ne l'annule pas.", Cible::Aucune);
     let mut effaces = 0u64;
     let mut fait = true;
@@ -49,8 +74,7 @@ fn termine_l_effacement() -> Option<bool> {
             None => { fait = false; break; }
         }
     }
-    deux.fill(0);
-    let fait = fait && volume_barriere() && volume_ecrit(base, 2, &deux) == 2 && volume_barriere();
+    let fait = fait && volume_barriere() && volume_ecrit(base, 2, &vec![0u8; 2 * SECTOR_SIZE]) == 2 && volume_barriere();
     crate::serial_println!("BOUCHAUD_EFFACEMENT fin={} octets={} ms={}", fait as u8, effaces * SECTOR_SIZE as u64,
         crate::kernel::timer::monotonic_ms() - debut_ms);
     if fait {
@@ -58,7 +82,7 @@ fn termine_l_effacement() -> Option<bool> {
     } else {
         pose(Icone::Alerte, "Suppression incompl\u{e8}te", "Rien n'est ouvert ; elle reprendra au prochain d\u{e9}marrage.", Cible::Aucune);
     }
-    Some(fait)
+    if fait { Ok(()) } else { Err("effacement_incomplet") }
 }
 
 /// Rend le nombre de secteurs ecrits : lire d'abord epargne l'usure du disque.

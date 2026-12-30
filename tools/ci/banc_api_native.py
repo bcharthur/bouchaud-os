@@ -133,6 +133,8 @@ class Banc(banc_permissions.Banc):
         # Changer d'avis coupe ce qui est deja ouvert.
         lignes = re.findall(r"PERMISSIONS_BOUTON application=(\d+) permission=\w+ etat=\d x=\d+ y=\d+ nom=Essai\b", self.texte())
         self.exige(bool(lignes) and g is not None, "l'application Permissions la montre")
+        self.exige(re.search(r"PERMISSIONS_BOUTON .*nom=Carnet\b", self.texte()) is not None,
+                   "et Carnet, livre avec le systeme, avant sa premiere question")
         self.numero, self.ox, self.oy = lignes[-1], int(g.group(1)) + 1, int(g.group(2)) + 33
         self.clique(self.ox + 60, self.oy + 480)
         time.sleep(0.6)
@@ -199,18 +201,15 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.5)
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "rouverte, elle retrouve ses deux lignes")
-        self.recherche(ox, oy)
+        self.recherche()
         avant = self.lance("Futur")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
                    "une application trop recente dit pourquoi elle ne s'ouvre pas")
         time.sleep(0.8)
         self.capture("07-trop-recente")
 
-    def recherche(self, ox: int, oy: int):
+    def recherche(self):
         """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""
-        g = self.attend(r"FENETRE_GEOMETRIE .* fermer_x=(\d+) fermer_y=(\d+) titre=Carnet", 10, self.texte().rfind("CARNET pret"))
-        if g: self.clique(int(g.group(1)), int(g.group(2)))
-        time.sleep(1.5)
         x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
         self.clique(x + l // 2, y + h // 2)
         time.sleep(1.2)

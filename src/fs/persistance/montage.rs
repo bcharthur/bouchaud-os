@@ -49,8 +49,8 @@ fn zone_vierge(base: u64) -> Option<bool> {
 pub fn monte() -> usize {
     // Ici et pas chez les appelants : aucun chemin de demarrage ne doit monter
     // ce que la personne a demande de supprimer.
-    if termine_l_effacement() == Some(false) {
-        note_montage(EtatMontage::Echec("effacement_incomplet"));
+    if let Err(raison) = termine_l_effacement() {
+        note_montage(EtatMontage::Echec(raison));
         return 0;
     }
     let (n, e) = monte_avec_etat();

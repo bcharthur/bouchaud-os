@@ -231,8 +231,8 @@ pub fn action(charge_utile: &[u8]) -> bool {
 fn installees() -> Vec<String> {
     let mut noms = Vec::new();
     let fs = crate::fs::ramfs::fs();
-    for racine in ["/home/atelier/Applications", "/persist/Applications", "/Applications", "/persist/apps"] {
-        let Some(dossier) = fs.resolve(racine, 0) else { continue };
+    for racine in permissions::RACINES {
+        let Some(dossier) = fs.resolve(racine.trim_end_matches('/'), 0) else { continue };
         for i in fs.enfants(dossier) {
             let nom = fs.nodes[i].name_str();
             // Une application native est UN fichier `.bo`.
@@ -243,7 +243,7 @@ fn installees() -> Vec<String> {
             };
             if !installee { continue; }
             if nom.starts_with('.') && nom != ".wine" { continue; }
-            if let Some(nom) = permissions::application_de(&alloc::format!("{racine}/{nom}/")) {
+            if let Some(nom) = permissions::application_de(&alloc::format!("{racine}{nom}/")) {
                 if !noms.iter().any(|n| n == nom) { noms.push(nom.to_string()); }
             }
         }
