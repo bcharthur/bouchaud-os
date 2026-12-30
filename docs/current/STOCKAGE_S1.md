@@ -65,6 +65,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - **« Remettre à sa place »** recopie l'élément où il était et met d'abord la version actuelle à la corbeille : la reprise se défait aussi.
 - Documents, Images et la corbeille mènent à ce volume **s'ils sont encore vides**, comme Téléchargements. Un dossier déjà rempli reste dans `/persist`, sans versions d'avant : rien n'est déplacé sans la personne.
 - Ce qu'on efface reste lisible dans `/avant` jusqu'à deux mois. « Supprimer toutes mes données » efface aussi les états d'avant. « Effacer » une application dans Permissions, non : ses données d'avant y restent, refusées aux autres applications.
+- Deux dates restent ouvertes en mémoire à la fois. Une troisième en referme une où aucun programme ne se trouve ; s'il y en a partout, le programme délogé voit un dossier vide, jamais le contenu d'une autre date.
 - Une application a besoin de la permission « Mes fichiers » pour lire `/avant` ; les identifiants et les données privées des autres y restent refusés.
 
 ## Preuves

@@ -11,9 +11,9 @@
 
 use super::atelier;
 use super::atelier_format::Avant;
-use super::ramfs::fs;
-use crate::kernel::sync::SleepMutex;
-use alloc::collections::BTreeMap;
+use super::ramfs::{fs, FileSystem, NodeKind};
+use crate::kernel::sync::{SleepMutex, SpinLock};
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,6 +24,45 @@ struct Jour { etat: Avant, nom: String, noeud: usize, ouvert: bool }
 
 /// Toujours pris avant le RAMFS, jamais en tenant autre chose que la transaction.
 static JOURS: SleepMutex<Vec<Jour>> = SleepMutex::new(Vec::new());
+
+/// Les dossiers retires, dont un programme peut garder le numero, et depuis quand
+/// personne ne les designe.
+static MORTS: SpinLock<Vec<(usize, Option<u64>)>> = SpinLock::new(Vec::new());
+/// Entre deux releves : un descripteur passe d'un programme a l'autre pendant le
+/// premier se voit au second.
+const DEUX_RELEVES_MS: u64 = 2_000;
+
+fn retire(systeme: &mut FileSystem, noeud: usize) {
+    let Ok(arbre) = systeme.arbre(noeud) else { return };
+    let mut morts = MORTS.lock();
+    for &n in arbre.iter().rev() {
+        if systeme.nodes[n].kind != NodeKind::Dir { systeme.libere_noeud(n); }
+        else if systeme.enterre_dossier(n) { morts.push((n, None)); }
+    }
+}
+
+/// Les dossiers que des programmes ont ouverts, ou ou ils se trouvent.
+fn designes() -> BTreeSet<usize> {
+    use crate::kernel::fd::FdKind;
+    let mut n = BTreeSet::new();
+    for p in crate::kernel::task::processes() {
+        n.insert(p.metadata.lock().cwd);
+        n.extend(p.files.lock().iter().filter_map(|d| match d.kind { FdKind::Dir(i) => Some(i), _ => None }));
+    }
+    n
+}
+
+fn oublie_les_morts(designes: &BTreeSet<usize>) {
+    let maintenant = crate::kernel::timer::monotonic_ms();
+    let mut systeme = fs();
+    MORTS.lock().retain_mut(|(n, libre)| {
+        if designes.contains(n) { *libre = None; return true; }
+        let depuis = *libre.get_or_insert(maintenant);
+        if maintenant - depuis < DEUX_RELEVES_MS { return true; }
+        systeme.oublie_dossier(*n);
+        false
+    });
+}
 
 /// « 2026-12-30 23h40 », a l'heure de la personne.
 fn nom_de(date: u64) -> String {
@@ -42,7 +81,7 @@ pub fn montre(etats: impl Iterator<Item = Avant>) {
     let mut systeme = fs();
     jours.retain(|j| {
         let garde = etats.contains(&j.etat);
-        if !garde { let _ = systeme.retire_arbre(j.noeud); }
+        if !garde { retire(&mut systeme, j.noeud); }
         garde
     });
     let racine = match systeme.resolve(RACINE, 0) {
@@ -58,7 +97,8 @@ pub fn montre(etats: impl Iterator<Item = Avant>) {
             .find(|n| systeme.find_child(racine, n).is_none()).unwrap_or(base);
         let Ok(noeud) = systeme.mkdir_at(racine, &nom) else { continue };
         let n = &mut systeme.nodes[noeud];
-        (n.mode, n.uid, n.gid, n.mtime) = (0o500, 0, 0, etat.date);
+        // Chaque compte y entre ; les droits de ce qu'il contient sont ceux d'alors.
+        (n.mode, n.uid, n.gid, n.mtime) = (0o555, 0, 0, etat.date);
         jours.push(Jour { etat, nom, noeud, ouvert: false });
     }
     // Du plus ancien au plus recent : le premier ouvert est le premier referme.
@@ -66,16 +106,24 @@ pub fn montre(etats: impl Iterator<Item = Avant>) {
 }
 
 /// Un appel systeme nomme `chemin` : si c'est dans un etat d'avant, ses noeuds
-/// existent au retour. Ne pas tenir le RAMFS.
-pub fn ouvre(chemin: &str) {
-    let Some(reste) = chemin.strip_prefix("/avant/") else { return };
+/// existent au retour. Vrai : ils viennent d'etre crees, et un lien qui y mene se
+/// suit maintenant. Ne pas tenir le RAMFS.
+pub fn ouvre(chemin: &str) -> bool {
+    let Some(reste) = chemin.strip_prefix("/avant/") else { return false };
     let nom = reste.split('/').next().unwrap_or("");
     let mut jours = JOURS.lock();
-    let Some(i) = jours.iter().position(|j| j.nom == nom && !j.ouvert) else { return };
+    let Some(i) = jours.iter().position(|j| j.nom == nom && !j.ouvert) else { return false };
+    let designes = designes();
+    oublie_les_morts(&designes);
     if jours.iter().filter(|j| j.ouvert).count() >= OUVERTS_MAX {
-        if let Some(j) = jours.iter_mut().find(|j| j.ouvert) {
-            referme(j);
-        }
+        // Plutot un etat ou personne ne se trouve.
+        let occupes: Vec<usize> = {
+            let systeme = fs();
+            jours.iter().filter(|j| j.ouvert && designes.iter().any(|&d| systeme.nodes.get(d).is_some_and(|n| n.used) && systeme.est_sous(d, j.noeud)))
+                .map(|j| j.noeud).collect()
+        };
+        let i = jours.iter().position(|j| j.ouvert && !occupes.contains(&j.noeud)).or_else(|| jours.iter().position(|j| j.ouvert));
+        if let Some(i) = i { referme(&mut jours[i]); }
     }
     let (etat, noeud) = (jours[i].etat, jours[i].noeud);
     let debut = crate::kernel::timer::monotonic_ms();
@@ -85,11 +133,13 @@ pub fn ouvre(chemin: &str) {
             jours[i].ouvert = true;
             crate::serial_println!("BOUCHAUD_AVANT_OUVERT jour=\"{}\" entrees={} ms={}", jours[i].nom, entrees,
                 crate::kernel::timer::monotonic_ms().saturating_sub(debut));
+            true
         }
         Err(raison) => {
             // Jamais un etat a moitie : il passerait pour entier.
             referme(&mut jours[i]);
             crate::serial_println!("BOUCHAUD_AVANT_ILLISIBLE jour=\"{}\" raison={}", jours[i].nom, raison);
+            false
         }
     }
 }
@@ -97,7 +147,7 @@ pub fn ouvre(chemin: &str) {
 fn referme(j: &mut Jour) {
     let mut systeme = fs();
     let enfants: Vec<usize> = systeme.enfants(j.noeud).collect();
-    for e in enfants { let _ = systeme.retire_arbre(e); }
+    for e in enfants { retire(&mut systeme, e); }
     systeme.nodes[j.noeud].mtime = j.etat.date;
     j.ouvert = false;
 }

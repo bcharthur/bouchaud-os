@@ -81,7 +81,11 @@ fn absolute(path: String, fin: bool) -> Result<String, i64> {
     };
     crate::fs::avant::ouvre(&path);
     let suivi = crate::fs::liens::suit(&*ramfs::fs(), &path, fin).map_err(|_| -errno::ELOOP)?;
-    Ok(suivi.unwrap_or(path))
+    match suivi {
+        None => Ok(path),
+        Some(vrai) if crate::fs::avant::ouvre(&vrai) => crate::kernel::security::filesystem::sans_liens(&path, fin).map_err(|_| -errno::ELOOP),
+        Some(vrai) => Ok(vrai),
+    }
 }
 
 /// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : le descripteur OUVERT que designe un
@@ -121,7 +125,6 @@ fn resolve(path: &str) -> Option<usize> {
 /// dernier composant n'est suivi que si `fin`.
 fn absolute_at(dirfd: i32, path: &str, fin: bool) -> Result<String, i64> {
     let sans_liens = |chemin: &str| {
-        crate::fs::avant::ouvre(chemin);
         crate::kernel::security::filesystem::sans_liens(chemin, fin).map_err(|_| -errno::ELOOP)
     };
     if path.starts_with('/') {
