@@ -43,6 +43,20 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 
 <sub>Captures du Trigkey, 25 décembre 2026, image `d932c1eeaca5`, recadrées sur la fenêtre. L'Assistant est un petit modèle : il peut se tromper.</sub>
 
+### L'IA observe, explique et propose. La personne décide.
+
+L'Assistant tourne entièrement sur la machine. Il lit de vraies mesures, et peut faire ce qu'on lui demande : le son, l'écran, les applications. **Ce que le modèle écrit ne déclenche jamais rien** : seule la phrase que vous tapez compte, le système montre la commande exacte et attend votre clic. Une page piégée qu'il résumerait ne peut donc pas agir à votre place. [Comment](docs/current/SECURITY_MODEL.md#quand-lassistant-agit)
+
+### Une sécurité qui se vérifie
+
+- **Rien par défaut** : une application téléchargée n'a ni Internet, ni vos documents, ni vos clés, avant votre réponse. Un accès retiré est coupé aussitôt, même en plein transfert.
+- **Chaque application chez elle** : un dossier privé que ses voisines ne lisent pas ; Permissions montre ce qui a été utilisé ou refusé.
+- **Tout est signé** : le système et les applications. Une version modifiée ne s'ouvre pas ; une version cassée laisse revenir la précédente.
+
+### Prêt pour l'ordinateur quantique
+
+Une conversation chiffrée peut être enregistrée aujourd'hui et ouverte dans quinze ans. Bouchaud OS échange donc ses clés avec **X25519 et ML‑KEM‑768**, et signe avec **Ed25519 et ML‑DSA‑65**, les algorithmes normalisés par le NIST : il faudrait casser les deux. Écrits ici, vérifiés contre les vecteurs du NIST et contre OpenSSL. Pas encore couverts : Nautile, le catalogue de paquets ; aucun audit extérieur.
+
 ## À quoi ça ressemble
 
 Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche (images `80964ef25808` et `deebd1937f71`).
@@ -89,6 +103,7 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 | Notes, Fichiers | ✅ | Machine réelle |
 | Bouchaud Commande : demander en français, chercher une commande avec `/`, ouvrir ou fermer une application, interroger l'Assistant | ✅ | Machine réelle |
 | Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
+| L'Assistant agit : « passe le bureau en mode sombre », « baisse le son », « ouvre la calculatrice » ; le système demande l'accord | ✅ | Émulateur |
 | Permissions par application : réseau, documents, clés USB, carte graphique | ✅ [limites](docs/current/KNOWN_LIMITATIONS.md) | Machine réelle pour la carte graphique ; les quatre sous émulateur |
 | `diagnostic` : dire en français ce qui ralentit ou chauffe | ✅ | Machine réelle |
 | Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
@@ -98,6 +113,13 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 | Wi-Fi WPA2 | ⚠️ connexion prouvée depuis le laboratoire, pas encore depuis les Réglages | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
+| Son des applications natives, mélangé, coupé application par application | ✅ pas de micro | Émulateur |
+| Applications natives (`bo`) : fichiers, réseau, fenêtres, tâches, canaux, permissions, sans POSIX | ✅ [les écrire](docs/current/ECRIRE_UNE_APPLICATION.md) | Machine réelle |
+| Une application tombe : le bureau reste, elle se rouvre d'un clic | ✅ | Émulateur |
+| Relais : un fichier entre un téléphone et l'ordinateur, par un code à scanner | ⚠️ non chiffré, chez soi seulement ; jamais essayé avec un vrai téléphone | Machine réelle depuis un PC |
+| Les applications se mettent à jour seules, et reviennent en arrière si la nouvelle version tombe | ✅ | Émulateur |
+| Une clé d'éditeur volée se retire de toutes les machines | ✅ | Émulateur |
+| Échange de clés et signatures qui résistent à un ordinateur quantique | ✅ [ce qui est couvert](docs/current/SECURITY_MODEL.md#face-à-un-ordinateur-quantique-bouchaud_post_quantique_v1) | Émulateur ; vrais sites depuis un PC |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
 | 3D OpenGL par le GPU AMD, en fenêtre | ⚠️ endurance non jouée, pas de Vulkan | Machine réelle |
