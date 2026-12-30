@@ -44,7 +44,9 @@ for tok in ("if d.vendor != 0x8086 { return None; }", "0x100E => Puce::Emulee,",
 for tok in ("puce(device).is_some()", "let Some(modele) = puce(&dev) else { return false };"):
     req(tok in e1000, f"e1000 choisit sa carte sans sa liste: {tok}")
 req("rtl8168::init_with_device" in e1000, "dispatcher RTL8168 absent")
-req("SansConfiguration" in net and "using_rtl8168" in net,
+carte = e1000[e1000.find("pub fn carte_reelle()"):][:200]
+req("SansConfiguration" in net and "None if e1000::carte_reelle() => Demarrage::SansConfiguration" in net
+    and "rtl8168::is_ready()" in carte and "PUCE != Puce::Emulee" in carte,
     "fallback QEMU encore utilisable sur NIC physique")
 req("find_xhci" in pci, "inventaire xHCI absent")
 for tok in ("boot.ramdisk", "mount_boot_ramdisk", "BOUCHAUD_TRIGKEY_LADYBIRD_RAMDISK_OK", "BOUCHAUD_TRIGKEY_XHCI_PRESENT"):
