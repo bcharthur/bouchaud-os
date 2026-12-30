@@ -116,8 +116,9 @@ impl Barre {
         if !PRETE.swap(true, Release) {
             crate::serial_println!("BOUCHAUD_SMOOTH_PRETE pid={}", client.pid);
         }
-        // Les bancs visent la barre d'apres cette ligne.
-        if deplacee { crate::gui::window_manager::journalise_demarrer(window::fenetres_autres(wins).count()); }
+        // Les bancs visent la barre d'apres cette ligne : pas avant que le
+        // bureau n'ecoute les clics.
+        if deplacee && crate::gui::window_manager::BUREAU_OUVERT.load(Acquire) { crate::gui::window_manager::journalise_demarrer(window::fenetres_autres(wins).count()); }
         true
     }
 
