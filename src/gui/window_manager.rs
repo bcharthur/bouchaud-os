@@ -4151,6 +4151,7 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
         (fb::width() as i32 - w) / 2, BAR_H as i32 + 8,
         w, h, crate::gui::windowing::WindowFlags::STANDARD,
         App::Application { client: alloc::boxed::Box::new(client) });
+    crate::gui::bibliotheque::connait(chemin);
     clamp_win(&mut win);
     ouvre_fenetre(wins, win, degats);
     if let Some(last) = wins.last_mut() {

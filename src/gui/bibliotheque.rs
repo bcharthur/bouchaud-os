@@ -47,6 +47,12 @@ fn lit(chemin: &str) -> Option<Vec<u8>> {
     crate::fs::backing::contenu(noeud)
 }
 
+/// Une application s'ouvre avant que la liste ait ete lue : le dock et les avis
+/// ont deja besoin de son icone.
+pub fn connait(exec: &str) {
+    if exec.ends_with(NATIVE) && !liste().iter().any(|a| a.exec == exec) { rafraichit(); }
+}
+
 /// Relit l'etat et les manifestes ; appelee a l'ouverture du lanceur.
 pub fn rafraichit() {
     let mut v: Vec<Installee> = Vec::new();
