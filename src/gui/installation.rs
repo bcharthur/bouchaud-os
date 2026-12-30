@@ -135,13 +135,7 @@ fn installe(p: &Proposition) -> Result<(), String> {
             return Err("Une autre application a pris ce nom entre-temps.".into());
         }
     }
-    let provisoire = format!(".installe-{fichier}");
-    // Restee d'une installation coupee.
-    {
-        let mut fs = ramfs::fs();
-        if let Some(n) = fs.find_child(parent, &provisoire) { fs.libere_noeud(n); }
-    }
-    let copie = crate::fs::operations::copie_entiere(source, parent, &provisoire)?;
+    let copie = depose(source, parent, fichier)?;
     // Le fichier a pu changer depuis qu'il a ete montre.
     if autorisations::editeur_de(copie)? != (p.editeur, p.empreinte) {
         ramfs::fs().libere_noeud(copie);
@@ -158,6 +152,17 @@ fn installe(p: &Proposition) -> Result<(), String> {
     remplace(copie, parent, fichier)?;
     crate::kernel::partage::balaie();
     if ecrit_tout() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+}
+
+/// Copie `source` a cote de la place de `fichier`, ou `remplace` la prendra.
+pub(super) fn depose(source: usize, parent: usize, fichier: &str) -> Result<usize, String> {
+    let provisoire = format!(".installe-{fichier}");
+    {
+        // Une seule prise : ce qu'une installation coupee avait laisse.
+        let mut fs = ramfs::fs();
+        if let Some(n) = fs.find_child(parent, &provisoire) { fs.libere_noeud(n); }
+    }
+    Ok(crate::fs::operations::copie_entiere(source, parent, &provisoire)?)
 }
 
 /// Tout ce qui vient de changer, sur les deux volumes de la personne.

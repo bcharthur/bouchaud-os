@@ -155,6 +155,8 @@ class Banc(banc_permissions.Banc):
         self.proposee(avant, "1.2", "1.1", "une version 1.2 se propose")
         self.repond(True)
         self.exige(self.attend(r"SONDE_NATIF outil=1\.2 gache=true", 20, avant) is not None, "elle s'ouvre et reecrit ses donnees")
+        # Revue de #632 : un reste de copie, et le retour arriere figeait le systeme.
+        self.reste_de_copie()
         self.exige(self.attend(r'BOUCHAUD_INCIDENT application="Outil" .*code=134', 15, avant) is not None, "puis tombe")
         self.exige(self.attend(r'BOUCHAUD_EPREUVE fichier="Outil.bo" suite=annulee resultat=1\.1', 15, avant) is not None, "la 1.1 reprend sa place")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Outil : mise', 5, avant) is not None
@@ -163,10 +165,33 @@ class Banc(banc_permissions.Banc):
         self.capture("5b-annulee")
         largeur, hauteur, marge = self.bulle
         avant = self.taille()
-        self.clique(self.largeur - marge - largeur // 2, self.haut + marge + hauteur + 8 + hauteur // 2)  # sous « est installé »
+        self.clique(self.largeur - marge - largeur // 2, self.haut + marge + hauteur // 2)
         self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=4 ecrit=true", 20, avant) is not None, "un clic la rouvre, avec ses donnees d'avant")
         time.sleep(1)
         self.ferme()
+
+    def reste_de_copie(self):
+        self.ouvre_par_nom("c", "o", "semicolon", "semicolon", "q", "n", "d", "e")
+        time.sleep(2)
+        touches = {"/": "shift-dot", ".": "shift-comma", "-": "6", "a": "q", "m": "semicolon", " ": "spc", "A": "shift-q", "O": "shift-o"}
+        avant = self.taille()
+        self.tape(*(touches.get(t, t) for t in "cp /tmp/un.bo /persist/Applications/.installe-Outil.bo"), "ret")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=cp reussi=1", 15, avant) is not None, "une copie inachevee traine a cote d'elle")
+        g = self.geometrie("Bouchaud Commande")
+        self.clique(g[4], g[5])
+        time.sleep(1)
+        g = self.geometrie("Outil")
+        self.clique(g[0] + g[2] // 2, g[1] + g[3] - 30)
+        time.sleep(0.5)
+        self.tape("x")
+
+    def ouvre_par_nom(self, *touches: str):
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        self.tape(*touches)
+        time.sleep(0.8)
+        self.tape("ret")
 
     def desinstalle(self):
         """BOUCHAUD_DESINSTALLATION_V1 : application, donnees et acces partent ensemble, sur confirmation."""

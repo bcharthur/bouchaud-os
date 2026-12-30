@@ -132,7 +132,13 @@ pub fn ecran_prive(path: &str) -> bool {
 
 /// Les identifiants et la vie privee de l'utilisateur.
 pub fn secret(path: &str) -> bool {
-    if ["/persist/.bouchaud", "/persist/.donnees", "/home/atelier/.donnees", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
+    if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
+        return true;
+    }
+    // Les donnees d'une application native, et la copie qu'en garde sa mise a jour :
+    // ce sont les memes octets.
+    if ["/persist/", "/home/atelier/"].iter().filter_map(|b| path.strip_prefix(b))
+        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
     if ecran_prive(path) {

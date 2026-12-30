@@ -79,6 +79,9 @@ class Banc(BancUtilisable):
         self.parleur.start()
         (appli / "port").write_text(str(self.parleur.port))
         (scen / "home/atelier/Documents/journal-intime.txt").write_text("prive\n")
+        copie = scen / "home/atelier/.avant/Autre.bo/donnees"
+        copie.mkdir(parents=True)
+        (copie / "lignes").write_text("prive\n")
         # Une application au nom long, deja decidee : elle doit s'afficher et se relire.
         autre = scen / "home/atelier/Applications/Un jeu au nom vraiment tres long pour une liste"
         autre.mkdir()
@@ -195,6 +198,10 @@ class Banc(BancUtilisable):
         self.capture("04-permis")
         self.refuse("garde_avant", "l'application garde le document ouvert", "1")
         self.refuse("projection_avant", "et projete en memoire", "0")
+        # Revue de #632 : la copie d'avant vaut les donnees privees dont elle vient.
+        for nom, quoi in (("copie_lue", "la copie des donnees d'une autre ne se lit pas"), ("copie_changee", "ne se change pas"),
+                          ("copie_dossier", "ne se parcourt pas"), ("copie_deplacee", "et ne se deplace pas")):
+            self.refuse(nom, quoi)
         self.refuse("flux_avant", "une connexion recoit des donnees", "1")
         self.refuse("envoi_avant", "une prise UDP envoie", "1")
         avant = self.taille()

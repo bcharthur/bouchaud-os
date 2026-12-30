@@ -120,9 +120,7 @@ fn remet(chemin: &str) -> Result<String, String> {
     let (ou, fichier) = chemin.rsplit_once('/').ok_or("Son dossier a disparu.")?;
     let (d, programme) = gardee(fichier).ok_or("La version d'avant a disparu.")?;
     let parent = ramfs::fs().resolve(ou, 0).ok_or("Son dossier a disparu.")?;
-    let provisoire = format!(".installe-{fichier}");
-    if let Some(n) = ramfs::fs().find_child(parent, &provisoire) { ramfs::fs().libere_noeud(n); }
-    let copie = copie_entiere(programme, parent, &provisoire)?;
+    let copie = crate::gui::installation::depose(programme, parent, fichier)?;
     crate::gui::installation::remplace(copie, parent, fichier)?;
     // Ses donnees telles qu'elle les avait laissees : la nouvelle a pu les changer.
     if let Some(n) = dossier(chemins::DONNEES_PRIVEES, fichier) {

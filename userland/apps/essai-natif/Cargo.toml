@@ -27,6 +27,10 @@ name = "essai-partage"
 path = "src/partage.rs"
 
 [[bin]]
+name = "essai-perdu"
+path = "src/perdu.rs"
+
+[[bin]]
 name = "outil1"
 path = "src/outil1.rs"
 
