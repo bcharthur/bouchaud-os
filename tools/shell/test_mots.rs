@@ -94,3 +94,40 @@ fn aucune_ligne_ne_fait_tomber_le_shell() {
         mots_de(&l);
     }
 }
+
+fn dossier(ou: &str) -> Vec<String> {
+    let noms: &[&str] = match ou {
+        "" => &["b.txt", "a.txt", "photo 1.jpg", ".cache", "-r", "l'été.txt"],
+        "/tmp/" => &["dl-2", "dl-1", "autre"],
+        "/q/" => &["a\"' b*"],
+        _ => &[],
+    };
+    noms.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn une_etoile_devient_des_noms() {
+    let d = |l: &str| deplie(l, dossier);
+    assert_eq!(d("rm /tmp/dl-*").unwrap(), "rm '/tmp/dl-1' '/tmp/dl-2'");
+    assert_eq!(mots(&d("rm *.txt").unwrap()), ["rm", "a.txt", "b.txt", "l'été.txt"]);
+    assert_eq!(mots(&d("cat photo?1*").unwrap()), ["cat", "photo 1.jpg"]);
+    // Ni fichier cache, ni nom pris pour une option.
+    assert_eq!(mots(&d("rm *").unwrap()), ["rm", "./-r", "a.txt", "b.txt", "l'été.txt", "photo 1.jpg"]);
+    assert_eq!(mots(&d("ls .c*").unwrap()), ["ls", ".cache"]);
+    // Rien ne suit : la commande ne part pas.
+    assert_eq!(d("rm x*"), Err("aucun fichier ne correspond à x*".to_string()));
+    assert_eq!(d("rm /a*/b"), Ok("rm /a*/b".to_string()));
+    assert!(d("rm /q/*").is_err());
+}
+
+#[test]
+fn une_etoile_entre_guillemets_reste_une_etoile() {
+    for l in ["grep 'a*' f", "echo \"*\"", "  rm   a.txt "] { assert_eq!(deplie(l, dossier).unwrap(), l); }
+}
+
+#[test]
+fn un_modele_se_suit_entier() {
+    for (m, n, oui) in [("*", "", true), ("a*b*c", "aXbYbZc", true), ("a*b", "abc", false), ("?", "é", true), ("?", "", false), ("**a", "ba", true), ("a", "ab", false)] {
+        assert_eq!(suit(m, n), oui, "{m} {n}");
+    }
+}

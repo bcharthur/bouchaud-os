@@ -1831,7 +1831,26 @@ fn deux_noms(argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichi
 }
 
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.
+/// `*` et `?` deviennent des noms, pour ce qui prend des fichiers seulement :
+/// `echo 2 * 3` garde son etoile.
 fn dispatch(line: &str, cwd: &mut usize) -> i32 {
+    let nom = mots_de(line).first().copied().unwrap_or("");
+    let fichiers = matches!(nom, "ls" | "cat" | "rm" | "rmdir" | "touch" | "cp" | "mv" | "exec")
+        || (!INTERNES.contains(&nom) && commands::resout_programme(nom, *cwd).is_some());
+    if !fichiers || !line.contains(['*', '?']) { return dispatche(line, cwd); }
+    match mots::deplie(line, |dossier| noms_du_dossier(dossier, *cwd)) {
+        Ok(depliee) => dispatche(&depliee, cwd),
+        Err(raison) => { println!("{}: {}", nom, raison); 1 }
+    }
+}
+
+fn noms_du_dossier(dossier: &str, cwd: usize) -> Vec<String> {
+    let fs = ramfs::fs();
+    let Some(lisibles) = fs.resolve(dossier, cwd).and_then(|d| fs.enfants_lisibles(d).ok()) else { return Vec::new() };
+    lisibles.into_iter().map(|n| String::from(fs.nodes[n].name_str())).collect()
+}
+
+fn dispatche(line: &str, cwd: &mut usize) -> i32 {
     let mut argv = [""; 12];
     let argc = tokenize(line, &mut argv);
     if argc == 0 { return 0; }
@@ -2104,7 +2123,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "type" | "which" => type_cmd(argc, &argv, *cwd),
         // Une seule ecriture : en deux, une ligne du noyau s'y glissait.
         "pwd" => { let chemin = ramfs::path_string(&ramfs::fs(), *cwd); println!("{}", chemin); 0 }
-        "ls" => c::ls(argc, &argv, *cwd),
+        "ls" => c::ls(&mots_de(line), *cwd),
         "tree" => c::tree(argc, &argv, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
         "mkdir" => chacun(line, argc, &argv, *cwd, c::mkdir),

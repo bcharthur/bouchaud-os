@@ -138,3 +138,56 @@ pub fn developpe(ligne: &str, statut: i32, valeur: impl Fn(&str) -> Option<Strin
     sortie.push_str(&ligne[copie..]);
     sortie
 }
+
+// BOUCHAUD_NOMS_EN_ETOILE_V1 -- `rm essai-*` cherchait un fichier nomme « essai-* ».
+
+/// `nom` suit-il `modele` ? `*` : n'importe quelle suite ; `?` : un caractere.
+pub fn suit(modele: &str, nom: &str) -> bool {
+    let (m, n): (Vec<char>, Vec<char>) = (modele.chars().collect(), nom.chars().collect());
+    let (mut i, mut j, mut etoile) = (0, 0, None);
+    while j < n.len() {
+        if m.get(i) == Some(&'*') { etoile = Some((i, j)); i += 1; }
+        else if m.get(i).is_some_and(|&c| c == '?' || c == n[j]) { i += 1; j += 1; }
+        else if let Some((e, depuis)) = etoile { etoile = Some((e, depuis + 1)); i = e + 1; j = depuis + 1; }
+        else { return false; }
+    }
+    m[i..].iter().all(|&c| c == '*')
+}
+
+/// Remplace chaque mot hors guillemets qui porte `*` ou `?` dans son dernier
+/// element par les fichiers qui le suivent, tries. `noms` : les entrees d'un dossier.
+///
+/// Un fichier cache n'est pris que si le modele commence par un point. Aucun
+/// fichier : la raison. Un nom ne devient jamais une option (`./-r`).
+pub fn deplie(ligne: &str, noms: impl Fn(&str) -> Vec<String>) -> Result<String, String> {
+    let mut sortie = String::with_capacity(ligne.len());
+    let mut i = 0;
+    while i < ligne.len() {
+        let debut = passe_les_blancs(ligne, i);
+        sortie.push_str(&ligne[i..debut]);
+        if debut >= ligne.len() { break; }
+        let (m, fin) = mot(ligne, debut);
+        let entre = matches!(ligne.as_bytes()[debut], b'\'' | b'"') && fin - debut == m.len() + 2;
+        let (dossier, modele) = m.split_at(m.rfind('/').map_or(0, |p| p + 1));
+        if entre || !modele.contains(['*', '?']) || dossier.contains(['*', '?']) {
+            sortie.push_str(&ligne[debut..fin]);
+        } else {
+            let mut pris: Vec<String> = noms(dossier).into_iter()
+                .filter(|n| suit(modele, n) && (!n.starts_with('.') || modele.starts_with('.'))).collect();
+            if pris.is_empty() { return Err(alloc::format!("aucun fichier ne correspond à {m}")); }
+            pris.sort();
+            for (k, n) in pris.iter().enumerate() {
+                if k > 0 { sortie.push(' '); }
+                let protege = if dossier.is_empty() && n.starts_with('-') { "./" } else { dossier };
+                let entier = alloc::format!("{protege}{n}");
+                // Avec les deux guillemets, le nom se recouperait en d'autres noms.
+                let Some(q) = ['\'', '"'].into_iter().find(|&q| !entier.contains(q)) else {
+                    return Err(alloc::format!("{entier} : renommez ce fichier, ses guillemets ne se transmettent pas"));
+                };
+                sortie.push(q); sortie.push_str(&entier); sortie.push(q);
+            }
+        }
+        i = fin;
+    }
+    Ok(sortie)
+}

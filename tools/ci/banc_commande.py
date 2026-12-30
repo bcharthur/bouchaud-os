@@ -24,7 +24,7 @@ from banc_assistant import APP, RACINE, Banc as BancAssistant  # noqa: E402
 from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 
 # Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
-TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
+TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", "*": "backslash", ".": "shift-comma",
            "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret",
            ";": "comma", "|": "alt_r-6", '"': "3", ">": "shift-less"}
 TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
@@ -173,6 +173,14 @@ class Banc(BancAssistant):
         self.commande("stat /tmp/n3", "stat", 1)
         self.commande("touch /tmp/n2", "touch", 1)
         self.commande("rm /tmp/n1 /tmp/n2", "rm", 1)
+        # BOUCHAUD_NOMS_EN_ETOILE_V1 : une etoile vaut tous les noms qui la suivent.
+        self.commande("touch /tmp/e1 /tmp/e2 \"/tmp/e 3\" /tmp/f1", "touch", 1)
+        self.commande("ls /tmp/e*", "ls", 1, "09c-etoile")
+        self.commande("rm /tmp/e*", "rm", 1)
+        self.commande("stat /tmp/e2", "stat", 0)
+        self.commande("stat \"/tmp/e 3\"", "stat", 0)
+        self.commande("stat /tmp/f1", "stat", 1)
+        self.commande("rm /tmp/e*", "rm", 0, "09d-aucun")
         self.commande("stat /tmp/n2", "stat", 0)
         self.commande("rm /tmp/absent /tmp/n3", "rm", 0)
         self.commande("stat /tmp/n3", "stat", 0, "09c-noms")

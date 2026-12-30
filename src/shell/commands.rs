@@ -471,21 +471,22 @@ pub fn session(argc: usize, argv: &[&str; 12]) {
 // Fichiers
 // ---------------------------------------------------------------------------
 
-pub fn ls(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    let mut long = false;
-    let mut path = ".";
-    if argc >= 2 {
-        if argv[1] == "-l" {
-            long = true;
-            if argc >= 3 {
-                path = argv[2];
-            }
-        } else {
-            path = argv[1];
-        }
-    }
-
+/// Un dossier montre ce qu'il contient ; plusieurs noms se montrent eux-memes.
+pub fn ls(mots: &[&str], cwd: usize) -> i32 {
+    let long = mots.get(1) == Some(&"-l");
+    let noms = &mots[(1 + long as usize).min(mots.len())..];
     let fs = ramfs::fs();
+    if noms.len() > 1 {
+        let mut statut = 0;
+        for nom in noms {
+            match fs.resolve_checked(nom, cwd) {
+                Ok(i) => ramfs::print_node_line(&fs, i, long),
+                Err(e) => { println!("ls: {}: {}", nom, e); statut = 1; }
+            }
+        }
+        return statut;
+    }
+    let path = noms.first().copied().unwrap_or(".");
     let idx = match fs.resolve_checked(path, cwd) {
         Ok(i) => i,
         Err(e) => {
