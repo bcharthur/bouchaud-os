@@ -12,6 +12,7 @@ mod web;
 use bo::{touche, Boite, Corps, Courrier, Document, Error, Event, File, Folder, Group, Poste, Quoi, Service, Stream, Toile, Window};
 use std::io::{self, Read, Write};
 use std::net::SocketAddrV4;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use web::Demande;
@@ -22,6 +23,10 @@ bo::application! { nom: "Relais", version: "1.0", api: "1.14", ecoute: 8080, ico
 const MARGE: i32 = 24;
 const RANG: i32 = 44;
 const BLOC: usize = 256 << 10;
+/// Appareils servis a la fois. Au-dela, ils l'apprennent aussitot.
+const CLIENTS: usize = 10;
+/// Pour dire ce qu'il veut. Un appareil qui se tait ne garde pas sa place.
+const PRESENTATION: Duration = Duration::from_secs(8);
 
 /// Le fichier que le telephone peut prendre.
 struct Pose { nom: String, taille: u64, fichier: File }
@@ -29,16 +34,29 @@ type Posee = Arc<Mutex<Option<Arc<Pose>>>>;
 
 struct Recu { cle: String, nom: String, taille: u64, en_cours: bool }
 
+/// La place d'un appareil : la lacher la rend.
+struct Place(Arc<AtomicUsize>);
+impl Place {
+    fn prend(places: &Arc<AtomicUsize>) -> Option<Place> {
+        let place = Place(places.clone());
+        (places.fetch_add(1, SeqCst) < CLIENTS).then_some(place)
+    }
+}
+impl Drop for Place { fn drop(&mut self) { self.0.fetch_sub(1, SeqCst); } }
+
 enum Message {
     Ouvert(bo::Result<(Service, SocketAddrV4)>),
-    Client(Stream),
+    Client(Stream, Place),
     /// Le guichet s'est ferme : l'acces a ete retire.
     Coupe,
     Pose(bo::Result<Option<Pose>>),
     Avance(String, u64, u64),
     Pris(String),
     Arrive(Recu),
-    Interrompu(String),
+    /// Un envoi du telephone n'est pas arrive : son nom, pourquoi.
+    Interrompu(String, &'static str),
+    /// Le telephone n'a pas tout pris.
+    Manque(String),
     Range(String, bo::Result<Option<String>>),
 }
 
@@ -85,36 +103,71 @@ fn jette(prive: &Folder, cle: &str) {
 /// Une demande du telephone, jusqu'au bout.
 fn sert(p: &Poste<Message>, mut s: Stream, code: &str, posee: &Posee) {
     s.delai(Duration::from_secs(20));
-    if let Err(e) = repond(p, &mut s, code, posee) { bo::journal(&format!("RELAIS client={:?}", e.kind())); }
-    s.termine(Duration::from_secs(20));
+    let r = repond(p, &mut s, code, posee);
+    if let Err(e) = &r { bo::journal(&format!("RELAIS client={:?}", e.kind())); }
+    // Rien ne lui a ete repondu : sa place se rend tout de suite.
+    if r.as_ref().is_err_and(|e| pourquoi(e).1.is_empty()) { return; }
+    // Tout est parti ne veut pas dire tout est arrive.
+    let fin = s.termine(Duration::from_secs(20));
+    if let Ok(Some(nom)) = r { p.envoie(if fin == Err(Error::Ferme) { Message::Manque(nom) } else { Message::Pris(nom) }); }
 }
 
-fn repond(p: &Poste<Message>, s: &mut Stream, code: &str, posee: &Posee) -> io::Result<()> {
-    let (demande, corps) = web::lis(s, code)?;
+/// Lit sans laisser l'autre faire durer : l'echeance vaut pour le tout.
+struct Presse<'a> { s: &'a mut Stream, fin: Instant }
+impl Read for Presse<'_> {
+    fn read(&mut self, o: &mut [u8]) -> io::Result<usize> {
+        self.s.delai(self.fin.checked_duration_since(Instant::now()).ok_or(io::ErrorKind::TimedOut)?);
+        self.s.read(o)
+    }
+}
+
+/// Pourquoi un envoi s'arrete, pour la personne ; et ce que le telephone en lit.
+fn pourquoi(e: &io::Error) -> (&'static str, &'static str) {
+    match e.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::PlusDePlace) => ("il n'y a plus de place", "507 Insufficient Storage"),
+        Some(Error::TropGrand) => ("il est trop gros pour cet ordinateur", "413 Content Too Large"),
+        Some(Error::Materiel) => ("le disque ne l'a pas accepté", "500 Internal Server Error"),
+        _ => ("il n'est pas arrivé en entier", ""),
+    }
+}
+
+fn repond(p: &Poste<Message>, s: &mut Stream, code: &str, posee: &Posee) -> io::Result<Option<String>> {
+    let (demande, corps) = web::lis(&mut Presse { s: &mut *s, fin: Instant::now() + PRESENTATION }, code)?;
+    s.delai(Duration::from_secs(20));
     let pose = posee.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match (demande, pose) {
-        (Demande::Page, pose) => web::repond(s, "200 OK", "text/html", web::page(code, pose.as_deref().map(|f| (f.nom.as_str(), f.taille))).as_bytes()),
+        (Demande::Page, pose) => web::repond(s, "200 OK", "text/html", web::page(code, pose.as_deref().map(|f| (f.nom.as_str(), f.taille))).as_bytes())?,
         (Demande::Prendre, Some(f)) => {
             s.write_all(web::tete_fichier(&f.nom, f.taille).as_bytes())?;
             let (mut fait, mut bloc) = (0, vec![0; BLOC]);
-            while fait < f.taille && !p.arrete() {
-                let voulu = (f.taille - fait).min(BLOC as u64) as usize;
-                let n = f.fichier.lis_a(fait, &mut bloc[..voulu])?;
-                // Raccourci pendant l'envoi : couper vaut mieux que completer.
-                if n == 0 { return Err(io::ErrorKind::UnexpectedEof.into()); }
-                s.write_all(&bloc[..n])?;
-                fait += n as u64;
-                p.envoie(Message::Avance(f.nom.clone(), fait, f.taille));
-            }
-            p.envoie(Message::Pris(f.nom.clone()));
-            Ok(())
+            let mut envoie = || -> io::Result<()> {
+                while fait < f.taille {
+                    if p.arrete() { return Err(io::ErrorKind::Interrupted.into()); }
+                    let voulu = (f.taille - fait).min(BLOC as u64) as usize;
+                    let n = f.fichier.lis_a(fait, &mut bloc[..voulu])?;
+                    // Raccourci pendant l'envoi : couper vaut mieux que completer.
+                    if n == 0 { return Err(io::ErrorKind::UnexpectedEof.into()); }
+                    s.write_all(&bloc[..n])?;
+                    fait += n as u64;
+                    p.envoie(Message::Avance(f.nom.clone(), fait, f.taille));
+                }
+                Ok(())
+            };
+            envoie().inspect_err(|_| { p.envoie(Message::Manque(f.nom.clone())); })?;
+            return Ok(Some(f.nom.clone()));
         }
         (Demande::Donner { nom, taille }, _) => match recoit(p, s, &nom, taille, corps) {
-            Ok(r) => { p.envoie(Message::Arrive(r)); web::repond(s, "200 OK", "text/plain", b"ok") }
-            Err(e) => { p.envoie(Message::Interrompu(nom)); Err(e) }
+            Ok(r) => { p.envoie(Message::Arrive(r)); web::repond(s, "200 OK", "text/plain", b"ok")? }
+            Err(e) => {
+                let (raison, statut) = pourquoi(&e);
+                p.envoie(Message::Interrompu(nom, raison));
+                if !statut.is_empty() { let _ = web::repond(s, statut, "text/plain", raison.as_bytes()); }
+                return Err(e);
+            }
         },
-        _ => web::repond(s, "404 Not Found", "text/plain", "Rien ici.".as_bytes()),
+        _ => web::repond(s, "404 Not Found", "text/plain", "Rien ici.".as_bytes())?,
     }
+    Ok(None)
 }
 
 fn recoit(p: &Poste<Message>, s: &mut Stream, nom: &str, taille: u64, mut corps: Vec<u8>) -> io::Result<Recu> {
@@ -139,6 +192,17 @@ fn recoit(p: &Poste<Message>, s: &mut Stream, nom: &str, taille: u64, mut corps:
         Ok(())
     };
     ecrit().inspect_err(|_| jette(&prive, &cle))?;
+    #[cfg(feature = "banc")]
+    {
+        let (f, mut b, mut ou, mut h) = (prive.fichier(&format!("recu-{cle}"))?, vec![0; BLOC], 0, 0xcbf2_9ce4_8422_2325_u64);
+        loop {
+            let n = f.lis_a(ou, &mut b)?;
+            if n == 0 { break; }
+            ou += n as u64;
+            for o in &b[..n] { h = (h ^ *o as u64).wrapping_mul(0x100_0000_01b3); }
+        }
+        bo::journal(&format!("RELAIS empreinte={h:016x} nom={nom}"));
+    }
     Ok(Recu { cle, nom: nom.into(), taille, en_cours: false })
 }
 
@@ -169,7 +233,7 @@ fn choisit() -> bo::Result<Option<Pose>> {
 
 fn commencer(l: i32, h: i32) -> Boite { Boite::neuve((l - 200) / 2, h / 2 + 34, 200, 46) }
 fn carte() -> Boite { Boite::neuve(MARGE, MARGE, 232, 232) }
-fn choisir(l: i32) -> Boite { Boite::neuve(280, 168, (l - 280 - MARGE).min(230), 40) }
+fn choisir(l: i32) -> Boite { Boite::neuve(280, 186, (l - 280 - MARGE).min(230), 40) }
 fn retirer(l: i32) -> Boite { let c = choisir(l); Boite::neuve(c.x + c.w + 12, c.y, 100, 40) }
 fn arreter(l: i32, h: i32) -> Boite { Boite::neuve(l - MARGE - 104, h - 42, 104, 32) }
 fn rang(l: i32, i: usize) -> Boite { Boite::neuve(MARGE, 300 + i as i32 * RANG, l - 2 * MARGE, RANG - 6) }
@@ -182,8 +246,11 @@ impl Relais {
     fn neuf() -> io::Result<Relais> {
         let prive = Folder::prive().ok();
         let recus = prive.as_ref().map(en_attente).unwrap_or_default();
-        Ok(Relais { prive, groupe: Group::neuf()?, demarre: false, ouvert: None, posee: Posee::default(), recus, survol: (-1, -1), message: String::new() })
+        Ok(Relais { prive, groupe: Relais::groupe()?, demarre: false, ouvert: None, posee: Posee::default(), recus, survol: (-1, -1), message: String::new() })
     }
+
+    /// Au-dela des appareils : le guichet, et de quoi choisir et ranger pendant ce temps.
+    fn groupe() -> io::Result<Group<Message>> { Group::de_front(CLIENTS + 6) }
 
     fn commence(&mut self) {
         if self.demarre { return; }
@@ -203,7 +270,7 @@ impl Relais {
 
     /// Lacher le groupe arrete le guichet et les envois en cours.
     fn arrete(&mut self, message: &str) -> io::Result<()> {
-        self.groupe = Group::neuf()?;
+        self.groupe = Relais::groupe()?;
         (self.demarre, self.ouvert) = (false, None);
         *self.posee.lock().unwrap_or_else(|e| e.into_inner()) = None;
         for r in &mut self.recus { r.en_cours = false; }
@@ -221,10 +288,18 @@ impl Relais {
                 bo::journal("RELAIS ouvert=1");
                 let Some(q) = qr::code(&lien) else { return self.arrete("Cette adresse ne tient pas dans un code.") };
                 self.ouvert = Some((lien, q));
+                let places = Arc::new(AtomicUsize::new(0));
                 self.groupe.lance(move |p| while !p.arrete() {
                     match service.accueille(Duration::from_millis(300)) {
-                        Ok(c) => { p.envoie(Message::Client(c)); }
+                        Ok(mut c) => match Place::prend(&places) {
+                            Some(place) => { p.envoie(Message::Client(c, place)); }
+                            None => {
+                                c.delai(Duration::from_millis(500));
+                                let _ = web::repond(&mut c, "503 Service Unavailable", "text/plain", "Trop d'appareils à la fois. Réessayez.".as_bytes());
+                            }
+                        },
                         Err(Error::Delai) => {}
+                        Err(Error::PlusDePlace) => std::thread::sleep(Duration::from_millis(300)),
                         Err(_) => { p.envoie(Message::Coupe); return; }
                     }
                 })?;
@@ -238,10 +313,10 @@ impl Relais {
                     _ => "Relais n'a pas pu s'ouvrir. Recommencez dans un instant.",
                 })?;
             }
-            Message::Client(c) => {
+            Message::Client(c, place) => {
                 let Some((lien, _)) = &self.ouvert else { return Ok(()) };
                 let (code, posee) = (lien.rsplit('/').next().unwrap_or("").to_string(), self.posee.clone());
-                self.groupe.lance(move |p| sert(p, c, &code, &posee))?;
+                self.groupe.lance(move |p| { let _place = place; sert(p, c, &code, &posee); })?;
             }
             Message::Coupe => self.arrete("L'accès au réseau local a été retiré.")?,
             Message::Pose(Ok(Some(f))) => {
@@ -259,7 +334,8 @@ impl Relais {
                 let _ = w.previens(&format!("« {} » est arrivé.", r.nom));
                 self.recus.insert(0, r);
             }
-            Message::Interrompu(nom) => { bo::journal("RELAIS interrompu=1"); self.message = format!("« {nom} » n'est pas arrivé en entier : il est effacé."); }
+            Message::Interrompu(nom, raison) => { bo::journal(&format!("RELAIS interrompu=1 raison=\"{raison}\"")); self.message = format!("« {nom} » est effacé : {raison}."); }
+            Message::Manque(nom) => { bo::journal("RELAIS manque=1"); self.message = format!("Le téléphone n'a pas pris « {nom} » en entier."); }
             Message::Range(cle, r) => {
                 bo::journal(&format!("RELAIS range={r:?}"));
                 for x in self.recus.iter_mut().filter(|x| x.cle == cle) { x.en_cours = false; }
@@ -308,7 +384,7 @@ impl Relais {
         let Some((lien, q)) = &self.ouvert else {
             t.texte_centre(0, l, h / 2 - 66, "Un fichier, du téléphone à l'ordinateur", p.encre, Corps::C16, true);
             t.texte_centre(0, l, h / 2 - 34, "Ou l'inverse. Le téléphone scanne un code, sans rien installer.", p.encre_douce, Corps::C13, false);
-            t.texte_centre(0, l, h / 2 - 12, "Tout reste sur votre réseau.", p.encre_douce, Corps::C13, false);
+            t.texte_centre(0, l, h / 2 - 12, "Tout reste sur votre réseau, mais rien n'est chiffré : chez vous, pas sur un Wi-Fi public.", p.encre_douce, Corps::C13, false);
             bouton(t, commencer(l, h), if self.demarre { "Un instant…" } else { "Commencer" }, true, !self.demarre);
             let message = if self.message.is_empty() && !self.recus.is_empty() {
                 format!("{} en attente d'être rangé{}.", if self.recus.len() == 1 { "Un fichier".into() } else { format!("{} fichiers", self.recus.len()) }, if self.recus.len() == 1 { "" } else { "s" })
@@ -330,10 +406,11 @@ impl Relais {
         t.texte(x, 60, "Il doit être sur le même réseau. Sans appareil photo :", p.encre_douce, Corps::C13, false);
         t.texte(x, 82, lien, p.encre, Corps::C13, true);
         let pose = self.posee.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        t.texte(x, 122, "À donner au téléphone", p.encre_douce, Corps::C13, true);
+        t.texte(x, 104, "Rien n'est chiffré : chez vous, pas sur un Wi-Fi public.", p.encre_douce, Corps::C13, false);
+        t.texte(x, 140, "À donner au téléphone", p.encre_douce, Corps::C13, true);
         let texte = pose.as_ref().map_or("Rien pour l'instant.".into(), |f| format!("{}, {}", f.nom, web::taille(f.taille)));
         let texte = t.polices.tient(&texte, l - x - MARGE, Corps::C13, false);
-        t.texte(x, 142, &texte, p.encre, Corps::C13, false);
+        t.texte(x, 160, &texte, p.encre, Corps::C13, false);
         bouton(t, choisir(l), if pose.is_some() { "En choisir un autre…" } else { "Choisir un fichier…" }, true, true);
         if pose.is_some() { bouton(t, retirer(l), "Retirer", false, true); }
 

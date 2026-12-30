@@ -68,8 +68,10 @@ impl FluxTcp {
 
     /// Faux : deja coupee.
     pub fn coupe(&self) -> bool {
-        let retiree = self.conn.lock().take();
-        retiree.is_some()
+        let Some(mut conn) = self.conn.lock().take() else { return false };
+        // Retiree, elle ne dit pas « j'ai fini » : elle s'arrete dans les deux sens.
+        conn.rompt();
+        true
     }
 
     /// `None` : rien encore. Vide : l'autre a fini.
