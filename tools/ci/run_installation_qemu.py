@@ -290,8 +290,16 @@ def main() -> int:
         f.truncate(NVME_GIO << 30)
     # --sata : le meme parcours, le disque interne derriere un controleur AHCI.
     controleur = "ide-hd,drive=interne,bus=ide.0" if "--sata" in sys.argv else "nvme,drive=interne"
-    etranger = "--etranger" in sys.argv
-    if etranger:
+    # --mbr : un vieux Windows, dont le disque n'a pas de table GPT.
+    mbr = "--mbr" in sys.argv
+    etranger = "--etranger" in sys.argv or mbr
+    if mbr:
+        secteur = bytearray(512)
+        struct.pack_into("<BBBBBBBBII", secteur, 446, 0x80, 32, 33, 0, 7, 254, 255, 255, 2048, (NVME_GIO << 21) - 4096)
+        secteur[510:512] = b"\x55\xaa"
+        with open(nvme, "r+b") as f:
+            f.write(secteur)
+    elif etranger:
         gpt_etrangere(nvme, NVME_GIO)
     vars1 = travail / "vars1.fd"
     shutil.copyfile(VARS, vars1)

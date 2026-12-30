@@ -60,6 +60,8 @@ pub enum Erreur {
     DisqueTropPetit,
     /// Le disque porte des partitions qu'on n'a pas ecrites.
     DisqueOccupe,
+    /// Impossible de savoir ce que le disque porte : on n'y ecrit pas.
+    DisqueIllisible,
     ChargeIntrouvable,
     TableRefusee,
     FormatageRefuse,
@@ -81,6 +83,7 @@ impl Erreur {
             Erreur::DisqueOccupe => {
                 "le disque porte deja des partitions ; utilisez --ecrase pour les detruire"
             }
+            Erreur::DisqueIllisible => "le disque ne se lit pas : rien n'y a ete ecrit",
             Erreur::ChargeIntrouvable => {
                 "/install est absent de l'archive : cette image ne sait pas s'installer"
             }
@@ -357,6 +360,27 @@ pub struct Etat {
     pub bouchaud: bool,
     /// La table n'a pu etre lue que par sa copie de secours.
     pub degradee: bool,
+    /// Le disque refuse les lectures : personne ne sait ce qu'il porte.
+    pub illisible: bool,
+}
+
+/// Ce que porte un disque sans table GPT. L'absence de table n'est PAS un disque
+/// vierge : un ancien Windows partitionne en MBR, un volume chiffre ou un
+/// systeme de fichiers pose a meme le disque n'en ont pas non plus. `None` :
+/// vierge, son premier et son dernier Mio sont a zero.
+fn sans_table(disque: &mut DisqueInterne) -> Result<Option<&'static str>, Erreur> {
+    let blocs = ((1 << 20) / disque.taille_bloc) as u64;
+    let mut lu = alloc::vec![0u8; 1 << 20];
+    let mut occupe = None;
+    for lba in [disque.blocs.saturating_sub(blocs), 0] {
+        if !disque.lit(lba, &mut lu) { return Err(Erreur::DisqueIllisible); }
+        if lu.iter().any(|o| *o != 0) { occupe = Some("Donn\u{e9}es d'un autre syst\u{e8}me"); }
+    }
+    // Table MBR : quatre entrees de 16 octets, le type au cinquieme.
+    if lu[510..512] == [0x55, 0xAA] && (0..4).any(|i| !matches!(lu[446 + i * 16 + 4], 0 | 0xEE)) {
+        occupe = Some("Partitions d'un autre syst\u{e8}me");
+    }
+    Ok(occupe)
 }
 
 /// Regarde le disque sans rien y ecrire.
@@ -382,6 +406,12 @@ pub fn examine() -> Etat {
                 etat.bouchaud = true;
             }
             etat.partitions.push((nom, p.premier, p.blocs()));
+        }
+    } else {
+        match sans_table(&mut disque) {
+            Ok(Some(nom)) => etat.partitions.push((nom.into(), 0, disque.blocs)),
+            Ok(None) => {}
+            Err(_) => etat.illisible = true,
         }
     }
     etat
@@ -449,15 +479,14 @@ pub fn installe(
     };
     let taille_bloc = disque.taille_bloc;
 
-    if !ecrase {
-        if let Ok((partitions, _)) = gpt::lit_table(&mut disque) {
-            let etrangere = partitions
-                .iter()
-                .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid));
-            if etrangere {
-                return Err(Erreur::DisqueOccupe);
-            }
-        }
+    let etrangere = match gpt::lit_table(&mut disque) {
+        Ok((partitions, _)) => partitions
+            .iter()
+            .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid)),
+        Err(_) => sans_table(&mut disque)?.is_some(),
+    };
+    if etrangere && !ecrase {
+        return Err(Erreur::DisqueOccupe);
     }
 
     let table = gpt::disposition(disque.blocs, taille_bloc).ok_or(Erreur::DisqueTropPetit)?;

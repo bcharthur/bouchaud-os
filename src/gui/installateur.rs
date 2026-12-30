@@ -50,7 +50,11 @@ pub fn doit_s_afficher() -> bool {
         return false;
     }
     let etat = installation::examine();
-    etat.present && !etat.bouchaud
+    if etat.illisible {
+        use crate::gui::notifications::{pose, Cible, Icone};
+        pose(Icone::Alerte, "Le disque interne ne se lit pas", "Rien n'y sera \u{e9}crit. Sauvegardez ce qui peut l'\u{ea}tre.", Cible::Aucune);
+    }
+    etat.present && !etat.bouchaud && !etat.illisible
 }
 
 pub fn avant_le_bureau() {
