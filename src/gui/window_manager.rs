@@ -693,6 +693,10 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
         Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
         Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
+        Cible::Application { chemin, titre, zone } => {
+            if chemin.ends_with(crate::gui::bibliotheque::NATIVE) { ouvre_native(wins, home, degats, &chemin); }
+            else { lance_application_zone(wins, home, degats, &chemin, &titre, zone); }
+        }
     }
 }
 
@@ -3411,6 +3415,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
         let a_le_focus = focus == Some(index);
+        let application = matches!(w.app, App::Application { .. });
         if let Some(client) = w.app.client_mut() {
             // Le presse-papiers suit le FOYER, et le foyer est connu ici et
             // nulle part ailleurs. C'est aussi le seul endroit qui voit tous
@@ -3471,6 +3476,8 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
                 }
             }
             if client.fermeture_demandee || !client.vivant() {
+                // Le navigateur et Doom ont leur propre reprise.
+                if application { client.explique_sa_fin(&w.window.title); }
                 morts.push(index);
             }
         }

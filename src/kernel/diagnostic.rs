@@ -30,6 +30,7 @@ fn machine() -> Machine {
     }
     m.disque = crate::fs::atelier::occupation();
     m.reseau_adresse = crate::net::bail_obtenu();
+    m.incidents = crate::kernel::incidents::recents();
     m.mise_a_jour_saine = crate::kernel::update::passage().map(|_| crate::kernel::update::sante_confirmee());
     m
 }
@@ -62,8 +63,9 @@ fn programmes() -> Vec<(String, u32)> {
     }).collect()
 }
 
-/// `diagnostic [lenteur|chaleur]`
+/// `diagnostic [lenteur|chaleur|incidents]`
 pub fn commande(theme: &str) -> String {
+    if theme == "incidents" { return crate::kernel::incidents::raconte(); }
     let mut m = machine();
     m.programmes = programmes();
     m.refus = autorisations::journal().into_iter()

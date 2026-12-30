@@ -19,6 +19,10 @@ name = "essai-futur"
 path = "src/futur.rs"
 
 [[bin]]
+name = "essai-chute"
+path = "src/chute.rs"
+
+[[bin]]
 name = "outil1"
 path = "src/outil1.rs"
 

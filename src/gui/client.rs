@@ -96,6 +96,10 @@ pub struct Client {
     verdict: VerdictProtocole,
     pub fermeture_demandee: bool,
     fermeture_volontaire: bool,
+    /// Lance avec un environnement a lui : le relancer sans, ce serait un autre.
+    environnement: bool,
+    /// Sorti sans qu'on l'ait ferme : avec quel code (BOUCHAUD_INCIDENT_V1).
+    sorti_seul: Option<i32>,
     pub trames: u64,
     pub octets_recus: u64,
     pub evenements_envoyes: u64,
@@ -446,6 +450,8 @@ impl Client {
             verdict: VerdictProtocole::neuf(),
             fermeture_demandee: false,
             fermeture_volontaire: false,
+            environnement: !env_sup.is_empty(),
+            sorti_seul: None,
             trames: 0,
             octets_recus: 0,
             evenements_envoyes: 0,
@@ -1281,6 +1287,7 @@ impl Client {
             ));
             crate::gui::services::sortie_courtier(self.pid, code, self.fermeture_volontaire);
             self.etat = Etat::Termine;
+            self.sorti_seul = (!self.fermeture_volontaire && !self.fermeture_demandee).then_some(code);
             let arbre = task::arbre_de(self.pid);
             // BOUCHAUD_BUREAU_RING3_MORT_ISOLEE_V1 : la mort d'UN client
             // n'arrete que SON arbre. Avant, `services::arrete()` tuait ici,
@@ -1297,6 +1304,21 @@ impl Client {
             return false;
         }
         true
+    }
+
+    /// BOUCHAUD_INCIDENT_V1 : si sa fenetre s'en va sans que personne ne l'ait
+    /// fermee, le systeme le dit. `titre` : celui de la fenetre.
+    pub fn explique_sa_fin(&mut self, titre: &str) {
+        use crate::gui::{bibliotheque, notifications::Cible};
+        let Some(code) = self.sorti_seul.take() else { return };
+        let native = self.image.ends_with(bibliotheque::NATIVE);
+        // Le titre est a l'application ; le nom d'une native est a son fichier.
+        let nom = if native { bibliotheque::nom_natif(&self.image) } else { titre };
+        let (l, h) = self.zone_utile();
+        let rouvre = if self.environnement { Cible::Aucune }
+            else { Cible::Application { chemin: self.image.clone(), titre: String::from(nom), zone: (l as i32, h as i32) } };
+        let ouverte = crate::kernel::timer::monotonic_ms().saturating_sub(self.naissance_ms);
+        crate::kernel::incidents::constate(self.pid, code, nom, native, ouverte, rouvre);
     }
 
     pub fn termine(&mut self) {
