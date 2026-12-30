@@ -119,6 +119,9 @@ fn dossier_prive(nom: &str) -> Result<String> {
     dossier_durable(&[chemins::DONNEES_PRIVEES, nom])
 }
 
+/// Ou garder ce que la mise a jour de ce fichier remplace.
+pub fn dossier_d_avant(fichier: &str) -> Result<String> { dossier_durable(&[chemins::VERSIONS_D_AVANT, fichier]) }
+
 /// Ou la personne installe ses applications. Cree au premier usage.
 pub fn dossier_applications() -> Result<String> { dossier_durable(&["Applications"]) }
 
@@ -152,10 +155,13 @@ fn dossier_durable(morceaux: &[&str]) -> Result<String> {
 
 /// Ce que les applications natives ont range chez elles : (nom, dossier), sur
 /// chaque volume. Un lien pose la ne mene nulle part.
-pub fn dossiers_prives(fs: &FileSystem) -> Vec<(String, usize)> {
+pub fn dossiers_prives(fs: &FileSystem) -> Vec<(String, usize)> { dossiers_sous(fs, chemins::DONNEES_PRIVEES) }
+
+/// De meme sous `commun`.
+pub fn dossiers_sous(fs: &FileSystem, commun: &str) -> Vec<(String, usize)> {
     let mut v: Vec<(String, usize)> = Vec::new();
     for base in ["/home/atelier", "/persist"] {
-        let Some(tous) = sans_lien(fs, base, &format!("{base}/{}", chemins::DONNEES_PRIVEES)) else { continue };
+        let Some(tous) = sans_lien(fs, base, &format!("{base}/{commun}")) else { continue };
         for n in fs.enfants(tous) {
             if fs.nodes[n].kind == NodeKind::Dir && !v.iter().any(|d| d.1 == n) { v.push((String::from(fs.nodes[n].name_str()), n)); }
         }

@@ -23,10 +23,10 @@ pub fn ecoute(pid: u32, octets: &[u8]) { PAROLES.lock().ecoute(pid, octets); }
 fn maintenant_s() -> i64 { crate::kernel::abi::realtime_ns_ancree().map_or(0, |ns| (ns / 1_000_000_000) as i64) }
 
 /// Une fenetre a perdu son programme sans qu'on l'ait fermee. `rouvre` : ce qu'un
-/// clic sur la notification relance.
-pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms: u64, rouvre: Cible) {
+/// clic sur la notification relance. Faux : ce n'est pas un incident.
+pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms: u64, rouvre: Cible) -> bool {
     let trace = PAROLES.lock().prend(pid);
-    let Some(cause) = incident::cause(Fin { code, memoire: task::oom_a_tue(pid), native }) else { return };
+    let Some(cause) = incident::cause(Fin { code, memoire: task::oom_a_tue(pid), native }) else { return false };
     crate::serial_println!("BOUCHAUD_INCIDENT application=\"{}\" pid={} code={} ouverte_ms={}", application, pid, code, ouverte_ms);
     charge();
     let fois = REGISTRE.lock().ajoute(Incident {
@@ -34,10 +34,16 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     });
     let suite = if rouvre == Cible::Aucune { "Le reste du système va bien." } else { "Cliquez ici pour la rouvrir." };
     let detail = if fois < 3 { String::from(suite) } else { alloc::format!("{fois} fois en un jour. {suite}") };
-    pose(Icone::Alerte, &alloc::format!("{application} s'est arrêtée"), &detail, rouvre);
+    // Tout juste mise a jour, la version d'avant revient, et le dit.
+    let revient = match &rouvre {
+        Cible::Application { chemin, .. } if native && ouverte_ms < crate::gui::epreuve::ESSAI_MS => crate::gui::epreuve::revient(chemin, application),
+        _ => false,
+    };
+    if !revient { pose(Icone::Alerte, &alloc::format!("{application} s'est arrêtée"), &detail, rouvre); }
     A_ENREGISTRER.store(true, Release);
     // Le disque peut etre lent : hors du fil du bureau.
     if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+    true
 }
 
 /// `diagnostic incidents`

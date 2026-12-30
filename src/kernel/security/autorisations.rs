@@ -462,6 +462,8 @@ fn retire(application: u16, entiere: bool) -> bool {
             fs.touche(parent);
         }
     }
+    // Avec la copie qu'en gardait une mise a jour recente.
+    crate::gui::epreuve::oublie(&nom);
     crate::kernel::partage::balaie();
     crate::kernel::incidents::oublie(&montre);
     if entiere {

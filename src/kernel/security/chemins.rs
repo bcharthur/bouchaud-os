@@ -53,6 +53,9 @@ use super::profile::SecurityProfile;
 /// BOUCHAUD_API_NATIVE_V1 : sous `/home/atelier` (ou `/persist`), un dossier par
 /// application native, qu'aucune autre application n'ouvre.
 pub const DONNEES_PRIVEES: &str = ".donnees";
+/// BOUCHAUD_EPREUVE_V1 : au meme endroit, ce qu'une mise a jour a remplace, tant
+/// qu'elle n'a pas fait ses preuves.
+pub const VERSIONS_D_AVANT: &str = ".avant";
 
 /// Le profil persistant du navigateur, tel que le processus navigateur le place
 /// (`tools/ladybird/ui-bouchaud/main.cpp`).

@@ -35,6 +35,10 @@ name = "outil2"
 path = "src/outil2.rs"
 
 [[bin]]
+name = "outil3"
+path = "src/outil3.rs"
+
+[[bin]]
 name = "essai-sur"
 path = "src/sur.rs"
 required-features = ["banc-ca-dev"]
