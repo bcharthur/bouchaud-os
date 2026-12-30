@@ -418,9 +418,9 @@ fn jour_semaine(annee: u16, mois: u8, jour: u8) -> usize {
 }
 
 /// Le titre de l'application active, pour la barre du haut : le nom de
-/// l'application (« Notes », « Ladybird »), pas le titre de sa fenetre. Sans
-/// fenetre, le systeme lui-meme.
-pub(crate) fn application_active(wins: &[Win]) -> &'static str {
+/// l'application (« Notes », « Ladybird »), pas le titre de sa fenetre, sauf si
+/// le bureau ne la connait que par lui. Sans fenetre, le systeme lui-meme.
+pub(crate) fn application_active(wins: &[Win]) -> &str {
     let Some(i) = indice_focus(wins) else { return "Bouchaud OS" };
     let w = &wins[i];
     if let Some(e) = window::epingle_de(w) {
@@ -429,6 +429,7 @@ pub(crate) fn application_active(wins: &[Win]) -> &'static str {
     match &w.app {
         App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
+        _ if !w.title.is_empty() => &w.title,
         _ => "Application",
     }
 }

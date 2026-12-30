@@ -184,16 +184,16 @@ fn etat(wins: &[Win]) -> String {
     let _ = writeln!(t, "son={} {} {}", crate::drivers::ac97::pret() as u8, crate::drivers::ac97::volume(),
         crate::drivers::ac97::muet() as u8);
     let focus = widgets::indice_focus(wins);
+    // Un titre vient d'un programme : ni tabulation, ni nouvelle ligne.
+    let propre = |nom: &str| nom.chars().filter(|c| !c.is_control()).take(40).collect::<String>();
     if reglages::diagnostic() {
         let s = crate::gui::frame_clock::snapshot();
         let _ = writeln!(t, "pastille={} images par seconde", if s.active { s.fps_arrondi() } else { 0 });
     } else if focus.is_some() {
-        let _ = writeln!(t, "pastille={}", widgets::application_active(wins));
+        let _ = writeln!(t, "pastille={}", propre(widgets::application_active(wins)));
     }
     let mut app = |image: &str, nom: &str, epingle: bool, rangs: &mut dyn Iterator<Item = usize>| {
-        // Un titre vient d'un programme : ni tabulation, ni nouvelle ligne.
-        let nom: String = nom.chars().filter(|c| !c.is_control()).take(40).collect();
-        let _ = write!(t, "app={}\t{}\t{}\t", image, nom, epingle as u8);
+        let _ = write!(t, "app={}\t{}\t{}\t", image, propre(nom), epingle as u8);
         for i in rangs { let _ = write!(t, "{}{},", if focus == Some(i) { "*" } else { "" }, wins[i].id.get()); }
         let _ = writeln!(t);
     };
