@@ -52,6 +52,11 @@ pub fn racine_noeud() -> usize { RACINE_NOEUD.load(Relaxed) }
 #[inline]
 pub fn note_modification() { GENERATION.fetch_add(1, Release); }
 
+/// Les zones de ce volume : les blocs gardes, puis l'atelier.
+pub fn zones(blocs: u64) -> Option<[(u64, u64); 2]> {
+    format::tient(blocs, RESERVE_PERSIST).then_some([(0, format::ZONE_DEBUT), (format::ZONE_DEBUT, format::ZONE_SECTEURS)])
+}
+
 pub fn pret() -> bool { ETAT.load(Acquire) == PRET }
 
 /// Attend la fin d'une relecture en cours, `ms` au plus. Vrai : la zone est la.

@@ -38,6 +38,8 @@ class Banc(BancUtilisable):
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text(f"export BO_ATELIER_OUVRE={KIND}\ndesktop\n")
         self.disque = self.sortie / "disque.img"
+        subprocess.run(["sh", "userland/apps/visuels/construit.sh", str(scen / "bin/visuels-widgets")], cwd=RACINE, check=True)
+        shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices")
         subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
         disque_durable(self.sortie / "nvme.img")
@@ -133,7 +135,11 @@ class Banc(BancUtilisable):
         self.capture("07-mouvement")
         self.page(3)
         self.choisit("processeur", None, "processeur=0")
-        self.choisit("widgets", None, "widgets=0")
+        self.choisit("calendrier", None, "calendrier=0")
+        time.sleep(0.8)
+        self.capture("08a-sans-calendrier")
+        self.choisit("controle", None, "controle=0")
+        self.choisit("machine", None, "machine=0")
         self.tire("loupe", 0.0, "loupe=0")
         time.sleep(0.8)
         self.capture("08-barre")
@@ -148,7 +154,7 @@ class Banc(BancUtilisable):
 
     def rejoue(self):
         """Apres redemarrage."""
-        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=17", self.o.attente_boot) is not None, "les dix-sept choix sont relus")
+        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=19", self.o.attente_boot) is not None, "les dix-neuf choix sont relus")
         if not self.ouverte():
             return
         self.capture("10-redemarre")

@@ -870,3 +870,10 @@ impl TcpConn {
         self.closed = true;
     }
 }
+
+/// BOUCHAUD_TCP_FIN_A_LA_FERMETURE_V1 : `close()` et la mort d'un programme
+/// laissaient tomber la connexion sans un mot. En face, elle restait ouverte
+/// jusqu'a son propre delai de garde.
+impl Drop for TcpConn {
+    fn drop(&mut self) { self.close(); }
+}

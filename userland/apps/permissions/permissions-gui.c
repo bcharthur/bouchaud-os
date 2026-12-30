@@ -27,6 +27,8 @@ static const char *const titres[N_PERM] = { "Internet", "Mes fichiers", "Clés U
 enum etat { DEMANDER, PERMISE, REFUSEE };
 struct appli { unsigned numero; int installee; char nom[72]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM]; };
 struct ligne { unsigned long long age; int perm; char quoi[16], nom[72], objet[200]; unsigned fois; };
+/* Une application native est un fichier `NOM.bo` : la personne connait NOM. */
+static void sans_suffixe(char *nom) { size_t n = strlen(nom); if (n > 3 && !strcmp(nom + n - 3, ".bo")) nom[n - 3] = 0; }
 
 static struct appli applis[128];
 static struct ligne lignes[200];
@@ -59,7 +61,7 @@ static void releve(void)
         if (fin) { *fin = 0; s = fin + 1; } else s += strlen(s);
         if (!strncmp(l, "application=", 12) && n_applis < 128) {
             struct appli *a = &applis[n_applis++]; l += 12;
-            a->numero = (unsigned)strtoul(champ(&l), 0, 10); a->installee = atoi(champ(&l)); COPIE(a->nom, champ(&l));
+            a->numero = (unsigned)strtoul(champ(&l), 0, 10); a->installee = atoi(champ(&l)); COPIE(a->nom, champ(&l)); sans_suffixe(a->nom);
             for (int p = 0; p < N_PERM; p++) {
                 char *e = champ(&l);
                 a->etat[p] = !strcmp(e, "permise") ? PERMISE : !strcmp(e, "refusee") ? REFUSEE : DEMANDER;
@@ -71,7 +73,7 @@ static void releve(void)
             char *p = champ(&l);
             for (j->perm = 0; j->perm < N_PERM && strcmp(cles[j->perm], p); j->perm++) { }
             COPIE(j->quoi, champ(&l)); j->fois = (unsigned)strtoul(champ(&l), 0, 10);
-            COPIE(j->nom, champ(&l)); COPIE(j->objet, champ(&l));
+            COPIE(j->nom, champ(&l)); sans_suffixe(j->nom); COPIE(j->objet, champ(&l));
             if (j->perm < N_PERM) n_lignes++;
         }
     }

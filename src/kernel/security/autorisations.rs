@@ -151,6 +151,26 @@ pub fn demande_chemin(security: Snapshot, chemin: &str) -> bool {
         || permissions::pour_chemin(chemin).map_or(true, |p| demande(security.application, p, chemin))
 }
 
+/// BOUCHAUD_API_NATIVE_V1 : une application native demande un acces nomme, sans
+/// passer par un chemin ni une socket. Peut attendre la personne.
+pub fn demande_acces(application: u16, permission: Permission, objet: &str) -> bool {
+    demande(application, permission, objet)
+}
+
+/// Un programme natif lance hors des dossiers d'applications (une cle, un
+/// telechargement) : son chemin est son identite.
+pub fn numero_ailleurs(image: &str) -> u16 {
+    if let Some(nom) = permissions::application_de(image) { return numero(nom); }
+    numero(if image.len() <= 64 && !image.chars().any(char::is_control) { image } else { permissions::ILLISIBLE })
+}
+
+/// Le nom d'une application INSTALLEE : une identite faite d'un chemin n'a pas
+/// de dossier a elle, et ne laisse donc pas de trace.
+pub fn nom_installee(application: u16) -> Option<String> {
+    let nom = REGISTRE.lock().nom(application).to_string();
+    (!nom.is_empty() && !nom.contains('/') && nom != permissions::ILLISIBLE).then_some(nom)
+}
+
 /// Le controle, sans attente.
 pub fn permise_chemin(security: Snapshot, chemin: &str) -> bool {
     security.application == 0
@@ -177,7 +197,7 @@ pub struct Question { pub application: u16, pub nom: String, pub permission: Per
 
 pub fn question() -> Option<Question> {
     REGISTRE.lock().question(monotonic_ms()).map(|d| Question {
-        application: d.application, nom: d.nom.clone(), permission: d.permission, objet: d.objet.clone(),
+        application: d.application, nom: String::from(crate::gui::bibliotheque::nom_natif(&d.nom)), permission: d.permission, objet: d.objet.clone(),
     })
 }
 
@@ -211,12 +231,19 @@ pub fn action(charge_utile: &[u8]) -> bool {
 fn installees() -> Vec<String> {
     let mut noms = Vec::new();
     let fs = crate::fs::ramfs::fs();
-    for racine in ["/home/atelier/Applications", "/persist/Applications", "/Applications", "/persist/apps"] {
-        let Some(dossier) = fs.resolve(racine, 0) else { continue };
-        for i in fs.enfants(dossier).filter(|&i| fs.nodes[i].kind == crate::fs::ramfs::NodeKind::Dir) {
+    for racine in permissions::RACINES {
+        let Some(dossier) = fs.resolve(racine.trim_end_matches('/'), 0) else { continue };
+        for i in fs.enfants(dossier) {
             let nom = fs.nodes[i].name_str();
+            // Une application native est UN fichier `.bo`.
+            let installee = match fs.nodes[i].kind {
+                crate::fs::ramfs::NodeKind::Dir => true,
+                crate::fs::ramfs::NodeKind::File => nom.ends_with(".bo"),
+                _ => false,
+            };
+            if !installee { continue; }
             if nom.starts_with('.') && nom != ".wine" { continue; }
-            if let Some(nom) = permissions::application_de(&alloc::format!("{racine}/{nom}/")) {
+            if let Some(nom) = permissions::application_de(&alloc::format!("{racine}{nom}/")) {
                 if !noms.iter().any(|n| n == nom) { noms.push(nom.to_string()); }
             }
         }

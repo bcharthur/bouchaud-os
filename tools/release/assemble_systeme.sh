@@ -66,6 +66,8 @@ tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
 tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 # BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
 tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
+# BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
+tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)
@@ -172,6 +174,13 @@ userland/apps/visuels/construit_reglages.sh "$SORTIE/bin/visuels-reglages"
 mkdir -p "$SORTIE/usr/share/visuels/polices"
 cp assets/visuels/polices/*.ttf "$SORTIE/usr/share/visuels/polices/"
 userland/apps/visuels/prepare_icones.sh "$SORTIE/usr/share/visuels/icones"
+
+# BOUCHAUD_SMOOTH_V1 : la barre du bureau, avec les propres vues de Smooth.
+tools/release/build_smooth.sh "$SORTIE/bin/smooth" >/dev/null
+mkdir -p "$SORTIE/usr/share/smooth/icones"
+for i in src/assets/atelier/apps/*-72.png; do
+  cp "$i" "$SORTIE/usr/share/smooth/icones/$(basename "$i" -72.png).png"
+done
 
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
 # Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine

@@ -727,6 +727,8 @@ pub fn publie_les_indicateurs() {
         }
     } else if crate::drivers::nvme::hors_service() {
         etat_car("sys.storage.nvme", Etat::Panne, "retire du service");
+    } else if crate::drivers::ahci::present() {
+        etat_car("sys.storage.nvme", Etat::Actif, "disque interne SATA");
     } else {
         etat_car("sys.storage.nvme", Etat::Indisponible, "aucun disque NVMe");
     }

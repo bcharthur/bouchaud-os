@@ -238,6 +238,28 @@ impl Agencement {
     }
 }
 
+/// Pas et marge des cases dans l'ilot de Smooth (`views/bar.rs` : `SLOT`, `apps`).
+pub const PAS_SMOOTH: i32 = 42;
+const BORD_SMOOTH: i32 = 5;
+
+/// Le dock tel que la barre de Smooth l'a pose : `ilot`, `cellules` cases. Le
+/// clic, l'infobulle et les fenetres qui s'y rangent visent ce qu'elle montre.
+pub fn pose_par_smooth(ilot: Boite, contenu: Contenu, cellules: usize) -> Agencement {
+    let n = cellules.min(1 + contenu.epingles + contenu.autres).min(MAX_CELLULES);
+    let epingles = contenu.epingles.min(n.saturating_sub(1));
+    let mut a = Agencement {
+        cadre: Boite { y: ilot.y - (HAUTEUR - ilot.h) / 2, h: HAUTEUR, ..ilot },
+        contenu: Contenu { epingles, autres: n.saturating_sub(1 + epingles) },
+        n,
+        x: [0; MAX_CELLULES],
+        w: [PAS_SMOOTH; MAX_CELLULES],
+        cote: [ICONE; MAX_CELLULES],
+        separateur: None,
+    };
+    for r in 0..n { a.x[r] = ilot.x + BORD_SMOOTH + r as i32 * PAS_SMOOTH; }
+    a
+}
+
 /// Le pointeur `(px, py)` agrandit-il le dock au repos `r` ?
 pub const fn sous_influence(r: &Agencement, hauteur: u32, px: i32, py: i32) -> bool {
     py >= hauteur as i32 - HAUTEUR_ZONE as i32 && py < hauteur as i32

@@ -224,6 +224,8 @@ hashbrown = { version = "0.15", default-features = false, features = ["default-h
 
 [build-dependencies]
 fontdue = { version = "0.9", default-features = false, features = ["hashbrown"] }
+# Compresse les polices que le noyau ne fait que deposer (BOUCHAUD_POLICES_COMPRESSEES_V1).
+miniz_oxide = "0.8.9"
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 # Dépendances du backend x86_64 uniquement. Elles ne doivent pas contaminer

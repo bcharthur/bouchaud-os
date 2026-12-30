@@ -57,7 +57,14 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 6]; 22] = [
+macro_rules! tuiles {
+    ($(tuile!($nom:literal)),+ $(,)?) => {
+        const SOURCES: [[&[u8]; 6]; 22] = [$(tuile!($nom)),+];
+        /// Le nom de chaque tuile : celui de son image, pour la barre en anneau 3.
+        pub const NOMS: [&str; 22] = [$($nom),+];
+    };
+}
+tuiles!(
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -80,7 +87,7 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("energie"),
     tuile!("stockage"),
     tuile!("personnalisation"),
-];
+);
 
 pub const NOMBRE: usize = SOURCES.len();
 
@@ -204,6 +211,12 @@ pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(EXTERNES) };
     let Some(pixels) = cache.obtient(cle, || {
+        use crate::kernel::security::natif::{ICONE_COTE, ICONE_OCTETS};
+        // Un PNG commence par sa signature : la taille ne suffit pas a s'y tromper.
+        if png.len() == ICONE_OCTETS && !png.starts_with(b"\x89PNG") {
+            let pixels: Vec<u32> = png.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+            return Some(icone_image::rend(&pixels, ICONE_COTE, ICONE_COTE, cote, None));
+        }
         let image = crate::gui::png::decode(png)?;
         Some(icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None))
     }) else { return };

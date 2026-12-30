@@ -22,6 +22,7 @@ pub mod cle_usb;
 pub mod fat16;
 pub mod fat32;
 pub mod cache_jetable;
+pub mod contenu;
 pub mod inotify;
 pub mod inotify_core;
 pub mod dossiers;

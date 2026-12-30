@@ -447,7 +447,7 @@ fn fd_police(n: usize) -> Option<&'static fontdue::Font> {
         };
         let p = manifeste().into_iter().find(|p| p.famille == famille && p.graisse == graisse)?;
         let debut_ms = crate::kernel::timer::monotonic_ms();
-        match fontdue::Font::from_bytes(p.octets, fontdue::FontSettings::default()) {
+        match fontdue::Font::from_bytes(p.fichier_complet(), fontdue::FontSettings::default()) {
             Ok(f) => {
                 crate::serial_println!("BOUCHAUD_POLICE_ANALYSEE fichier={} glyphes={} duree_ms={}", p.fichier,
                     f.glyph_count(), crate::kernel::timer::monotonic_ms().saturating_sub(debut_ms));
@@ -617,7 +617,11 @@ pub fn draw_mono(x: i32, y_top: i32, c: char, rgb: u32, px: i32, bold: bool) {
     let police = police.get_or_insert_with(|| {
         use crate::gui::polices::{manifeste, Famille, Graisse};
         manifeste().into_iter().find(|p| p.famille == Famille::Mono && p.graisse == Graisse::Normale)
-            .and_then(|p| Font::parse(p.octets))
+            .and_then(|p| Font::parse(match p.fichier_complet() {
+                // Gardee tant que le noyau tourne : `MONO` n'est rempli qu'une fois.
+                alloc::borrow::Cow::Borrowed(o) => o,
+                alloc::borrow::Cow::Owned(o) => alloc::boxed::Box::leak(o.into_boxed_slice()),
+            }))
     });
     let Some(f) = police.as_ref() else { return };
     let base = y_top + (f.ascent * px as f32 / f.upem + 0.5) as i32;

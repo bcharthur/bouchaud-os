@@ -271,6 +271,8 @@ enum Genre : u16 {
     ActionPermission = 13,
     OuvreApplication = 14,
     OuvreDocument = 15,
+    IlotsBureau = 16, // uniquement depuis la barre
+    EffaceDonnees = 17,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -292,6 +294,7 @@ enum Genre : u16 {
     /// Une application demande une page (connexion de l'IDE) : nouvel onglet,
     /// dans la session de l'utilisateur. Charge : l'URL.
     OuvreOnglet = 0x10A,
+    EtatBureau = 0x10B, // uniquement vers la barre
 };
 
 // Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

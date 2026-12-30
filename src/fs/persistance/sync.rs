@@ -38,6 +38,9 @@ fn transaction(en_retard_de: Option<u64>) -> Option<Verdict> {
     TX_CALLS.fetch_add(1, Ordering::Relaxed);
     let total_start = crate::kernel::timer::monotonic_ns();
     let _transaction = TRANSACTION.lock();
+    // Relu sous le verrou : la demande d'effacement a pu passer pendant
+    // l'attente, et un etat ecrit maintenant remplacerait sa marque.
+    if montage_refuse() { return Some(Err(Echec::MontageIncomplet)); }
     if en_retard_de.is_some_and(|g| crate::fs::ecriture_differee::ecrite() >= g) {
         return None;
     }

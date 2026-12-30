@@ -69,6 +69,8 @@ class Machine:
             "-display", "none", "-no-reboot", "-serial", f"file:{self.log}",
             "-monitor", f"unix:{self.sock},server,nowait",
         ] + disques
+        if os.environ.get("BO_QEMU_KVM") == "1":
+            cmd[cmd.index("-cpu"):cmd.index("-cpu") + 2] = ["-enable-kvm", "-cpu", "host"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = None
         for _ in range(100):
@@ -286,8 +288,18 @@ def main() -> int:
     nvme = travail / "interne.img"
     with open(nvme, "wb") as f:
         f.truncate(NVME_GIO << 30)
-    etranger = "--etranger" in sys.argv
-    if etranger:
+    # --sata : le meme parcours, le disque interne derriere un controleur AHCI.
+    controleur = "ide-hd,drive=interne,bus=ide.0" if "--sata" in sys.argv else "nvme,drive=interne"
+    # --mbr : un vieux Windows, dont le disque n'a pas de table GPT.
+    mbr = "--mbr" in sys.argv
+    etranger = "--etranger" in sys.argv or mbr
+    if mbr:
+        secteur = bytearray(512)
+        struct.pack_into("<BBBBBBBBII", secteur, 446, 0x80, 32, 33, 0, 7, 254, 255, 255, 2048, (NVME_GIO << 21) - 4096)
+        secteur[510:512] = b"\x55\xaa"
+        with open(nvme, "r+b") as f:
+            f.write(secteur)
+    elif etranger:
         gpt_etrangere(nvme, NVME_GIO)
     vars1 = travail / "vars1.fd"
     shutil.copyfile(VARS, vars1)
@@ -295,7 +307,7 @@ def main() -> int:
         "-drive", f"if=none,id=cle,format=raw,file={usb}",
         "-device", "usb-storage,bus=xhci.0,drive=cle,bootindex=0",
         "-drive", f"if=none,id=interne,format=raw,file={nvme}",
-        "-device", "nvme,drive=interne,serial=BO_INTERNE,bootindex=1",
+        "-device", controleur + ",serial=BO_INTERNE,bootindex=1",
     ], vars1)
     if not m1.attend("BOUCHAUD_INSTALLATEUR_ECRAN affiche=1"):
         echec("ecran d'installation jamais affiche", m1)
@@ -336,7 +348,7 @@ def main() -> int:
     shutil.copyfile(VARS, vars2)
     m2 = Machine(travail, "sans-cle", [
         "-drive", f"if=none,id=interne,format=raw,file={nvme}",
-        "-device", "nvme,drive=interne,serial=BO_INTERNE,bootindex=0",
+        "-device", controleur + ",serial=BO_INTERNE,bootindex=0",
     ], vars2)
     ok = True
     for marque in ("BOUCHAUD_AB_BOOT slot=A", "SERVICED_HEALTH_COMMIT"):
@@ -350,8 +362,19 @@ def main() -> int:
         verdict = False
     if not verdict:
         echec("demarrage sans la cle", m2)
-    m2.arrete()
-    print("INSTALLATION_QEMU_OK demarrage_sans_cle=1 etranger=%d PHYSICAL=NOT_RUN" % etranger)
+    if not m2.attend("BOUCHAUD_PERSIST_DEMARRAGES n=1 ", 60):
+        echec("les donnees ne sont pas ecrites sur le disque", m2)
+    m2.proc.kill()
+    m2.proc.wait()
+    # La meme machine, apres une coupure : elle se souvient.
+    m3 = Machine(travail, "retour", [
+        "-drive", f"if=none,id=interne,format=raw,file={nvme}",
+        "-device", controleur + ",serial=BO_INTERNE,bootindex=0",
+    ], vars2)
+    if not m3.attend("BOUCHAUD_PERSIST_DEMARRAGES n=2 ", 300) or "KERNEL PANIC" in m3.contenu():
+        echec("les donnees n'ont pas survecu a une coupure", m3)
+    m3.arrete()
+    print("INSTALLATION_QEMU_OK demarrage_sans_cle=1 donnees_gardees=1 sata=%d etranger=%d PHYSICAL=NOT_RUN" % ("--sata" in sys.argv, etranger))
     print("journaux:", travail)
     return 0
 

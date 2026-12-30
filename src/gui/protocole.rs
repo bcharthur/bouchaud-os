@@ -92,10 +92,19 @@ pub enum Genre {
     /// qu'a `/bin/assistant-gui`, qui a le foyer, et pour un nom du lanceur
     /// seulement : ni chemin, ni argument, ni extinction.
     OuvreApplication = 14,
-    /// Fichiers demande d'ouvrir un document dans Notes, la personne a double-
-    /// clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
+    /// Fichiers demande d'ouvrir un document dans Notes, ou une application
+    /// native (`.bo`), la personne a double-clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
     /// `/bin/fichiers-gui`, qui a le foyer (BOUCHAUD_FICHIERS_RING3_V1).
     OuvreDocument = 15,
+    /// La barre dit ou sont ses ilots : `gui::smooth::Disposition`. Le bureau n'en
+    /// tient compte que pour le programme qu'il a lui-meme lance pour cela
+    /// (BOUCHAUD_SMOOTH_V1).
+    IlotsBureau = 16,
+    /// Les Reglages demandent de supprimer toutes les donnees, la personne a
+    /// confirme (`persistance::demande_effacement`) : la machine redemarre.
+    /// Charge exacte `TOUT`. Le bureau n'obeit qu'a `/bin/visuels-reglages`,
+    /// qui a le foyer (BOUCHAUD_EFFACEMENT_V1).
+    EffaceDonnees = 17,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -119,6 +128,9 @@ pub enum Genre {
     /// Ouvrir cette adresse dans un nouvel onglet. Charge : l'URL en UTF-8.
     /// Envoye au seul navigateur qui l'annonce dans `Hello` (`CAPACITE_ONGLETS`).
     OuvreOnglet = 0x10A,
+    /// L'etat du bureau, pour sa barre : lignes `cle=valeur` (UTF-8). Envoye au
+    /// seul programme de la barre (BOUCHAUD_SMOOTH_V1).
+    EtatBureau = 0x10B,
 }
 
 impl Genre {
@@ -137,6 +149,7 @@ impl Genre {
             13 => Genre::ActionPermission,
             14 => Genre::OuvreApplication,
             15 => Genre::OuvreDocument,
+            17 => Genre::EffaceDonnees,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,
@@ -150,6 +163,8 @@ impl Genre {
             0x108 => Genre::Liberation,
             0x109 => Genre::EtatRustRover,
             0x10A => Genre::OuvreOnglet,
+            16 => Genre::IlotsBureau,
+            0x10B => Genre::EtatBureau,
             _ => return None,
         })
     }

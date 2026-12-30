@@ -130,8 +130,7 @@ Au démarrage, l'image affiche `BOUCHAUD_DISQUES_INTERNES lecture_seule=1 image=
   - relever l'empreinte des disques internes avant et après, depuis un autre système ;
   - vérifier le journal série.
 - Le compteur d’écriture observé et une comparaison intégrale d’empreintes sont deux preuves distinctes.
-- AHCI natif (SATA en mode AHCI) et virtio-blk : Bouchaud OS n'a **aucun** de ces pilotes aujourd'hui (vérifié dans `src/`). Un disque SATA en AHCI n'est donc ni lu ni écrit.
-  - Un futur pilote de stockage devra passer par la même règle, et `verifie-ecriture-interne.py` devra l'imposer.
+- SATA en mode AHCI (`src/drivers/block/ahci.rs`) : ses commandes passent par la même règle, et une image de laboratoire n'ouvre pas le disque du tout. virtio-blk : aucun pilote.
 
 ## Clés USB de la personne (`BOUCHAUD_CLE_USB_V1`)
 

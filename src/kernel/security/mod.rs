@@ -8,6 +8,7 @@ pub mod credentials;
 pub mod execution;
 pub mod filesystem;
 pub mod memory;
+pub mod natif;
 pub mod network;
 pub mod path;
 pub mod permissions;

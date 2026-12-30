@@ -53,6 +53,10 @@ pub mod ecriture_interne;
 pub mod disk;
 #[path = "block/nvme.rs"]
 pub mod nvme;
+#[path = "block/ahci.rs"]
+pub mod ahci;
+#[path = "block/interne.rs"]
+pub mod interne;
 #[path = "api/display.rs"]
 pub mod display;
 /// BOUCHAUD_VIRTIO_PCI_V1 : transport virtio-PCI moderne et premier aller-retour virtio-gpu (P10).

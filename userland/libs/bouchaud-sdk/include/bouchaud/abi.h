@@ -20,7 +20,7 @@ typedef unsigned long      bo_usize;
 
 /* ABI version: major << 16 | minor. */
 #define BO_ABI_MAJOR 1
-#define BO_ABI_MINOR 9
+#define BO_ABI_MINOR 10
 
 #define BO_NATIVE_BASE            0x424f0000UL
 #define BO_NR_VERSION             (BO_NATIVE_BASE + 0x00)
@@ -75,6 +75,21 @@ typedef unsigned long      bo_usize;
 #define BO_NR_GRAPHICS_STATE      (BO_NATIVE_BASE + 0xa0)
 #define BO_NR_GRAPHICS_ORDER      (BO_NATIVE_BASE + 0xa1)
 #define BO_NR_GRAPHICS_LOADS      (BO_NATIVE_BASE + 0xa2)
+/* ABI 1.10 (BOUCHAUD_API_NATIVE_V1) : reserves aux programmes qui portent un
+ * manifeste ; en Rust, `userland/libs/bo`. */
+#define BO_NR_ACCES_OBTIENT       (BO_NATIVE_BASE + 0xb0)
+#define BO_NR_DOSSIER_OUVRE       (BO_NATIVE_BASE + 0xb1)
+#define BO_NR_DOSSIER_LISTE       (BO_NATIVE_BASE + 0xb2)
+#define BO_NR_DOSSIER_RETIRE      (BO_NATIVE_BASE + 0xb3)
+#define BO_NR_DOSSIER_REMPLACE    (BO_NATIVE_BASE + 0xb4)
+#define BO_NR_FICHIER_LIT         (BO_NATIVE_BASE + 0xb5)
+#define BO_NR_FICHIER_ECRIT       (BO_NATIVE_BASE + 0xb6)
+#define BO_NR_FICHIER_TAILLE      (BO_NATIVE_BASE + 0xb7)
+#define BO_NR_FICHIER_RETAILLE    (BO_NATIVE_BASE + 0xb8)
+#define BO_NR_FICHIER_DURABLE     (BO_NATIVE_BASE + 0xb9)
+#define BO_NR_RESEAU_CONNECTE     (BO_NATIVE_BASE + 0xc0)
+#define BO_NR_FLUX_LIT            (BO_NATIVE_BASE + 0xc1)
+#define BO_NR_FLUX_ECRIT          (BO_NATIVE_BASE + 0xc2)
 
 /* Errors are returned as negative values: -BO_E_xxx. */
 #define BO_E_INVALID_CALL      1
@@ -92,6 +107,8 @@ typedef unsigned long      bo_usize;
 #define BO_E_NOT_FOUND         13
 #define BO_E_TIMED_OUT         14
 #define BO_E_DEVICE            15
+#define BO_E_ALREADY_EXISTS    16
+#define BO_E_NOT_EMPTY         17
 
 /* Object kinds (bo_handle_info.kind). */
 #define BO_KIND_CHANNEL        1
@@ -103,6 +120,10 @@ typedef unsigned long      bo_usize;
 #define BO_KIND_DISPLAY        7
 #define BO_KIND_FENETRE        8
 #define BO_KIND_GRAPHISMES     9
+#define BO_KIND_DOSSIER        10
+#define BO_KIND_FICHIER        11
+#define BO_KIND_RESEAU         12
+#define BO_KIND_FLUX           13
 
 /* Rights. */
 #define BO_RIGHT_READ          (1u << 0)

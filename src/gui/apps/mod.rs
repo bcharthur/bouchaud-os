@@ -43,6 +43,14 @@ pub(crate) fn prends_demande_notes() -> Option<alloc::string::String> {
     DEMANDE_NOTES.lock().take()
 }
 
+/// BOUCHAUD_API_NATIVE_V1 : Fichiers demande d'ouvrir une application `.bo`.
+static DEMANDE_NATIVE: crate::kernel::sync::SpinLock<Option<alloc::string::String>> =
+    crate::kernel::sync::SpinLock::new(None);
+
+pub(crate) fn demande_native(chemin: alloc::string::String) { *DEMANDE_NATIVE.lock() = Some(chemin); }
+
+pub(crate) fn prends_demande_native() -> Option<alloc::string::String> { DEMANDE_NATIVE.lock().take() }
+
 // ── Clavier ───────────────────────────────────────────────────────────────────
 
 /// Transmet une touche à l'application de la fenêtre active.

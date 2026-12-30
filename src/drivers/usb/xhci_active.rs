@@ -4639,7 +4639,8 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
             }
             9 | 10 => {
                 if bt_retenu(controller, &controller.hids[index]) {
-                    crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                    let point = &controller.hids[index];
+                    crate::drivers::bluetooth::transport::recu(point.kind, data, (point.max_packet & 0x7ff) as usize);
                 }
                 Verdict::Analyse
             }
@@ -7643,6 +7644,24 @@ fn nom_vitesse(vitesse: u8) -> &'static str {
     }
 }
 
+/// L'allumage a la demande, dans sa propre tache : il construit un `Controller`
+/// (27 Kio) sur la pile, et celle du bureau, d'ou le Terminal lance `lsusb`, n'a
+/// pas cette place.
+fn allume_a_part() {
+    static FAIT: AtomicBool = AtomicBool::new(false);
+    fn fil() -> ! {
+        let _ = bring_up();
+        FAIT.store(true, Ordering::Release);
+        crate::kernel::task::exit_current(0)
+    }
+    FAIT.store(false, Ordering::Release);
+    if !crate::kernel::task::spawn_noyau(fil, "usb-allumage") {
+        crate::println!("lsusb: allumage USB impossible, plus de tache libre");
+        return;
+    }
+    while !FAIT.load(Ordering::Acquire) { crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(5)); }
+}
+
 /// L'arbre USB, tel qu'il a ete enumere.
 ///
 /// # Pourquoi cette commande existe
@@ -7656,9 +7675,17 @@ fn nom_vitesse(vitesse: u8) -> &'static str {
 ///
 /// Si l'arbre n'a jamais ete parcouru -- le cas hors du bureau de reference --
 /// la commande le parcourt maintenant.
+///
+/// Dans une tache, pour DORMIR entre deux tours : tourner a vide jusqu'a vingt
+/// secondes affamait tout ce qui partage le coeur, a commencer par la console,
+/// qui n'affichait plus rien avant la fin.
 pub fn lsusb(attente_ms: u64) {
+    crate::kernel::task::avec_tache(|| lsusb_en_tache(attente_ms))
+}
+
+fn lsusb_en_tache(attente_ms: u64) {
     if !ACTIVE.load(Ordering::Acquire) && CONTROLLERS.load(Ordering::Acquire) == 0 {
-        let _ = bring_up();
+        allume_a_part();
     }
     // ATTENDRE QU'UN PERIPHERIQUE ARRIVE.
     //
@@ -7726,7 +7753,7 @@ pub fn lsusb(attente_ms: u64) {
             if maintenant >= limite {
                 break;
             }
-            wait_ms(10);
+            crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(10));
         }
     } else {
         // Meme sans attente, un tour de scrutation : afficher l'etat du

@@ -21,6 +21,8 @@ pub enum Reglage {
     Personnalise(alloc::string::String),
     /// Elle ouvre les fonds d'ecran.
     Fonds,
+    /// Ouvre le panneau du Wi-Fi, ou du Bluetooth.
+    Panneau { bluetooth: bool },
 }
 
 /// Les reglages demandes au clavier (`apparence`, `luminosite`) : le bureau les
@@ -57,6 +59,7 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "sortie" => valeur.parse::<u8>().ok().map(|n| Reglage::Sortie((n != 0).then_some(n))),
         "wifi" => Some(Reglage::Radio(if v != 0 { 15 } else { 16 })),
         "bluetooth" => Some(Reglage::Radio(if v != 0 { 6 } else { 17 })),
+        "panneau" => Some(Reglage::Panneau { bluetooth: v != 0 }),
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,
     }

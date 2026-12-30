@@ -238,6 +238,7 @@ void releve(const char* chemin) {
     if (g_tenue != VOLUME) g_valeur[VOLUME] = std::clamp(nombre("son.volume", 0) / 100.f, 0.f, 1.f);
 }
 
+long maintenant_ms() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 void put32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
 void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
     static uint32_t serie = 1;
@@ -254,20 +255,37 @@ void regle(int fd, const char* cle, int valeur) {
     envoie(fd, 3, t, snprintf(t, sizeof t, "visuels:%s=%d", cle, valeur));
 }
 
+// Un appui long sur le Wi-Fi ou le Bluetooth ouvre son panneau ; un appui bref
+// bascule la radio, au relachement.
+const long APPUI_LONG_MS = 450;
+int g_presse = -1;
+long g_presse_ms = 0;
+void bascule(int fd, int b) {
+    if (occupe(b)) return;
+    bool a = !allume(b);
+    regle(fd, b == WIFI ? "wifi" : "bluetooth", a);
+    g_etat["radio.en_cours"] = b == WIFI ? "15" : "6";
+}
+
 // Le pointeur, en coordonnees de la surface. Vrai s'il faut redessiner.
 bool pointeur(int fd, float x, float y, bool appuye) {
     static bool avant = false;
     bool appui = appuye && !avant;
     avant = appuye;
-    if (!appuye) { bool t = g_tenue >= 0; g_tenue = -1; return t; }
+    if (!appuye) {
+        bool t = g_tenue >= 0 || g_presse >= 0;
+        // Relache ailleurs : la personne s'est ravisee.
+        if (g_presse >= 0 && std::hypot(x - CX[g_presse], y - CY[g_presse]) <= R + 4) bascule(fd, g_presse);
+        g_tenue = g_presse = -1;
+        return t;
+    }
     if (appui) {
         for (int b = 0; b < NB_BOUTONS; b++) {
             if (std::hypot(x - CX[b], y - CY[b]) > R + 4) continue;
+            if (b == WIFI || b == BLUETOOTH) { g_presse = b; g_presse_ms = maintenant_ms(); return true; }
             if (occupe(b)) return false;
             bool a = !allume(b);
             switch (b) {
-            case WIFI: regle(fd, "wifi", a); g_etat["radio.en_cours"] = "15"; break;
-            case BLUETOOTH: regle(fd, "bluetooth", a); g_etat["radio.en_cours"] = "6"; break;
             case SON: if (nombre("son.pret") > 0) { regle(fd, "muet", !a); g_etat["son.muet"] = a ? "0" : "1"; } break;
             default: regle(fd, "sombre", a); g_sombre = a;
             }
@@ -289,7 +307,6 @@ bool pointeur(int fd, float x, float y, bool appuye) {
     return true;
 }
 uint32_t env(const char* s) { const char* v = getenv(s); return v ? (uint32_t)strtoul(v, nullptr, 10) : 0; }
-long maintenant_ms() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -327,6 +344,16 @@ int main(int argc, char** argv) {
         premiere = false;
         for (bool redessine = false; !redessine;) {
             long attente = fin - maintenant_ms();
+            if (g_presse >= 0) {
+                long reste = g_presse_ms + APPUI_LONG_MS - maintenant_ms();
+                if (reste <= 0) {
+                    regle(canal, "panneau", g_presse == BLUETOOTH);
+                    g_presse = -1;
+                    redessine = true;
+                    continue;
+                }
+                attente = std::min(attente, reste);
+            }
             if (attente <= 0) break;
             pollfd f = { canal, POLLIN, 0 };
             if (poll(&f, 1, (int)attente) <= 0) continue;

@@ -301,6 +301,8 @@ enum Genre : uint16_t {
     ActionPermission = 13,
     OuvreApplication = 14,
     OuvreDocument = 15,
+    IlotsBureau = 16, // uniquement depuis la barre
+    EffaceDonnees = 17,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -314,6 +316,7 @@ enum Genre : uint16_t {
     Liberation = 0x108,
     EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
     OuvreOnglet = 0x10A,
+    EtatBureau = 0x10B,
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

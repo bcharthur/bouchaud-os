@@ -1,5 +1,5 @@
 //! Spotlight cote bureau : ce qu'on cherche, ce qu'on a trouve, ce qui s'ouvre.
-//! Les applications du menu et les fichiers reels du dossier personnel.
+//! Les applications du menu, celles qu'on a installees et les fichiers reels du dossier personnel.
 
 extern crate alloc;
 
@@ -12,6 +12,8 @@ use crate::gui::atelier::saisie::{Geste, Saisie};
 #[derive(Clone)]
 pub enum Quoi {
     Application(usize),
+    /// Une application de la bibliotheque, par son executable.
+    Installee(String),
     Dossier(String),
     Fichier(String),
 }
@@ -74,6 +76,9 @@ pub fn ouvre() {
     let mut tout: Vec<Entree> = crate::gui::window::MENU.iter().take(n)
         .map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
         .collect();
+    crate::gui::bibliotheque::rafraichit();
+    tout.extend(crate::gui::bibliotheque::liste().iter()
+        .map(|a| Entree { nom: a.nom.clone(), quoi: Quoi::Installee(a.exec.clone()) }));
     let racine = crate::fs::dossiers::dossier_personnel();
     {
         let fs = crate::fs::ramfs::fs();

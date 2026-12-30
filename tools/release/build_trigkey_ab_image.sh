@@ -171,8 +171,9 @@ python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT
 if [ "$LAB_COMPLET" = 1 ]; then
   # Deterministe a nombre de fils fixe ; le noyau verifie longueur et somme de
   # controle. --long=24 : fenetre de 16 Mio, le maximum accepte au demarrage
-  # (system/ramdisk-core, FENETRE_MAX).
-  zstd -q -19 --long=24 -T4 --check -f "$OUT/slot-a/ramdisk" -o "$OUT/slot-a/ramdisk.zst"
+  # (system/ramdisk-core, FENETRE_MAX). Niveau 22 : une minute, et 270 Kio
+  # rendus a une partition de taille fixe.
+  zstd -q --ultra -22 --long=24 -T4 --check -f "$OUT/slot-a/ramdisk" -o "$OUT/slot-a/ramdisk.zst"
   mv "$OUT/slot-a/ramdisk.zst" "$OUT/slot-a/ramdisk"
   cp "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
   grep -q '^ladybird=present' "$WORK/systeme/etc/bouchaud/composants" || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_ladybird" >&2; exit 2; }

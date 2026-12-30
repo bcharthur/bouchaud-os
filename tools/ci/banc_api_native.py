@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Une application native dans le vrai bureau (BOUCHAUD_API_NATIVE_V1).
+
+Un seul fichier, `Applications/Essai.bo`, porte le programme et son manifeste
+(`userland/apps/essai-natif`). Il essaie d'abord tout ce que POSIX permet, puis
+fait son travail avec `bo::Folder`, `File`, `Network`, `Stream`, `Channel` et
+`Window`. Le MEME source compile sans manifeste sert de temoin : ce qui echoue
+dans l'un et reussit dans l'autre, c'est le manifeste qui l'a ferme. La personne
+accorde puis retire les acces, et l'application finit par une faute memoire.
+Enfin Carnet (`userland/apps/carnet`), une vraie application, s'ouvre depuis le
+lanceur, garde ses lignes et ne pose de question que pour copier dans Documents.
+
+Niveau de preuve : QEMU (TCG ou KVM), jamais PHYSICAL.
+Sortie : BANC_API_NATIVE_OK, ou BANC_API_NATIVE_ECHEC (code 1).
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import banc_permissions  # noqa: E402
+from banc_permissions import FATAL, RACINE, Parleur, constante  # noqa: E402
+
+CIBLE = "x86_64-unknown-linux-musl"
+FERMES = ("document", "systeme", "dossier", "cree", "efface", "mkdir", "lien", "par_lien", "tcp", "udp", "unix", "lance", "fork", "kill")
+ATTENDUS = {
+    "remplace": "ok", "remplace_encore": "ok", "relit": "ok", "nom_remonte": "Invalide", "nom_absolu": "Invalide",
+    "absent": "Introuvable", "cree": "ok", "cree_encore": "ExisteDeja", "ecrit": "ok", "ecrit_relu": "ok",
+    "retaille": "ok", "retaille_relu": "ok", "retire": "ok", "retire_tenu": "ok", "sous_dossier": "ok",
+    "sous_ecrit": "ok", "retire_plein": "NonVide", "retire_vide": "ok", "liste": "etat:4",
+    "canal": "ok", "envoie": "ok", "prete_lit": "ok", "prete_ecrit": "Refuse", "prete_reprend": "Refuse",
+    "repond": "ok", "canal_ferme": "Ferme", "reseau_non_annonce": "Refuse", "cles_non_annoncees": "Refuse", "fenetre": "ok",
+}
+
+
+def compile_essai(cible: Path, destination: str, temoin: str) -> Path:
+    """Construit hors de l'arbre, comme `tools/release/build_fichiers.sh`."""
+    chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
+    subprocess.run(["rustup", "target", "add", "--toolchain", chaine, CIBLE], check=False, capture_output=True)
+    subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--manifest-path",
+                    str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
+                   env=dict(os.environ, CARGO_TARGET_DIR=str(cible.resolve()), ESSAI_DESTINATION=destination, ESSAI_TEMOIN=temoin))
+    return cible / CIBLE / "release"
+
+
+class Banc(banc_permissions.Banc):
+    def construit(self):
+        scen = self.sortie / "scen"
+        installees, documents = scen / "home/atelier/Applications", scen / "home/atelier/Documents"
+        livrees = scen / "usr/share/bouchaud/applications"
+        for d in (scen / "bin", installees, livrees, documents, scen / "media", scen / "tmp", scen / "persist/.bouchaud"):
+            d.mkdir(parents=True, exist_ok=True)
+        self.parleur, self.parleur_temoin = Parleur(), Parleur()
+        for p in (self.parleur, self.parleur_temoin):
+            p.start()
+        binaires = compile_essai(self.sortie / "cible", *(f"10.0.2.2:{p.port}" for p in (self.parleur, self.parleur_temoin)))
+        shutil.copy(binaires / "essai-natif", installees / "Essai.bo")
+        shutil.copy(binaires / "essai-futur", installees / "Futur.bo")
+        subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
+                        str((livrees / "Carnet.bo").resolve())], check=True,
+                       env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
+        for temoin in ("essai-posix", "essai-futur"):
+            shutil.copy(binaires / temoin, scen / "bin" / temoin)
+        (documents / "journal-intime.txt").write_text("prive\n")
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"),
+                        "-I", str(RACINE / "userland/libs/mesures"), "-o", str(scen / "bin/permissions-gui"),
+                        str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
+        (scen / "garde-vm-vivante").write_text("")
+        (scen / "autorun").write_text("/bin/essai-posix\necho TEMOIN_FINI\n/bin/essai-futur\necho FUTUR_FINI\n"
+                                      "export BO_ATELIER_OUVRE=17\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Essai.bo\ndesktop\n")
+        self.disque = self.sortie / "disque.img"
+        subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
+                       env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
+        self.haut = constante("src/gui/window.rs", r"const BAR_H: usize = (\d+)")
+        self.garde = constante("src/gui/atelier/question.rs", r"GARDE_MS: u64 = (\d+)") / 1000
+
+    def natif(self, nom: str, delai: float = 30, depuis: int = 0) -> str | None:
+        m = self.attend(rf"SONDE_NATIF {nom}=(\S*)", delai, depuis)
+        return m.group(1) if m else None
+
+    def vaut(self, nom: str, attendu: str, quoi: str, delai: float = 30, depuis: int = 0):
+        r = self.natif(nom, delai, depuis)
+        self.exige(r == attendu, f"{quoi} ({nom}={r})")
+
+    def joue(self):
+        # Le temoin, puis l'application ecrite pour un systeme plus recent.
+        self.exige(self.attend(r"FUTUR_FINI", self.o.attente_boot) is not None, "le temoin et l'application future ont ete essayes")
+        avant = self.texte()
+        temoin = dict(re.findall(r"SONDE_NATIF (\w+)=(\S*)", avant))
+        for geste in FERMES:
+            self.exige(temoin.get(f"posix_{geste}") == "0", f"temoin POSIX : {geste} reussit ({temoin.get(f'posix_{geste}')})")
+        self.exige(temoin.get("prive") == "Refuse", "sans manifeste, aucune racine native")
+        self.exige(temoin.get("temoin_connecte") == "ok" and self.parleur_temoin.coupe.wait(10),
+                   "un programme POSIX meurt sans fermer : l'autre cote voit la connexion finir")
+        self.exige("SONDE_NATIF futur=" not in avant, "ecrite pour l'API 1.99, elle ne demarre pas")
+        self.exige(re.search(r"Mettez Bouchaud à jour : Essai futur 1\.0 demande l'API 1\.99", avant) is not None, "et la raison se lit")
+
+        # L'application native.
+        debut = len(avant)
+        self.exige(self.attend(r'BOUCHAUD_NATIF .*nom="Essai natif".*Essai\.bo', 60) is not None, "un seul fichier suffit a l'installer")
+        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=\d+ h=\d+ .*titre=Permissions", 30)
+        self.exige(self.natif("fenetre", 60, debut) == "ok", "elle ouvre sa fenetre")
+        natif = dict(re.findall(r"SONDE_NATIF (\w+)=(\S*)", self.texte()[debut:]))
+        for geste in FERMES:
+            self.exige(natif.get(f"posix_{geste}") in ("-1", "-13"), f"native : {geste} est ferme ({natif.get(f'posix_{geste}')})")
+        for nom, attendu in ATTENDUS.items():
+            self.exige(natif.get(nom) == attendu, f"{nom} = {attendu} ({natif.get(nom)})")
+        essais = self.texte()[debut:].split("SONDE_NATIF fenetre=")[0]
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in essais, "rien de tout cela n'a pose de question a la personne")
+
+        self.exige(self.attend(r"BOUCHAUD_PERMISSION_DEMANDE .*permission=fichiers", 30) is not None, "Documents, annonce : la question est posee")
+        time.sleep(1.2)
+        self.capture("01-documents")
+        self.largeur = int((self.sortie / "01-documents.ppm").read_bytes()[:20].split()[1])
+        self.repond(True)
+        self.vaut("document", "ok", "accorde : elle lit le document")
+        self.vaut("document_lien", "Refuse", "pas un lien qui mene ailleurs")
+        self.vaut("document_parent", "Invalide", "ni le dossier du dessus")
+        self.exige(self.attend(r"BOUCHAUD_PERMISSION_DEMANDE .*permission=reseau", 30) is not None, "sa destination : une autre question")
+        time.sleep(0.8)
+        self.capture("02-reseau")
+        self.repond(True)
+        self.vaut("connecte", "ok", "accordee : elle s'y connecte")
+        self.vaut("suivi_fichier", "ok", "elle garde le document ouvert")
+        self.vaut("suivi_flux", "ok", "et recoit des donnees")
+
+        # Changer d'avis coupe ce qui est deja ouvert.
+        lignes = re.findall(r"PERMISSIONS_BOUTON application=(\d+) permission=\w+ etat=\d x=\d+ y=\d+ nom=Essai\b", self.texte())
+        self.exige(bool(lignes) and g is not None, "l'application Permissions la montre")
+        self.exige(re.search(r"PERMISSIONS_BOUTON .*nom=Carnet\b", self.texte()) is not None,
+                   "et Carnet, livre avec le systeme, avant sa premiere question")
+        self.numero, self.ox, self.oy = lignes[-1], int(g.group(1)) + 1, int(g.group(2)) + 33
+        self.clique(self.ox + 60, self.oy + 480)
+        time.sleep(0.6)
+        for permission, suivi, quoi in (("fichiers", "suivi_fichier", "Documents retires : le fichier DEJA ouvert ne donne plus rien"),
+                                        ("reseau", "suivi_flux", "Internet retire : la connexion DEJA ouverte est coupee")):
+            avant = self.taille()
+            self.interrupteur(permission, avant)
+            self.vaut(suivi, "Refuse", quoi, 20, avant)
+        self.exige(self.parleur.coupe.wait(20), "et l'autre cote la voit fermee")
+
+        # Puis elle meurt d'une faute memoire : le bureau n'en sait presque rien.
+        self.exige(self.natif("faute", 20) == "volontaire", "elle provoque une faute memoire")
+        time.sleep(1.5)
+        self.capture("03-apres-faute")
+        self.exige(self.interrupteur("reseau", self.taille()) is not None, "le bureau et les autres applications repondent toujours")
+        self.carnet()
+        self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def lance(self, nom: str) -> int:
+        """Ouvre le lanceur et clique la case de `nom`. Rend la position au journal."""
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        avant = self.taille()
+        self.clique(x + l // 2, y + h // 2)
+        case = self.attend(rf"BOUCHAUD_LANCEUR_INSTALLEE x=(\d+) y=(\d+) w=(\d+) h=(\d+) icone=(\d) nom={nom}\b", 10, avant)
+        self.exige(case is not None, f"le lanceur montre {nom}")
+        time.sleep(1.2)
+        self.capture(f"lanceur-{nom}")
+        cx, cy, cl, ch, icone = map(int, case.groups())
+        self.exige(icone == (nom == "Carnet"), f"avec l'icone que porte son fichier ({nom} : {icone})")
+        avant = self.taille()
+        self.clique(cx + cl // 2, cy + ch // 2)
+        return avant
+
+    def tape(self, *touches: str):
+        for t in touches:
+            self.mon.cmd(f"sendkey {t}")
+            time.sleep(0.12)
+
+    def carnet(self):
+        avant = self.lance("Carnet")
+        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "Carnet s'ouvre depuis le lanceur")
+        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+) fermer_x=(\d+) fermer_y=(\d+) titre=Carnet", 10, avant)
+        ox, oy, h = int(g.group(1)) + 1, int(g.group(2)) + 33, int(g.group(4)) - 34
+        time.sleep(1)
+        self.tape("p", "o", "i", "r", "e", "ret", "c", "i", "t", "r", "o", "n", "ret")
+        self.exige(self.attend(r"CARNET lignes=2 faites=0", 10, avant) is not None, "deux lignes tapees")
+        self.clique(ox + 200, oy + 136 + 18)
+        self.exige(self.attend(r"CARNET lignes=2 faites=1", 10, avant) is not None, "un clic en termine une")
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "tout cela sans une question")
+        time.sleep(0.8)
+        self.capture("04-carnet")
+        milieu = self.taille()
+        self.clique(ox + 24 + 98, oy + h - 60 + 30)
+        self.exige(self.attend(r'BOUCHAUD_PERMISSION_DEMANDE application="Carnet.bo" permission=fichiers', 10, milieu) is not None,
+                   "copier dans Documents pose la question")
+        time.sleep(1)
+        self.capture("05-carnet-question")
+        self.repond(True)
+        self.exige(self.attend(r'CARNET copie="Copi', 15, milieu) is not None, "permis : la copie est faite")
+        time.sleep(0.8)
+        self.capture("06-carnet-copie")
+        # Fermee, elle retrouve tout : chaque changement etait deja ecrit.
+        self.clique(int(g.group(5)), int(g.group(6)))
+        time.sleep(1.5)
+        avant = self.lance("Carnet")
+        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "rouverte, elle retrouve ses deux lignes")
+        self.recherche()
+        avant = self.lance("Futur")
+        self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
+                   "une application trop recente dit pourquoi elle ne s'ouvre pas")
+        time.sleep(0.8)
+        self.capture("07-trop-recente")
+
+    def recherche(self):
+        """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        self.tape("c", "q", "r", "n", "e", "t")
+        time.sleep(0.8)
+        self.capture("08-recherche")  # clavier francais : « q » donne a
+        avant = self.taille()
+        self.tape("ret")
+        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "taper son nom et Entree l'ouvre")
+
+    def bilan(self) -> int:
+        print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")
+        if self.echecs:
+            print("BANC_API_NATIVE_ECHEC " + " | ".join(self.echecs))
+            return 1
+        print("BANC_API_NATIVE_OK")
+        return 0
+
+
+if __name__ == "__main__":
+    banc_permissions.Banc = Banc
+    sys.exit(banc_permissions.main(sys.argv[1:]))

@@ -1,0 +1,12 @@
+[package]
+name = "smooth-compose"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+smooth-shapes = { path = "../../../../third_party/smooth/crates/shapes" }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+ttf-parser = "0.25"
+ab_glyph_rasterizer = "0.1"

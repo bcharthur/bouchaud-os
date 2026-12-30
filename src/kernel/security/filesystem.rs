@@ -42,6 +42,8 @@ pub enum FsDeny {
     Secret,
     /// BOUCHAUD_PERMISSIONS_V1 : la personne ne l'a pas permis a cette application.
     Permission,
+    /// BOUCHAUD_API_NATIVE_V1 : une application native n'ouvre pas de chemin.
+    Natif,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +71,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::KernelTrace => 9,
         FsDeny::Secret => 10,
         FsDeny::Permission => 11,
+        FsDeny::Natif => 12,
     }
 }
 
@@ -85,6 +88,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::KernelTrace => "kernel-trace-denied",
         FsDeny::Secret => "secrets-denied",
         FsDeny::Permission => "permission-not-granted",
+        FsDeny::Natif => "native-application",
     }
 }
 
@@ -385,6 +389,9 @@ pub fn open_allowed_canonique(
     }
 
     let write = wants_write(flags);
+    if security.natif && (write || !super::natif::ressource_publique(&canonical)) {
+        return Err(FsDeny::Natif);
+    }
     secrets_proteges(security, canonical.as_str(), write)?;
     permission_accordee(security, canonical.as_str())?;
     #[cfg(not(feature = "banc-gpu-venus"))]

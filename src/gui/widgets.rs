@@ -145,7 +145,7 @@ const MOIS_LONGS: [&str; 12] = ["JANVIER", "F\u{c9}VRIER", "MARS", "AVRIL", "MAI
 /// Bornes du widget : peintre, calque et degats, une seule definition. Elles
 /// majorent ce qu'il peint, ombre comprise.
 pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
-    if !crate::gui::atelier::reglages::choix().widgets { return (0, 0, 0, 0); }
+    if crate::gui::atelier::reglages::choix().widgets == [false; 3] { return (0, 0, 0, 0); }
     if crate::gui::visuels_widgets::prets() {
         use crate::gui::visuels_widgets::{HAUTEUR, LARGEUR};
         return (fb::width().saturating_sub(LARGEUR + WIDGET_MARGE), BAR_H + WIDGET_MARGE, LARGEUR, HAUTEUR);
@@ -159,8 +159,8 @@ pub(crate) fn zones_widgets() -> alloc::vec::Vec<(i32, i32, i32, i32)> {
     let (x, y, l, h) = widget_rect();
     if l == 0 { return alloc::vec::Vec::new(); }
     if crate::gui::visuels_widgets::prets() {
-        return crate::gui::visuels_widgets::CARTES.iter()
-            .map(|c| (x as i32 + c.0, y as i32 + c.1, c.2 as i32, c.3 as i32)).collect();
+        return crate::gui::visuels_widgets::cartes(x as i32, y as i32).iter().filter(|c| c.height != 0)
+            .map(|c| (c.x, c.y, c.width as i32, c.height as i32)).collect();
     }
     let moitie = l as i32 / 2;
     alloc::vec![(x as i32, y as i32, moitie, h as i32), (x as i32 + moitie, y as i32, l as i32 - moitie, h as i32)]
@@ -182,12 +182,19 @@ pub(crate) fn draw_widget() {
     let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE) as i32;
     let y = (BAR_H + WIDGET_MARGE) as i32;
     let cote = WIDGET_H as i32;
-    for k in 0..2 {
+    // Sans le programme des widgets : l'horloge suit les deux autres cartes.
+    let [controle, calendrier, machine] = crate::gui::atelier::reglages::choix().widgets;
+    for (k, _) in [(0, controle || machine), (1, calendrier)].into_iter().filter(|(_, montree)| *montree) {
         let carte = Rect::new(x + k * (cote + WIDGET_ECART), y, cote as u32, cote as u32);
         matiere::ombre_douce(carte, 26, 8, crate::gui::atelier::reglages::palette().ombre_flottant);
         matiere::plaque_dock(carte, 26);
     }
-    // Horloge : cadran sombre, douze chiffres, aiguilles.
+    if controle || machine { draw_horloge(x, y, cote, &dt); }
+    if calendrier { draw_calendrier(x, y, cote, &dt); }
+}
+
+/// Horloge : cadran sombre, douze chiffres, aiguilles.
+fn draw_horloge(x: i32, y: i32, cote: i32, dt: &rtc::DateTime) {
     let (cx, cy) = (x + cote / 2, y + cote / 2);
     let r = cote / 2 - 10;
     disque_lisse(cx, cy, r, 0, 0x141416, 235);
@@ -226,8 +233,10 @@ pub(crate) fn draw_widget() {
     aiguille(direction(heures), r * 52 / 100, 3, 0xffffff);
     aiguille(direction(dt.minute as u32), r * 78 / 100, 2, 0xffffff);
     disque_lisse(cx, cy, 4, 0, 0xff9f0a, 255);
+}
 
-    // Calendrier : mois et jour a l'accent, sur le verre de l'apparence.
+/// Calendrier : mois et jour a l'accent, sur le verre de l'apparence.
+fn draw_calendrier(x: i32, y: i32, cote: i32, dt: &rtc::DateTime) {
     let p = crate::gui::atelier::reglages::palette();
     let gx = x + cote + WIDGET_ECART;
     let mois = MOIS_LONGS[(dt.month.clamp(1, 12) - 1) as usize];
@@ -409,9 +418,9 @@ fn jour_semaine(annee: u16, mois: u8, jour: u8) -> usize {
 }
 
 /// Le titre de l'application active, pour la barre du haut : le nom de
-/// l'application (« Notes », « Ladybird »), pas le titre de sa fenetre. Sans
-/// fenetre, le systeme lui-meme.
-pub(crate) fn application_active(wins: &[Win]) -> &'static str {
+/// l'application (« Notes », « Ladybird »), pas le titre de sa fenetre, sauf si
+/// le bureau ne la connait que par lui. Sans fenetre, le systeme lui-meme.
+pub(crate) fn application_active(wins: &[Win]) -> &str {
     let Some(i) = indice_focus(wins) else { return "Bouchaud OS" };
     let w = &wins[i];
     if let Some(e) = window::epingle_de(w) {
@@ -420,6 +429,7 @@ pub(crate) fn application_active(wins: &[Win]) -> &'static str {
     match &w.app {
         App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
+        _ if !w.title.is_empty() => &w.title,
         _ => "Application",
     }
 }
@@ -550,6 +560,8 @@ fn dessine_memoire(b: &window::Rect, pourcent: u8, dixiemes: u32) {
 }
 
 fn draw_ilots(wins: &[Win], centre_ouvert: bool, menu_barre: bool, mx: i32, my: i32) {
+    // Smooth peint toute la rangee (`draw_taskbar`).
+    if crate::gui::smooth::prete() { return; }
     use crate::gui::atelier::ilots::{Ilot, HAUTEUR, REMBOURRAGE};
     let p = crate::gui::atelier::reglages::palette();
     // Les ombres d'abord : aucune ne tombe sur l'ilot voisin.
@@ -648,7 +660,8 @@ fn dessine_marque(x: usize, y: usize) {
 /// Le bouton de la marque (menu Applications). Peintre ET test de clic.
 pub(crate) fn bouton_marque() -> window::Rect {
     let b = window::ilot(crate::gui::atelier::ilots::Ilot::Pastille);
-    window::Rect { x: b.x + 4, y: b.y + 4, w: 36, h: b.h - 8 }
+    // La pastille de Smooth ne montre qu'une chose : elle ouvre la recherche.
+    window::Rect { x: b.x + 4, y: b.y + 4, w: if crate::gui::smooth::prete() { 0 } else { 36 }, h: b.h - 8 }
 }
 
 /// Ecart entre deux elements de la partie droite de la barre, en pixels.
@@ -1150,6 +1163,17 @@ impl Icone {
 }
 
 /// Une seule traduction pour le dock et la barre de titre.
+/// L'image d'une fenetre pour la barre de Smooth : un nom de tuile, ou le
+/// chemin d'un logo officiel.
+pub(crate) fn image_fenetre(w: &Win) -> &'static str {
+    match icone_fenetre(w) {
+        Some(Icone::Tuile(i)) => crate::gui::icones::NOMS[i],
+        #[allow(unreachable_patterns)]
+        Some(_) => "/usr/share/logos/rustrover.png",
+        None => "",
+    }
+}
+
 fn icone_fenetre(w: &Win) -> Option<Icone> {
     if let App::Application { client } = &w.app {
         if client.image == crate::gui::client::CHEMIN_NAVIGATEUR {
@@ -1816,6 +1840,7 @@ pub(crate) fn etat_dock(wins: &[Win], menu_open: bool, mx: i32, my: i32)
 }
 
 pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
+    if crate::gui::smooth::prete() { return crate::gui::smooth::dessine(); }
     use crate::gui::atelier::{dock, dock::Cible, matiere};
     let p = crate::gui::atelier::reglages::palette();
     let h = fb::height() as u32;
@@ -1938,17 +1963,8 @@ fn draw_lanceur(mx: i32, my: i32) {
             }
             nom
         } else {
-            // L'icone officielle du paquet. Sans elle, la case d'une application
-            // tierce reste sans image : jamais d'icone inventee. La Bibliotheque,
-            // application du systeme, partage celle de Logiciels.
             let app = &installees[i - integrees];
-            if let Some(png) = &app.icone {
-                crate::gui::icones::dessine_externe(png, x, y, cote as usize);
-            } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
-                if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
-                    crate::gui::icones::dessine(icone, x, y, cote as usize);
-                }
-            }
+            icone_installee(app, x, y, cote as usize);
             &app.nom
         };
         let nom = tronque_a_la_largeur(nom, (c.w - 8) as usize, 12.0, false);
@@ -2004,6 +2020,12 @@ fn draw_recherche(mx: i32, my: i32) {
         let (icone, genre) = match &e.quoi {
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
+            crate::gui::recherche::Quoi::Installee(exec) => {
+                if let Some(app) = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == *exec) {
+                    icone_installee(app, (c.x + 10) as usize, (c.y + 6) as usize, 28);
+                }
+                (None, "Application")
+            }
             crate::gui::recherche::Quoi::Dossier(_) => (Some(3), "Dossier"),
             crate::gui::recherche::Quoi::Fichier(_) => (Some(4), "Fichier"),
         };
@@ -2018,9 +2040,23 @@ fn draw_recherche(mx: i32, my: i32) {
     }
 }
 
+/// L'icone officielle du paquet. Sans elle, une application tierce reste sans
+/// image : jamais d'icone inventee. La Bibliotheque, application du systeme,
+/// partage celle de Logiciels.
+fn icone_installee(app: &crate::gui::bibliotheque::Installee, x: usize, y: usize, cote: usize) {
+    if let Some(png) = &app.icone {
+        crate::gui::icones::dessine_externe(png, x, y, cote);
+    } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+        if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
+            crate::gui::icones::dessine(icone, x, y, cote);
+        }
+    }
+}
+
 /// Le bouton loupe, au bout de la pastille.
 pub(crate) fn bouton_recherche() -> window::Rect {
     let b = window::ilot(crate::gui::atelier::ilots::Ilot::Pastille);
+    if crate::gui::smooth::prete() { return b; }
     window::Rect { x: b.x + b.w - 40, y: b.y + 4, w: 36, h: b.h - 8 }
 }
 
@@ -2028,6 +2064,8 @@ pub(crate) fn bouton_recherche() -> window::Rect {
 /// quand aucune fenetre n'a le focus : il n'aurait rien a commander.
 pub(crate) fn bouton_menu_fenetre(wins: &[Win]) -> Option<window::Rect> {
     indice_focus(wins)?;
+    // Dans la barre de Smooth, il s'ouvre d'un clic droit sur l'application.
+    if crate::gui::smooth::prete() { return None; }
     let (m, r) = (bouton_marque(), bouton_recherche());
     Some(window::Rect { x: m.x + m.w, y: m.y, w: r.x - m.x - m.w, h: m.h })
 }

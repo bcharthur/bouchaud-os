@@ -170,9 +170,12 @@ fn install_fonts() {
     if dir == 0 {
         return;
     }
+    let debut = crate::kernel::timer::monotonic_ms();
     for police in crate::gui::polices::manifeste().iter() {
-        write_binary(dir, police.fichier, police.octets, 0o644);
+        write_binary(dir, police.fichier, &police.fichier_complet(), 0o644);
     }
+    crate::serial_println!("BOUCHAUD_POLICES_DEPOSEES duree_ms={}",
+        crate::kernel::timer::monotonic_ms().saturating_sub(debut));
 }
 
 /// Fils logiques par coeur physique, MESURES.

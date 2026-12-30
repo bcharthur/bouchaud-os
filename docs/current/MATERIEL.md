@@ -1,0 +1,47 @@
+# Matériel : ce qui marche, et sur quoi c'est prouvé
+
+**30 décembre 2026.** Une seule machine réelle est qualifiée, le Trigkey. Tout le reste est démontré dans des PC virtuels, ou pas démontré du tout. Un composant absent d'ici n'est pas pris en charge.
+
+## Le socle universel
+
+Sans aucun pilote propre à la machine, il faut : un PC 64 bits à micrologiciel UEFI, Secure Boot désactivé, 2 Go de mémoire. L'image tient sur une clé USB et le système vit en mémoire ; l'écran passe par le mode que le micrologiciel a posé (GOP).
+
+`tools/ci/run_pc_divers.py` démarre la même image sur douze PC virtuels. Chacun est jugé par des gestes : le bureau apparaît, la souris ouvre le lanceur, le clavier y tape un nom, l'application s'ouvre.
+
+| PC virtuel (KVM, 7602430e) | Résultat | Bureau |
+|---|---|---|
+| Fixe, clavier et souris USB | OK | 6 s |
+| Portable, clavier et pavé PS/2, 1280 × 800 | OK | 5 s |
+| Démarré depuis un disque SATA | OK | 6 s |
+| Démarré depuis un disque NVMe | OK | 6 s |
+| Disque interne déjà occupé | OK, disque identique à l'octet près | 10 s |
+| Un cœur, 2 Go | OK | 9 s |
+| Seize cœurs, 8 Go | OK | 6 s |
+| Processeur Intel de 2011 | OK | 6 s |
+| Processeur AMD de 2017 | OK | 6 s |
+| Carte graphique sans pilote | OK | 6 s |
+| Écran 4K | OK | 6 s |
+| Chipset sans PCI Express | OK | 6 s |
+
+Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciels et aux puces d'ASUS, HP ou Lenovo : sur ces machines, `NOT_RUN`.
+
+## Composants
+
+| Composant | Pris en charge | Preuve | Manque |
+|---|---|---|---|
+| Écran | GOP partout ; AMD Cezanne accéléré | PHYSICAL | Intel et NVIDIA : image fixe du micrologiciel, sans changement de mode |
+| Clavier, souris | USB (xHCI), PS/2, Bluetooth LE | PHYSICAL | Pavés tactiles I2C, courants sur les portables récents : prévoir une souris |
+| Disque | NVMe ; clés USB | PHYSICAL | Intel RST/VMD |
+| Disque SATA (AHCI) | Démarrage, installation, données gardées après coupure | KVM | Essai sur une machine réelle |
+| Réseau câblé | Realtek RTL8168 | PHYSICAL | Intel I219 et I225 |
+| Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
+| Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
+| Énergie | Arrêt, redémarrage | PHYSICAL | Batterie, veille, capot |
+
+## Certifier une machine
+
+Une machine entre dans le tableau « qualifiée » quand, sur elle et au même SHA : cinquante démarrages d'affilée arrivent au bureau ; installation, mise à jour et retour arrière sont joués ; chaque composant de sa fiche est essayé à la main ; vingt-quatre heures passent sans panique. Une étape non jouée s'écrit `NOT_RUN`.
+
+| Machine | État |
+|---|---|
+| Trigkey (Ryzen 7 5800H) | Machine de référence : [TRIGKEY_REFERENCE.md](TRIGKEY_REFERENCE.md) ; 24 heures `NOT_RUN` |

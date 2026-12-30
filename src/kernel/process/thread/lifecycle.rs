@@ -866,7 +866,12 @@ fn spawn_noyau_interne(
     // zero : il n'a ni pile heritee, ni etat local de coeur, ni contexte
     // d'appelant. Il se declare donc migrable.
     task.migrable = true;
-    task.affinity_mask = u64::MAX;
+    // SAUF SUR LE COEUR DU BUREAU, qui y est attache et n'a pas d'autre issue :
+    // une tache du noyau n'est pas preemptee, et la sienne attendrait la fin du
+    // travail de fond (physique 2026-12-30 : 7,7 s sans image). `register` rend
+    // le coeur zero s'il est seul en ligne.
+    let ordinaire = priorite == Priorite::Normale && !latency_sensitive && coeur_initial.is_none();
+    task.affinity_mask = if ordinaire { !1 } else { u64::MAX };
     task.latency_sensitive.range(latency_sensitive);
     register_place(task, coeur_initial);
     true

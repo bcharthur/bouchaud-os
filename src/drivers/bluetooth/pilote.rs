@@ -42,7 +42,7 @@ fn attend_ms(ms: u64) {
     let fin = crate::kernel::timer::monotonic_ns() + ms * 1_000_000;
     while crate::kernel::timer::monotonic_ns() < fin {
         xhci_active::poll();
-        core::hint::spin_loop();
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(1));
     }
 }
 

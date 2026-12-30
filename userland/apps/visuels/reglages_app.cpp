@@ -123,6 +123,9 @@ aj::Row curseur(const std::wstring& libelle, std::function<float()> lire, std::f
 // recherche.
 std::vector<std::string> g_reseaux, g_appareils;
 bool g_wifi_cherche = false, g_bt_cherche = false;
+// Voir « Le panneau ».
+enum Panneau { AUCUN, P_WIFI, P_BLUETOOTH };
+Panneau g_panneau = AUCUN;
 
 // La demande en cours de saisie : le nom choisi, le mot de passe tape.
 std::string g_choisi, g_secret;
@@ -147,14 +150,19 @@ void oublie_secret() {
 }
 
 // Genre 9 : une demande radio (voir `gui::protocole::Genre::ReglageRadio`).
+// La radio ne fait qu'une chose a la fois : demandee pendant une recherche, une
+// connexion part des que celle-ci finit.
+std::string g_differee;
+bool occupee() { long n = nombre("radio.en_cours"); return !g_differee.empty() || (n != 0 && n != 3 && n != 7); }
 void demande_radio(std::string charge) {
+    if (nombre("radio.en_cours")) { g_differee.swap(charge); std::fill(charge.begin(), charge.end(), '\0'); return; }
     if (g_canal >= 0) envoie(g_canal, 9, charge.data(), charge.size());
     std::fill(charge.begin(), charge.end(), '\0');
 }
 
 void rejoint() {
     size_t n = g_secret.size();
-    if (g_choisi.empty() || g_choisi.size() > 32 || nombre("radio.en_cours") || (n != 0 && (n < 8 || n > 63))) return;
+    if (g_choisi.empty() || g_choisi.size() > 32 || occupee() || (n != 0 && (n < 8 || n > 63))) return;
     demande_radio(std::string{ '\1', (char)g_choisi.size() } + g_choisi + g_secret);
     g_radio_message.clear();
     auto it = g_etat.find("radio.en_cours");
@@ -192,7 +200,7 @@ aj::Group groupe_saisie() {
     voir.set = [](bool v) { g_montre_secret = v; };
     aj::Row ok;
     ok.kind = aj::Kind::Button;
-    ok.label = L"Le mot de passe a au moins 8 caractères";
+    ok.label = L"8 caractères au moins";
     ok.button = L"Se connecter";
     ok.enabled = g_secret.size() >= 8;
     ok.click = rejoint;
@@ -296,13 +304,13 @@ aj::Group groupe_reseaux() {
         bool ouvert = securite.find("Ouvert") != std::string::npos;
         std::wstring detail = force(rssi) + (ouvert ? L" · réseau ouvert" : L" · protégé");
         if (nom.empty() || nom == "?") { l.push_back(ligne(L"Réseau masqué", L"", detail)); continue; }
-        if (nombre("wifi.connecte") && nom == brut("wifi.reseau")) { l.push_back(ligne(large(nom), L"Connecté", detail)); continue; }
+        if (nombre("wifi.connecte") && nom == brut("wifi.reseau")) { if (!g_panneau) l.push_back(ligne(large(nom), L"Connecté", detail)); continue; }
         aj::Row b;
         b.kind = aj::Kind::Button;
         b.label = large(nom);
         b.detail = detail;
         b.button = L"Rejoindre";
-        b.enabled = nombre("radio.en_cours") == 0;
+        b.enabled = !occupee();
         b.click = [nom, ouvert] {
             oublie_secret();
             g_radio_message.clear();
@@ -312,8 +320,8 @@ aj::Group groupe_reseaux() {
         };
         l.push_back(b);
     }
-    if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : L"Lance une recherche", L""));
-    return groupe(L"Réseaux à proximité", l);
+    if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : g_panneau ? L"Recherche en cours…" : L"Lance une recherche", L""));
+    return groupe(g_panneau && nombre("wifi.connecte") ? L"Autres réseaux" : L"Réseaux à proximité", l);
 }
 
 // « aa:bb:cc:dd:ee:ff rssi=-60 nom »
@@ -333,13 +341,14 @@ aj::Group groupe_appareils() {
         }
         std::string adresse = s.substr(0, 17);
         // Sans nom, rien ne dit que c'est un clavier ou une souris.
+        if (nom.empty() && g_panneau) continue;
         if (nom.empty()) { l.push_back(ligne(L"Appareil sans nom", force(rssi), large(adresse))); continue; }
         aj::Row b;
         b.kind = aj::Kind::Button;
         b.label = large(nom);
         b.detail = force(rssi) + L" · " + large(adresse);
         b.button = L"Connecter";
-        b.enabled = nombre("radio.en_cours") == 0 && !g_etat.count("bluetooth.appareil");
+        b.enabled = !occupee() && !g_etat.count("bluetooth.appareil");
         b.click = [adresse, genre] {
             std::string charge = "\3";
             for (int i = 0; i < 6; i++) charge += (char)strtol(adresse.substr(i * 3, 2).c_str(), nullptr, 16);
@@ -348,8 +357,76 @@ aj::Group groupe_appareils() {
         };
         l.push_back(b);
     }
-    if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : L"Lance une recherche", L""));
+    if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : g_panneau ? L"Recherche en cours…" : L"Lance une recherche", L""));
     return groupe(L"Appareils à proximité", l);
+}
+
+// ================= Le panneau : une radio, sans le reste des Reglages
+// Ouvert par un appui long sur son bouton. La recherche part seule et se
+// refait, sauf pendant la saisie d'un mot de passe.
+
+bool allumee(const char* etat) {
+    const std::string e = brut(etat);
+    return e.rfind("prêt", 0) == 0 || e.rfind("connecté", 0) == 0;
+}
+
+void envoie_differee() {
+    if (g_differee.empty() || nombre("radio.en_cours")) return;
+    std::string charge;
+    charge.swap(g_differee);
+    int action = charge[0] == '\1' ? 12 : charge[0] == '\3' ? 14 : 0;
+    demande_radio(std::move(charge));
+    if (auto it = g_etat.find("radio.en_cours"); action && it != g_etat.end()) it->second = std::to_string(action);
+}
+
+void cherche_seul() {
+    static time_t derniere = 0;
+    bool bt = g_panneau == P_BLUETOOTH;
+    if (!g_panneau || !g_choisi.empty() || nombre("radio.en_cours") || !allumee(bt ? "bluetooth.etat" : "wifi.etat")) return;
+    if (derniere && time(nullptr) - derniere < 20) return;
+    derniere = time(nullptr);
+    regle("radio", bt ? 7 : 3, "radio.en_cours", bt ? 7 : 3);
+}
+
+aj::Row interrupteur(const std::wstring& libelle, const char* cle, const char* etat, int allume, int eteint) {
+    aj::Row b;
+    b.kind = aj::Kind::Toggle;
+    b.label = libelle;
+    long en_cours = nombre("radio.en_cours");
+    b.detail = en_cours == allume ? L"Allumage…" : en_cours == eteint ? L"Extinction…" : L"";
+    b.get = [=] { long c = nombre("radio.en_cours"); return c == allume || (c != eteint && allumee(etat)); };
+    b.set = [=](bool v) { if (!nombre("radio.en_cours")) regle(cle, v, "radio.en_cours", v ? allume : eteint); };
+    return b;
+}
+
+aj::Page page_panneau() {
+    aj::Page p;
+    bool bt = g_panneau == P_BLUETOOTH;
+    if (!g_choisi.empty()) { p.groups.push_back(groupe_saisie()); return p; }
+    std::vector<aj::Row> l = { bt ? interrupteur(L"Bluetooth", "bluetooth", "bluetooth.etat", 6, 17) : interrupteur(L"Wi‑Fi", "wifi", "wifi.etat", 15, 16) };
+    long en_cours = nombre("radio.en_cours");
+    if (!bt && nombre("wifi.connecte")) {
+        aj::Row b = bouton(g_etat.count("wifi.reseau") ? texte("wifi.reseau") : std::wstring(L"Réseau"), L"Oublier", 13);
+        b.detail = L"Connecté";
+        b.click = [] { demande_radio("\2"); };
+        l.push_back(b);
+    } else if (bt && g_etat.count("bluetooth.appareil")) {
+        auto c = champs(brut("bluetooth.appareil"));
+        aj::Row b = bouton(large(c[0]), L"Déconnecter", 0);
+        b.enabled = true;
+        b.button = L"Déconnecter";
+        b.detail = c.size() > 1 && c[1] == "1" ? L"Connecté" : L"Connexion en cours…";
+        b.click = [] { demande_radio("\4"); };
+        l.push_back(b);
+    } else if (!g_differee.empty() || en_cours == 12 || en_cours == 4 || en_cours == 14) l.push_back(ligne(L"Connexion en cours…", L""));
+    else if (g_radio_message_bt == bt && !g_radio_message.empty()) l.push_back(ligne(L"Connexion impossible", L"", g_radio_message));
+    p.groups.push_back(groupe(L"", l));
+    if (!allumee(bt ? "bluetooth.etat" : "wifi.etat")) return p;
+    aj::Group g = bt ? groupe_appareils() : groupe_reseaux();
+    if (en_cours == (bt ? 7 : 3)) g.title += L" · recherche…";
+    p.groups.push_back(g);
+    if (bt) p.groups.push_back(groupe(L"", { ligne(L"Votre appareil n'est pas l\u00e0 ?", L"", L"Mettez-le en mode appairage, pr\u00e8s de l'ordinateur") }));
+    return p;
 }
 
 // ================= Les pages
@@ -373,6 +450,7 @@ aj::Page page_systeme() {
 }
 
 aj::Page page_wifi() {
+    if (g_panneau) return page_panneau();
     aj::Page p;
     if (!g_choisi.empty()) p.groups.push_back(groupe_saisie());
     std::vector<aj::Row> l;
@@ -394,6 +472,7 @@ aj::Page page_wifi() {
 }
 
 aj::Page page_bluetooth() {
+    if (g_panneau) return page_panneau();
     aj::Page p;
     if (g_etat.count("bluetooth.appareil")) {
         auto c = champs(brut("bluetooth.appareil"));
@@ -601,6 +680,48 @@ aj::Page page_services() {
     return p;
 }
 
+// ================= Tout supprimer (BOUCHAUD_EFFACEMENT_V1)
+// Deux gestes : demander, puis confirmer en sachant ce qui part. Quitter la page
+// ou attendre annule.
+bool g_efface = false;
+bool g_efface_refuse = false;
+
+aj::Page page_donnees() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Où sont vos données", {
+        ligne(L"Sur cet ordinateur seulement", L"", L"Aucun compte n'est demandé, et Bouchaud OS n'en envoie aucune copie"),
+        ligne(L"Accès des applications", L"", L"L'application Permissions montre et retire chaque accès"),
+    }));
+    if (!g_efface) {
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.label = L"Supprimer toutes mes données";
+        b.detail = L"Documents, réglages, mots de passe et applications ajoutées";
+        b.button = L"Supprimer…";
+        b.click = [] { g_efface = true; g_efface_refuse = false; };
+        std::vector<aj::Row> l = { b };
+        if (g_efface_refuse) l.push_back(ligne(L"Rien n'a été supprimé", L"", L"Ce système n'est pas installé sur le disque, ou le disque a refusé"));
+        p.groups.push_back(groupe(L"Tout supprimer", l));
+        return p;
+    }
+    aj::Row oui, non;
+    oui.kind = non.kind = aj::Kind::Button;
+    non.label = L"Garder mes données";
+    non.button = L"Annuler";
+    non.click = [] { g_efface = false; };
+    oui.label = L"Tout supprimer, sans retour possible";
+    oui.detail = L"L'ordinateur redémarre et revient au premier jour";
+    oui.button = L"Supprimer et redémarrer";
+    oui.click = [] {
+        g_efface = false;
+        // Accepte, le bureau redemarre : la suite ne se voit que refusee.
+        g_efface_refuse = true;
+        if (g_canal >= 0) envoie(g_canal, 17, "TOUT", 4);
+    };
+    p.groups.push_back(groupe(L"Tout supprimer ?", { non, oui }));
+    return p;
+}
+
 }  // namespace
 
 // ================= Ce que leur interface demande
@@ -611,6 +732,7 @@ std::vector<SideItem>& SidebarItems() {
         { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"ethernet cable adresse", L"reseau" },
         { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"version memoire processeur", L"systeme" },
         { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"processus pilotes", L"services" },
+        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"confidentialite vie privee supprimer effacer", L"donnees" },
         { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"luminosite apparence", L"ecran" },
         { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"volume audio", L"son" },
         { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"clavier souris cle", L"usb" },
@@ -627,7 +749,7 @@ std::wstring SymbolFor(const std::wstring& l) {
     static const std::map<std::wstring, std::wstring> m = {
         { L"Wi‑Fi", L"wifi" }, { L"Bluetooth", L"" }, { L"Réseau", L"globe" }, { L"Système", L"desktopcomputer" },
         { L"Services", L"gearshape.fill" }, { L"Écran", L"sun.max.fill" }, { L"Son", L"speaker.wave.3.fill" },
-        { L"USB", L"cable.connector" }, { L"Matériel", L"internaldrive.fill" },
+        { L"USB", L"cable.connector" }, { L"Données", L"hand.raised.fill" }, { L"Matériel", L"internaldrive.fill" },
     };
     auto it = m.find(l);
     return it == m.end() ? L"" : it->second;
@@ -664,6 +786,9 @@ void TextField::Draw(ID2D1DeviceContext*, IDWriteTextFormat*, D2D1_RECT_F, ID2D1
 
 // ================= La fenetre
 namespace {
+/// La fenetre du panneau porte deja son titre et n'a pas de barre laterale :
+/// les leurs restent hors de l'image montree, en haut et a gauche.
+int g_cache = 0, g_bord = 0;
 int LARGEUR = 800, HAUTEUR = 540;  // au lancement (window_manager.rs), puis la fenetre
 plutovg_surface_t* g_toile;
 plutovg_surface_t* g_ecran;
@@ -725,7 +850,7 @@ bool clic(float x, float y) {
     const Hit* h = HitAt({ x, y });
     if (!h) return false;
     if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
-    if (h->kind == H_SIDE) { oublie_secret(); SelectSide(h->a); return true; }
+    if (h->kind == H_SIDE) { oublie_secret(); g_efface = g_efface_refuse = false; SelectSide(h->a); return true; }
     if (h->kind == H_SLIDER) { g_glisse = *h; g_glissant = true; SliderTo(g_glisse, x); return true; }
     if (h->kind == H_TOGGLE) {
         aj::Row* r = RowOf(*h);
@@ -770,6 +895,13 @@ void prepare() {
     retient_recherches();
     g_dark = nombre("ecran.sombre") != 0 || !g_etat.count("ecran.sombre");
     CreateFormats();
+    if (g_panneau) {
+        g_bord = 16;
+        SIDE_W = g_bord;
+        g_cache = (int)TOOL_H;
+        LARGEUR = 380 + g_bord;
+        HAUTEUR = 560 + g_cache;
+    }
     taille(LARGEUR, HAUTEUR);
     UpdateSideVisible();
 }
@@ -777,8 +909,9 @@ void prepare() {
 
 int main(int argc, char** argv) {
     if (!polices::charge()) { fprintf(stderr, "VISUELS_REGLAGES polices illisibles\n"); return 1; }
-    prepare();
     const char* depart = getenv("VISUELS_PAGE");
+    if (getenv("VISUELS_PANNEAU")) g_panneau = depart && !strcmp(depart, "bluetooth") ? P_BLUETOOTH : P_WIFI;
+    prepare();
     int page = depart ? SidebarIndexFor(large(depart)) : -1;
     montre(page < 0 ? SidebarIndexFor(L"systeme") : page);
 
@@ -790,20 +923,21 @@ int main(int argc, char** argv) {
     auto env = [](const char* n) { const char* v = getenv(n); return v ? atoi(v) : 0; };
     int canal = env("BO_GUI_FD"), sfd = env("BO_SURFACE_FD");
     int aw = env("BO_SURFACE_WIDTH"), ah = env("BO_SURFACE_HEIGHT"), pas = env("BO_SURFACE_STRIDE");
-    if (!canal || aw < LARGEUR || ah < HAUTEUR || pas < aw * 4) { fprintf(stderr, "VISUELS_REGLAGES environnement absent\n"); return 1; }
+    if (!canal || aw < LARGEUR - g_bord || ah < HAUTEUR - g_cache || pas < aw * 4) { fprintf(stderr, "VISUELS_REGLAGES environnement absent\n"); return 1; }
     void* m = mmap(nullptr, (size_t)pas * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (m == MAP_FAILED) { perror("VISUELS_REGLAGES mmap"); return 1; }
     auto presente = [&] {
         dessine(g_ecran);
         const unsigned char* src = plutovg_surface_get_data(g_ecran);
-        for (int y = 0; y < HAUTEUR; y++)
-            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(g_ecran), LARGEUR * 4);
-        uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)LARGEUR, (uint32_t)HAUTEUR };
+        for (int y = 0; y < HAUTEUR - g_cache; y++)
+            memcpy((char*)m + (size_t)y * pas, src + (y + g_cache) * plutovg_surface_get_stride(g_ecran) + g_bord * 4, (LARGEUR - g_bord) * 4);
+        uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)(LARGEUR - g_bord), (uint32_t)(HAUTEUR - g_cache) };
         envoie(canal, 6, t, 24);
     };
     g_canal = canal;
     uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
     envoie(canal, 1, bonjour, 8);
+    cherche_seul();
     presente();
     fprintf(stderr, "VISUELS_REGLAGES_PRET pid=%d lignes=%zu\n", (int)getpid(), g_etat.size());
     std::vector<uint8_t> recu;
@@ -817,6 +951,8 @@ int main(int argc, char** argv) {
             relu = time(nullptr);
             if (lit_etat()) {
                 retient_recherches();
+                envoie_differee();
+                cherche_seul();
                 g_dark = nombre("ecran.sombre") != 0;
                 ShowPage();
                 redessine = true;
@@ -836,6 +972,8 @@ int main(int argc, char** argv) {
             if (genre == 0x104 && taille_msg >= 16) {
                 int32_t x, y; uint32_t boutons;
                 memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
+                x += g_bord;
+                y += g_cache;
                 bool bas = (boutons & 1) != 0;
                 if (bas && !appuye) redessine |= clic((float)x, (float)y);
                 else if (bas && g_glissant) { SliderTo(g_glisse, (float)x); redessine = true; }
@@ -855,8 +993,8 @@ int main(int argc, char** argv) {
                 uint32_t l, h;
                 memcpy(&l, &recu[20], 4); memcpy(&h, &recu[24], 4);
                 l = std::min(l, (uint32_t)aw); h = std::min(h, (uint32_t)ah);
-                if (l >= 400 && h >= 300 && ((int)l != LARGEUR || (int)h != HAUTEUR)) {
-                    taille((int)l, (int)h);
+                if (l >= 320 && h >= 300 && ((int)l != LARGEUR - g_bord || (int)h != HAUTEUR - g_cache)) {
+                    taille((int)l + g_bord, (int)h + g_cache);
                     g_scroll = g_scrollTarget = std::clamp(g_scroll, 0.f, MaxScroll());
                     redessine = true;
                 }

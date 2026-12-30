@@ -1,0 +1,20 @@
+# Racine réduite : seules les parties de Smooth sans code Windows sont ici. Les crates sont celles d'origine, inchangées.
+[workspace]
+resolver = "2"
+members = ["crates/shapes", "crates/motion", "crates/core"]
+
+[workspace.package]
+version = "0.7.1"
+edition = "2021"
+rust-version = "1.90"
+license = "GPL-3.0-only"
+authors = ["Smooth contributors"]
+
+[workspace.dependencies]
+smooth-shapes = { path = "crates/shapes" }
+smooth-core = { path = "crates/core" }
+smooth-motion = { path = "crates/motion" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.9"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

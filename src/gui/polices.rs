@@ -20,6 +20,9 @@
 //! `tools/gui/verifie-polices.py`, qui refuse qu'un fichier existe sans etre
 //! declare, ou l'inverse.
 
+use alloc::borrow::Cow;
+use alloc::vec::Vec;
+
 /// Graisse d'une police. Deux suffisent aujourd'hui ; en ajouter une demande
 /// d'ajouter le fichier, pas seulement la valeur.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,7 +51,28 @@ pub struct Police {
     pub graisse: Graisse,
     /// Nom du fichier dans `/usr/share/fonts/truetype/dejavu`.
     pub fichier: &'static str,
-    pub octets: &'static [u8],
+    pub octets: Octets,
+}
+
+/// Ce que le noyau porte d'une police. `Compresses` : DEFLATE, fait par
+/// `build.rs` (BOUCHAUD_POLICES_COMPRESSEES_V1).
+#[derive(Clone, Copy)]
+pub enum Octets {
+    Bruts(&'static [u8]),
+    Compresses(&'static [u8]),
+}
+
+impl Police {
+    /// Le fichier de police. Vide, et dit au journal, s'il ne se decode pas.
+    pub fn fichier_complet(&self) -> Cow<'static, [u8]> {
+        match self.octets {
+            Octets::Bruts(o) => Cow::Borrowed(o),
+            Octets::Compresses(o) => Cow::Owned(crate::net::encoding::inflate::inflate(o, 4 << 20).unwrap_or_else(|_| {
+                crate::serial_println!("BOUCHAUD_POLICE_ILLISIBLE fichier={}", self.fichier);
+                Vec::new()
+            })),
+        }
+    }
 }
 
 /// Les polices du systeme. Ajouter une ligne suppose d'ajouter le fichier :
@@ -60,37 +84,37 @@ pub fn manifeste() -> [Police; 6] {
             famille: Famille::Interface,
             graisse: Graisse::Normale,
             fichier: "Selawik.ttf",
-            octets: include_bytes!("../assets/fonts/Selawik.ttf"),
+            octets: Octets::Bruts(include_bytes!("../assets/fonts/Selawik.ttf")),
         },
         Police {
             famille: Famille::Interface,
             graisse: Graisse::Grasse,
             fichier: "Selawik-Semibold.ttf",
-            octets: include_bytes!("../assets/fonts/Selawik-Semibold.ttf"),
+            octets: Octets::Bruts(include_bytes!("../assets/fonts/Selawik-Semibold.ttf")),
         },
         Police {
             famille: Famille::Sans,
             graisse: Graisse::Normale,
             fichier: "DejaVuSans.ttf",
-            octets: crate::gui::font::FONT_DATA,
+            octets: Octets::Bruts(crate::gui::font::FONT_DATA),
         },
         Police {
             famille: Famille::Sans,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSans-Bold.ttf",
-            octets: include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf"),
+            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSans-Bold.ttf.deflate"))),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Normale,
             fichier: "DejaVuSansMono.ttf",
-            octets: include_bytes!("../assets/fonts/DejaVuSansMono.ttf"),
+            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSansMono.ttf.deflate"))),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSansMono-Bold.ttf",
-            octets: include_bytes!("../assets/fonts/DejaVuSansMono-Bold.ttf"),
+            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSansMono-Bold.ttf.deflate"))),
         },
     ]
 }

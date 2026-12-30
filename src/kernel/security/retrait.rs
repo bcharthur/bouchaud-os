@@ -8,6 +8,8 @@
 //!   * le descripteur vise devient un fichier vide : lire rend 0, ecrire
 //!     `EBADF`, et le numero reste pris (aucun autre fichier ne s'y glisse) ;
 //!   * une connexion est fermee pour tous ceux qui la partagent ;
+//!   * les flux d'une application native de meme ; ses fichiers et dossiers
+//!     relisent l'accord a chaque usage (`native/stockage.rs`) ;
 //!   * une projection de document disparait : y toucher vaut `SIGSEGV`.
 //!
 //! Limites : ce que l'application a deja lu reste dans sa memoire, et un
@@ -69,7 +71,7 @@ fn travaille() {
 }
 
 fn passe(application: u16, permission: Permission) -> (usize, usize) {
-    let (mut descripteurs, mut projections) = (0, 0);
+    let (mut descripteurs, mut projections) = (crate::kernel::native::flux::coupe(application, permission), 0);
     for pid in super::policy::processus_de(application) {
         let Some(process) = task::process_by_pid(pid) else { continue };
         descripteurs += coupe_descripteurs(&process, permission);

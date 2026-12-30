@@ -102,6 +102,23 @@ pub const GRAPHICS_STATE: u64 = NATIVE_BASE + 0xA0;
 pub const GRAPHICS_ORDER: u64 = NATIVE_BASE + 0xA1;
 pub const GRAPHICS_LOADS: u64 = NATIVE_BASE + 0xA2;
 
+/// BOUCHAUD_API_NATIVE_V1 (ABI 1.10), `native/stockage.rs` et `native/flux.rs`.
+/// (genre, objet*, longueur) -> racine : dossier prive, documents, cles, ou
+/// une destination reseau. Refuse sans manifeste, ou ce qu'il n'annonce pas.
+pub const ACCES_OBTIENT: u64 = NATIVE_BASE + 0xB0;
+pub const DOSSIER_OUVRE: u64 = NATIVE_BASE + 0xB1;
+pub const DOSSIER_LISTE: u64 = NATIVE_BASE + 0xB2;
+pub const DOSSIER_RETIRE: u64 = NATIVE_BASE + 0xB3;
+pub const DOSSIER_REMPLACE: u64 = NATIVE_BASE + 0xB4;
+pub const FICHIER_LIT: u64 = NATIVE_BASE + 0xB5;
+pub const FICHIER_ECRIT: u64 = NATIVE_BASE + 0xB6;
+pub const FICHIER_TAILLE: u64 = NATIVE_BASE + 0xB7;
+pub const FICHIER_RETAILLE: u64 = NATIVE_BASE + 0xB8;
+pub const FICHIER_DURABLE: u64 = NATIVE_BASE + 0xB9;
+pub const RESEAU_CONNECTE: u64 = NATIVE_BASE + 0xC0;
+pub const FLUX_LIT: u64 = NATIVE_BASE + 0xC1;
+pub const FLUX_ECRIT: u64 = NATIVE_BASE + 0xC2;
+
 #[inline]
 pub const fn is_native(number: u64) -> bool {
     number >= NATIVE_BASE && number <= NATIVE_LAST
@@ -156,6 +173,19 @@ pub const fn name(number: u64) -> &'static str {
         GRAPHICS_STATE => "bo_graphics_state",
         GRAPHICS_ORDER => "bo_graphics_order",
         GRAPHICS_LOADS => "bo_graphics_loads",
+        ACCES_OBTIENT => "bo_acces_obtient",
+        DOSSIER_OUVRE => "bo_dossier_ouvre",
+        DOSSIER_LISTE => "bo_dossier_liste",
+        DOSSIER_RETIRE => "bo_dossier_retire",
+        DOSSIER_REMPLACE => "bo_dossier_remplace",
+        FICHIER_LIT => "bo_fichier_lit",
+        FICHIER_ECRIT => "bo_fichier_ecrit",
+        FICHIER_TAILLE => "bo_fichier_taille",
+        FICHIER_RETAILLE => "bo_fichier_retaille",
+        FICHIER_DURABLE => "bo_fichier_durable",
+        RESEAU_CONNECTE => "bo_reseau_connecte",
+        FLUX_LIT => "bo_flux_lit",
+        FLUX_ECRIT => "bo_flux_ecrit",
         _ => "bo_unknown",
     }
 }
