@@ -61,10 +61,15 @@ class Banc(banc_permissions.Banc):
             p.start()
         binaires = compile_essai(self.sortie / "cible", *(f"10.0.2.2:{p.port}" for p in (self.parleur, self.parleur_temoin)))
         shutil.copy(binaires / "essai-natif", installees / "Essai.bo")
+        shutil.copy(binaires / "essai-natif", installees / "Fragile.bo")
         shutil.copy(binaires / "essai-futur", installees / "Futur.bo")
         subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
                         str((livrees / "Carnet.bo").resolve())], check=True,
                        env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
+        (documents / "Courses").mkdir()
+        (documents / "Courses/liste.txt").write_text("du beurre")
+        (documents / "Courses/prive.txt").write_text("secret")
+        (documents / "Courses/.cache").write_text("cache")
         for temoin in ("essai-posix", "essai-futur"):
             shutil.copy(binaires / temoin, scen / "bin" / temoin)
         (documents / "journal-intime.txt").write_text("prive\n")
@@ -127,6 +132,7 @@ class Banc(banc_permissions.Banc):
         self.capture("02-reseau")
         self.repond(True)
         self.vaut("connecte", "ok", "accordee : elle s'y connecte")
+        self.choisit()
         self.vaut("suivi_fichier", "ok", "elle garde le document ouvert")
         self.vaut("suivi_flux", "ok", "et recoit des donnees")
 
@@ -144,6 +150,7 @@ class Banc(banc_permissions.Banc):
             self.interrupteur(permission, avant)
             self.vaut(suivi, "Refuse", quoi, 20, avant)
         self.exige(self.parleur.coupe.wait(20), "et l'autre cote la voit fermee")
+        self.vaut("choix_cache", "Delai", "derriere une autre fenetre, elle ne peut pas faire surgir le panneau", 5)
 
         # Puis elle meurt d'une faute memoire : le bureau n'en sait presque rien.
         self.exige(self.natif("faute", 20) == "volontaire", "elle provoque une faute memoire")
@@ -152,6 +159,48 @@ class Banc(banc_permissions.Banc):
         self.exige(self.interrupteur("reseau", self.taille()) is not None, "le bureau et les autres applications repondent toujours")
         self.carnet()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def panneau(self, depuis: int, genre: str) -> dict:
+        """Le panneau du bureau, quand il s'affiche ou change de dossier."""
+        m = self.attend(rf"BOUCHAUD_CHOIX_VUE genre={genre} lieu=(\d) profondeur=(\d+) elements=(\d+) valider=(\d+),(\d+) "
+                        r"annuler=(\d+),(\d+) rang0=(\d+),(\d+) pas=(\d+)", 15, depuis)
+        self.exige(m is not None, f"le bureau montre ses dossiers ({genre})")
+        lieu, profondeur, elements, vx, vy, ax, ay, rx, ry, pas = map(int, m.groups())
+        time.sleep(self.garde + 0.2)
+        return dict(profondeur=profondeur, elements=elements, valider=(vx, vy), annuler=(ax, ay), rang=lambda n: (rx, ry + n * pas))
+
+    def choisit(self):
+        """BOUCHAUD_CHOIX_V1 : la personne choisit un fichier ; il n'ouvre que lui."""
+        depart = self.texte().rfind("SONDE_NATIF connecte=")
+        p = self.panneau(depart, "Lire")
+        self.exige(p["elements"] == 2, f"ni lien ni fichier cache n'y sont montres ({p['elements']})")
+        self.capture("02a-choix")
+        avant = self.taille()
+        self.clique(*p["rang"](0))
+        p = self.panneau(avant, "Lire")
+        self.exige((p["profondeur"], p["elements"]) == (1, 2), "un clic ouvre le dossier Courses")
+        self.clique(*p["rang"](0))
+        time.sleep(0.5)
+        self.capture("02b-choix-fichier")
+        avant = self.taille()
+        self.clique(*p["valider"])
+        self.vaut("choix_lu", "liste.txt", "elle recoit le fichier choisi", 15, avant)
+        self.vaut("choix_contenu", "ok", "et le lit", 15, avant)
+        self.vaut("choix_lu_ecrit", "Refuse", "choisi pour etre lu, il ne s'ecrit pas", 15, avant)
+        p = self.panneau(avant, "Modifier")
+        # Au clavier cette fois : Courses, puis liste.txt.
+        avant = self.taille()
+        self.tape("down", "ret")
+        self.exige(self.panneau(avant, "Modifier")["profondeur"] == 1, "le clavier ouvre un dossier")
+        self.tape("down", "ret")
+        for nom, attendu, quoi in (("choix_modifie", "liste.txt", "et choisit un fichier"), ("choix_ecrit", "ok", "qu'elle peut modifier"),
+                                   ("choix_voisin", "Refuse", "mais pas lire son voisin"), ("choix_cree", "Refuse", "ni creer un autre fichier"),
+                                   ("choix_dossier", "Refuse", "ni un dossier"), ("choix_retire", "Refuse", "ni le supprimer"),
+                                   ("choix_liste", "liste.txt", "elle ne voit que lui")):
+            self.vaut(nom, attendu, quoi, 15, avant)
+        p = self.panneau(avant + self.texte()[avant:].find("choix_liste"), "Lire")
+        self.clique(*p["annuler"])
+        self.vaut("choix_annule", "aucun", "« Annuler » ne donne rien", 15, avant)
 
     def lance(self, nom: str) -> int:
         """Ouvre le lanceur et clique la case de `nom`. Rend la position au journal."""
@@ -188,20 +237,34 @@ class Banc(banc_permissions.Banc):
         self.capture("04-carnet")
         milieu = self.taille()
         self.clique(ox + 24 + 98, oy + h - 60 + 30)
-        self.exige(self.attend(r'BOUCHAUD_PERMISSION_DEMANDE application="Carnet.bo" permission=fichiers', 10, milieu) is not None,
-                   "copier dans Documents pose la question")
-        time.sleep(1)
-        self.capture("05-carnet-question")
-        self.repond(True)
-        self.exige(self.attend(r'CARNET copie="Copi', 15, milieu) is not None, "permis : la copie est faite")
+        p = self.panneau(milieu, "Enregistrer")
+        self.capture("05-carnet-enregistre")
+        self.tape("backspace", "backspace", "backspace", "backspace", "2")
+        self.clique(*p["valider"])
+        self.exige(self.attend(r'CARNET choix="Enregistr\S+ : Carnet', 15, milieu) is not None, "la copie est faite, sous le nom donne")
+        milieu = self.taille()
+        self.clique(ox + 24 + 208 + 58, oy + h - 60 + 30)
+        p = self.panneau(milieu, "Lire")
+        self.exige(p["elements"] == 3, "la copie est dans Documents")
+        self.clique(*p["rang"](1))
+        time.sleep(0.3)
+        self.clique(*p["valider"])
+        self.exige(self.attend(r'CARNET choix="2 lignes de Carnet', 15, milieu) is not None, "et se relit : deux lignes de plus")
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "toujours sans une question ni un acces aux documents")
         time.sleep(0.8)
-        self.capture("06-carnet-copie")
+        self.capture("06-carnet-importe")
         # Fermee, elle retrouve tout : chaque changement etait deja ecrit.
         self.clique(int(g.group(5)), int(g.group(6)))
         time.sleep(1.5)
         avant = self.lance("Carnet")
-        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "rouverte, elle retrouve ses deux lignes")
+        self.exige(self.attend(r"CARNET pret lignes=4", 20, avant) is not None, "rouverte, elle retrouve ses lignes")
         self.recherche()
+        avant = self.lance("Fragile")
+        self.panneau(avant, "Lire")
+        self.exige(self.attend(r"BOUCHAUD_CHOIX_ABANDONNE", 15, avant) is not None and self.natif("fragile", 1) == "meurt",
+                   "une application qui meurt emporte son panneau")
+        time.sleep(1)
+        self.capture("09-panneau-parti")
         avant = self.lance("Futur")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
                    "une application trop recente dit pourquoi elle ne s'ouvre pas")
@@ -218,7 +281,7 @@ class Banc(banc_permissions.Banc):
         self.capture("08-recherche")  # clavier francais : « q » donne a
         avant = self.taille()
         self.tape("ret")
-        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "taper son nom et Entree l'ouvre")
+        self.exige(self.attend(r"CARNET pret lignes=4", 20, avant) is not None, "taper son nom et Entree l'ouvre")
 
     def bilan(self) -> int:
         print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")

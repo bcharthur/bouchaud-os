@@ -1,7 +1,7 @@
 //! Chaque geste, une ligne : `SONDE_NATIF nom=resultat` (`ok`, l'erreur de `bo`,
 //! ou `-errno` pour POSIX).
 
-use bo::{Channel, Error, File, Folder, Network, Rights, Stream, Window};
+use bo::{Channel, Document, Error, File, Folder, Network, Rights, Stream, Window};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -36,6 +36,7 @@ pub fn joue() {
         Some("rien") => return,
         _ => {}
     }
+    if std::env::args().next().is_some_and(|a| a.ends_with("Fragile.bo")) { return fragile(); }
     tout_posix();
     // Le temoin s'arrete ici : sans manifeste, le noyau ne donne aucune racine.
     let Some(prive) = natif("prive", Folder::prive()) else { return meurt_connecte() };
@@ -54,6 +55,7 @@ pub fn joue() {
         d.fichier("journal-intime.txt").ok()
     });
     let mut flux = natif("reseau", Network::vers(env!("ESSAI_DESTINATION"))).and_then(|r| natif("connecte", r.connecte()));
+    choix();
     suit(&mut w, garde, flux.as_mut());
 }
 
@@ -138,6 +140,41 @@ fn canaux(d: &Folder) {
     natif("canal_ferme", a.recoit(Duration::from_secs(5)).map(|_| ()));
 }
 
+/// Le fichier que la personne choisit, et lui seul.
+fn choix() {
+    let nom = |d: &Option<Document>| d.as_ref().map_or("aucun".into(), |d| d.nom().to_string());
+    let lu = Document::ouvre().unwrap_or(None);
+    dis("choix_lu", &nom(&lu));
+    if let Some(d) = lu {
+        dis("choix_contenu", if d.lis().as_deref() == Ok(b"du beurre") { "ok" } else { "faux" });
+        natif("choix_lu_ecrit", d.remplace(b"vole"));
+    }
+    let modifie = Document::modifie().unwrap_or(None);
+    dis("choix_modifie", &nom(&modifie));
+    if let Some(d) = modifie {
+        natif("choix_ecrit", d.remplace(b"du lait"));
+        // La poignee, prise a la main : elle ne connait que ce nom.
+        let Ok(c) = d.capacite().reduite(Rights::READ | Rights::WRITE | Rights::INSPECT) else { return dis("choix_poignee", "echec") };
+        let f = Folder::recu(c);
+        natif("choix_voisin", f.lis("prive.txt"));
+        natif("choix_cree", f.cree("intrus"));
+        natif("choix_dossier", f.cree_dossier("intrus"));
+        natif("choix_retire", f.retire(d.nom()));
+        dis("choix_liste", &f.liste().unwrap_or_default().into_iter().map(|e| e.nom).collect::<Vec<_>>().join(","));
+    }
+    dis("choix_annule", &nom(&Document::ouvre().unwrap_or(None)));
+}
+
+/// Mourir pendant que la personne choisit : le panneau doit partir avec elle.
+fn fragile() {
+    let Ok(_w) = Window::open("Fragile") else { return dis("fragile", "echec") };
+    std::thread::spawn(|| Document::ouvre().map(|_| ()));
+    std::thread::sleep(Duration::from_secs(3));
+    dis("fragile", "meurt");
+    // SAFETY : aucune, c'est le but.
+    unsafe { std::ptr::null_mut::<u8>().write_volatile(1) }
+}
+
 /// Ce que des poignees DEJA ouvertes donnent encore, a chaque changement, puis
 /// une faute volontaire quand tout est retire : le bureau doit lui survivre.
 fn suit(w: &mut Window, garde: Option<File>, mut flux: Option<&mut Stream>) {
@@ -154,6 +191,9 @@ fn suit(w: &mut Window, garde: Option<File>, mut flux: Option<&mut Stream>) {
         for (nom, avant, a) in [("suivi_fichier", avant[0], fichier), ("suivi_flux", avant[1], reseau)] {
             if avant != a { dis(nom, a); }
         }
+        // Une autre fenetre est devant (c'est la qu'on a retire l'accord) :
+        // aucun panneau ne doit surgir.
+        if avant[0] == "ok" && fichier == "Refuse" { natif("choix_cache", Document::ouvre()); }
         avant = [fichier, reseau];
         ouvert |= avant == ["ok", "ok"];
         if ouvert && avant == ["Refuse", "Refuse"] {

@@ -45,7 +45,7 @@ impl Permission {
 pub enum Decision { Demander, Permise, Refusee }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Evenement { Autorise, Refuse, Retire, SansReponse, Utilise, Bloque }
+pub enum Evenement { Autorise, Refuse, Retire, SansReponse, Utilise, Bloque, Choisi }
 
 impl Evenement {
     pub const fn cle(self) -> &'static str {
@@ -56,6 +56,7 @@ impl Evenement {
             Evenement::SansReponse => "sans-reponse",
             Evenement::Utilise => "utilise",
             Evenement::Bloque => "bloque",
+            Evenement::Choisi => "choisi",
         }
     }
 }
@@ -243,6 +244,11 @@ impl Registre {
             d.repos_jusqu_a = maintenant.saturating_add(REPOS_MS);
         }
         self.note(application, permission, Evenement::SansReponse, "", maintenant);
+    }
+
+    /// La personne a choisi `objet` pour elle, sans rien lui accorder d'autre.
+    pub fn choisi(&mut self, application: u16, permission: Permission, objet: &str, maintenant: u64) {
+        self.note(application, permission, Evenement::Choisi, objet, maintenant);
     }
 
     /// La personne decide. Vrai : quelque chose est a enregistrer.

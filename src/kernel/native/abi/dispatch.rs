@@ -723,6 +723,7 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::GRAPHICS_LOADS => crate::kernel::native::graphismes::charges(args),
 
         numbers::ACCES_OBTIENT => stockage::obtient(args),
+        numbers::ACCES_CHOISIT => stockage::choisit(args),
         numbers::DOSSIER_OUVRE => stockage::ouvre(args),
         numbers::DOSSIER_LISTE => stockage::liste(args),
         numbers::DOSSIER_RETIRE => stockage::retire(args),

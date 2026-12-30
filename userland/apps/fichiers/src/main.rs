@@ -22,6 +22,8 @@ mod disque;
 mod modele;
 #[path = "../../../../src/fs/noms.rs"]
 mod noms;
+#[path = "../../../../src/gui/genre_fichier.rs"]
+mod genre_fichier;
 mod veille;
 mod vue;
 /// Le nom sous lequel `modele.rs` designe la boite du bureau.

@@ -2026,8 +2026,11 @@ fn draw_recherche(mx: i32, my: i32) {
                 }
                 (None, "Application")
             }
-            crate::gui::recherche::Quoi::Dossier(_) => (Some(3), "Dossier"),
-            crate::gui::recherche::Quoi::Fichier(_) => (Some(4), "Fichier"),
+            quoi @ (crate::gui::recherche::Quoi::Dossier(_) | crate::gui::recherche::Quoi::Fichier(_)) => {
+                let dossier = matches!(quoi, crate::gui::recherche::Quoi::Dossier(_));
+                crate::gui::icones::dessine_fichier(&e.nom, dossier, (c.x + 12) as usize, (c.y + 8) as usize, 24);
+                (None, if dossier { "Dossier" } else { "Fichier" })
+            }
         };
         if let Some(icone) = icone {
             crate::gui::icones::dessine(icone, (c.x + 10) as usize, (c.y + 6) as usize, 28);

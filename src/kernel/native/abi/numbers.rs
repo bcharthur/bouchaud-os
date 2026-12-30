@@ -115,6 +115,8 @@ pub const FICHIER_ECRIT: u64 = NATIVE_BASE + 0xB6;
 pub const FICHIER_TAILLE: u64 = NATIVE_BASE + 0xB7;
 pub const FICHIER_RETAILLE: u64 = NATIVE_BASE + 0xB8;
 pub const FICHIER_DURABLE: u64 = NATIVE_BASE + 0xB9;
+/// BOUCHAUD_CHOIX_V1 (ABI 1.11).
+pub const ACCES_CHOISIT: u64 = NATIVE_BASE + 0xBA;
 pub const RESEAU_CONNECTE: u64 = NATIVE_BASE + 0xC0;
 pub const FLUX_LIT: u64 = NATIVE_BASE + 0xC1;
 pub const FLUX_ECRIT: u64 = NATIVE_BASE + 0xC2;
@@ -183,6 +185,7 @@ pub const fn name(number: u64) -> &'static str {
         FICHIER_TAILLE => "bo_fichier_taille",
         FICHIER_RETAILLE => "bo_fichier_retaille",
         FICHIER_DURABLE => "bo_fichier_durable",
+        ACCES_CHOISIT => "bo_acces_choisit",
         RESEAU_CONNECTE => "bo_reseau_connecte",
         FLUX_LIT => "bo_flux_lit",
         FLUX_ECRIT => "bo_flux_ecrit",

@@ -13,6 +13,50 @@ const SOUS_DOSSIER: u64 = 32;
 pub struct Folder(Capability);
 pub struct File(Capability);
 
+/// UN fichier que la personne a choisi dans le panneau du bureau. Le choisir est
+/// l'accord : ni annonce au manifeste, ni question, et rien d'autre n'est ouvert.
+///
+/// Les trois facons d'en obtenir un ATTENDENT la personne : dans une
+/// [`crate::Task`]. `None` : elle a renonce. [`Error::Delai`] : la fenetre de
+/// l'application n'est pas au premier plan, ou un autre panneau est ouvert.
+pub struct Document {
+    dossier: Folder,
+    nom: String,
+}
+
+impl Document {
+    /// Un fichier a lire.
+    pub fn ouvre() -> Result<Option<Document>> { Document::demande(1, "") }
+    /// Un fichier a lire et modifier.
+    pub fn modifie() -> Result<Option<Document>> { Document::demande(2, "") }
+    /// Un fichier a ecrire ; la personne garde ou change ce nom. S'il est pris,
+    /// elle a accepte de le remplacer.
+    pub fn enregistre(nom: &str) -> Result<Option<Document>> { Document::demande(3, nom) }
+
+    fn demande(genre: u64, propose: &str) -> Result<Option<Document>> {
+        let mut nom = [0u8; 256];
+        // SAFETY : `propose` et `nom` vivent pendant l'appel, qui ecrit au plus 256 octets.
+        let r = unsafe { appel(nr::ACCES_CHOISIT, [genre, propose.as_ptr() as u64, propose.len() as u64,
+            nom.as_mut_ptr() as u64, nom.len() as u64, 0]) };
+        match r {
+            Ok(id) => {
+                let n = nom.iter().position(|&o| o == 0).ok_or(Error::Invalide)?;
+                Ok(Some(Document { dossier: Folder(Capability::depuis(id)), nom: String::from_utf8_lossy(&nom[..n]).into_owned() }))
+            }
+            Err(Error::Annule) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn nom(&self) -> &str { &self.nom }
+    pub fn lis(&self) -> Result<Vec<u8>> { self.dossier.lis(&self.nom) }
+    /// Comme [`Folder::remplace`] : tout l'ancien contenu, ou tout le nouveau.
+    pub fn remplace(&self, contenu: &[u8]) -> Result<()> { self.dossier.remplace(&self.nom, contenu) }
+    /// Pour lire par morceaux.
+    pub fn fichier(&self) -> Result<File> { self.dossier.fichier(&self.nom) }
+    pub fn capacite(&self) -> &Capability { &self.dossier.0 }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entree {
     pub nom: String,

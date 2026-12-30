@@ -1207,6 +1207,15 @@ fn boucle() {
         // LibWeb supplementaire, seulement le bureau redessine par-dessus.
         while let Some(evenement) = keyboard::try_key_event() {
             note_activite();
+            // BOUCHAUD_CHOIX_V1 : un fichier se choisit aussi au clavier.
+            if let Some(repeindre) = crate::gui::question::touche(&evenement, maintenant) {
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                if repeindre {
+                    degats.ajoute(Origine::BarreHaute, zone_question());
+                    sale = true;
+                }
+                continue;
+            }
             let k = evenement.logique;
             // La touche au logo, tapee seule, ouvre ou ferme Spotlight, comme
             // Ctrl+Espace. Au relachement : tenue avec une autre touche, elle
@@ -1399,7 +1408,7 @@ fn boucle() {
         // ---- Souris ----
         mouvement_ns = mouvement_ns.or(crate::drivers::mouse::prend_mouvement());
         let (mut mxu, mut myu) = mouse::pos();
-        let wheel = mouse::take_wheel();
+        let mut wheel = mouse::take_wheel();
         let mut left = mouse::left_down();
         // BOUCHAUD_CLIC_PERDU_V1 : un clic entier tombe entre deux tours (trame
         // longue) ; il est rejoue ici pour un tour, relache au tour suivant.
@@ -1417,6 +1426,12 @@ fn boucle() {
         let my = myu as i32;
         if (mx, my) != DERNIERE_POSITION.swap_pair(mx, my) || wheel != 0 || left {
             note_activite();
+        }
+        let (molette_prise, repeindre) = crate::gui::question::souris(mx, my, wheel as i32);
+        if molette_prise { wheel = 0; }
+        if repeindre {
+            degats.ajoute(Origine::BarreHaute, zone_question());
+            sale = true;
         }
         // BOUCHAUD_GUI_FRONT_PENDANT_GLISSEMENT_V1
         //
@@ -2380,6 +2395,7 @@ fn boucle() {
             degats.ajoute(Origine::BarreHaute, zone_notifications());
             sale = true;
         }
+        crate::gui::choix::regle_actif(fenetre_active(&wins).and_then(|i| wins[i].app.client()).map_or(0, |c| c.pid));
         let (question_change, date_question) = crate::gui::question::avance(maintenant);
         if question_change {
             degats.ajoute(Origine::BarreHaute, zone_question());

@@ -29,7 +29,7 @@ Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et
 
 ## Applications natives
 
-Un programme qui porte un manifeste Bouchaud est confiné par le noyau dès son lancement, avant sa première instruction : aucun chemin, aucune prise, aucun autre processus. Fichiers et réseau passent par des poignées, pour ce que le manifeste annonce **et** que la personne accorde. Son dossier privé (`/home/atelier/.donnees/NOM`) est fermé aux autres applications. Règles pures : [`natif.rs`](../../src/kernel/security/natif.rs) ; contrat, preuves et limites : [NATIVE_ABI.md §9](NATIVE_ABI.md).
+Un programme qui porte un manifeste Bouchaud est confiné par le noyau dès son lancement, avant sa première instruction : aucun chemin, aucune prise, aucun autre processus. Fichiers et réseau passent par des poignées, pour ce que le manifeste annonce **et** que la personne accorde, ou pour le seul fichier qu'elle choisit dans le panneau du bureau (noté au journal des permissions). Son dossier privé (`/home/atelier/.donnees/NOM`) est fermé aux autres applications. Règles pures : [`natif.rs`](../../src/kernel/security/natif.rs) ; contrat, preuves et limites : [NATIVE_ABI.md §9](NATIVE_ABI.md).
 
 ## Tout supprimer
 

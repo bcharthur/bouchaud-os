@@ -171,6 +171,16 @@ pub fn nom_installee(application: u16) -> Option<String> {
     (!nom.is_empty() && !nom.contains('/') && nom != permissions::ILLISIBLE).then_some(nom)
 }
 
+/// Le nom sous lequel la personne la connait.
+pub fn nom_montre(application: u16) -> String {
+    String::from(crate::gui::bibliotheque::nom_natif(REGISTRE.lock().nom(application)))
+}
+
+/// La personne a choisi ce fichier pour elle : le journal le garde.
+pub fn note_choix(application: u16, permission: Permission, objet: &str) {
+    REGISTRE.lock().choisi(application, permission, objet, monotonic_ms());
+}
+
 /// Le controle, sans attente.
 pub fn permise_chemin(security: Snapshot, chemin: &str) -> bool {
     security.application == 0

@@ -20,7 +20,7 @@ typedef unsigned long      bo_usize;
 
 /* ABI version: major << 16 | minor. */
 #define BO_ABI_MAJOR 1
-#define BO_ABI_MINOR 10
+#define BO_ABI_MINOR 11
 
 #define BO_NATIVE_BASE            0x424f0000UL
 #define BO_NR_VERSION             (BO_NATIVE_BASE + 0x00)
@@ -78,6 +78,7 @@ typedef unsigned long      bo_usize;
 /* ABI 1.10 (BOUCHAUD_API_NATIVE_V1) : reserves aux programmes qui portent un
  * manifeste ; en Rust, `userland/libs/bo`. */
 #define BO_NR_ACCES_OBTIENT       (BO_NATIVE_BASE + 0xb0)
+#define BO_NR_ACCES_CHOISIT       (BO_NATIVE_BASE + 0xba)
 #define BO_NR_DOSSIER_OUVRE       (BO_NATIVE_BASE + 0xb1)
 #define BO_NR_DOSSIER_LISTE       (BO_NATIVE_BASE + 0xb2)
 #define BO_NR_DOSSIER_RETIRE      (BO_NATIVE_BASE + 0xb3)
@@ -109,6 +110,7 @@ typedef unsigned long      bo_usize;
 #define BO_E_DEVICE            15
 #define BO_E_ALREADY_EXISTS    16
 #define BO_E_NOT_EMPTY         17
+#define BO_E_CANCELLED         18
 
 /* Object kinds (bo_handle_info.kind). */
 #define BO_KIND_CHANNEL        1

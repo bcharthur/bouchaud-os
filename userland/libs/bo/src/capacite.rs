@@ -5,6 +5,7 @@ use std::fmt;
 
 /// Pourquoi le systeme a dit non.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// Le manifeste ne l'annonce pas, ou la personne ne l'a pas permis (ou plus).
     Refuse,
@@ -20,6 +21,8 @@ pub enum Error {
     Invalide,
     /// Le disque ou la carte reseau a echoue.
     Materiel,
+    /// La personne a renonce.
+    Annule,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -37,6 +40,7 @@ impl fmt::Display for Error {
             Error::TropGrand => "trop grand",
             Error::Invalide => "demande invalide",
             Error::Materiel => "le matériel a échoué",
+            Error::Annule => "annulé",
         })
     }
 }
@@ -72,6 +76,7 @@ fn erreur(code: i64) -> Error {
     const GRAND: i64 = Code::TooLarge as i64;
     const COURT: i64 = Code::BufferTooSmall as i64;
     const MATERIEL: i64 = Code::DeviceError as i64;
+    const ANNULE: i64 = Code::Cancelled as i64;
     match -code {
         REFUS => Error::Refuse,
         ABSENT => Error::Introuvable,
@@ -82,6 +87,7 @@ fn erreur(code: i64) -> Error {
         PLACE | PLEIN => Error::PlusDePlace,
         GRAND | COURT => Error::TropGrand,
         MATERIEL => Error::Materiel,
+        ANNULE => Error::Annule,
         _ => Error::Invalide,
     }
 }
