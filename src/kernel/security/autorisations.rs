@@ -173,21 +173,49 @@ pub fn reconnait(chemin: &str, node: usize) -> Result<(), String> {
     // Les programmes du systeme n'ont pas d'identite d'application.
     if !livree && ["/bin/", "/usr/"].iter().any(|r| chemin.starts_with(r)) { return Ok(()); }
     charge();
-    let editeur = if livree { Editeur::Systeme } else { editeur_de(node)? };
+    let editeur = if livree { Editeur::Systeme } else { editeur_de(node)?.0 };
     let application = numero_ailleurs(chemin);
-    let garde = nom_installee(application).is_some_and(|nom| donnees().iter().any(|d| d.0 == nom && d.1 != 0));
+    let garde = a_des_donnees(application);
     let verdict = REGISTRE.lock().reconnait(application, editeur, garde);
     match verdict {
         Reconnue::Connue => Ok(()),
         Reconnue::Nouvelle => { enregistre(); Ok(()) }
         Reconnue::Etrangere => {
             crate::serial_println!("BOUCHAUD_EDITEUR_ETRANGER chemin={}", chemin);
-            Err(alloc::format!("Ce fichier vient d'un autre \u{e9}diteur. Pour l'accepter, effacez d'abord les donn\u{e9}es de {}.", nom_montre(application)))
+            Err(autre_editeur(application))
         }
     }
 }
 
-fn editeur_de(node: usize) -> Result<Editeur, String> {
+fn autre_editeur(application: u16) -> String {
+    alloc::format!("Ce fichier vient d'un autre \u{e9}diteur. Pour l'accepter, effacez d'abord les donn\u{e9}es de {}.", nom_montre(application))
+}
+
+fn a_des_donnees(application: u16) -> bool {
+    nom_installee(application).is_some_and(|nom| donnees().iter().any(|d| d.0 == nom && d.1 != 0))
+}
+
+/// Ce que `reconnait` refuserait si ce fichier etait installe en `chemin`. Ne
+/// retient rien : la personne n'a pas encore dit oui.
+pub fn accepterait(chemin: &str, editeur: &Editeur) -> Result<(), String> {
+    charge();
+    let application = numero_ailleurs(chemin);
+    let connu = REGISTRE.lock().editeur(application);
+    if connu.is_some_and(|e| e != *editeur) && a_des_donnees(application) { return Err(autre_editeur(application)); }
+    Ok(())
+}
+
+/// Une fenetre au moins de l'application installee en `chemin` tourne encore.
+pub fn ouverte(chemin: &str) -> bool { tourne(numero_ailleurs(chemin)) }
+
+/// Un processus fini reste connu un temps.
+fn tourne(application: u16) -> bool {
+    super::policy::processus_de(application).into_iter()
+        .any(|pid| task::process_by_pid(pid).is_some() && task::code_de_sortie(pid).is_none())
+}
+
+/// L'editeur de ce fichier, et l'empreinte de son programme.
+pub fn editeur_de(node: usize) -> Result<(Editeur, [u8; 64]), String> {
     use super::natif;
     use bouchaud_update_core::ed25519::{verifie, Sha512};
     let debut = monotonic_ms();
@@ -216,7 +244,7 @@ fn editeur_de(node: usize) -> Result<Editeur, String> {
         }
     };
     crate::serial_println!("BOUCHAUD_EDITEUR signee={} octets={} ms={}", signature.is_some() as u8, taille, monotonic_ms() - debut);
-    Ok(editeur)
+    Ok((editeur, empreinte))
 }
 
 /// Le nom d'une application INSTALLEE : une identite faite d'un chemin n'a pas
@@ -326,9 +354,8 @@ fn efface_donnees(application: u16) -> bool {
     use crate::gui::notifications::{pose, Cible, Icone};
     let Some(nom) = nom_installee(application) else { return false };
     let montre = nom_montre(application);
-    // Ouverte, elle les reecrirait aussitot. Un processus fini reste connu un temps.
-    let ouverte = |pid: u32| task::process_by_pid(pid).is_some() && task::code_de_sortie(pid).is_none();
-    if super::policy::processus_de(application).into_iter().any(ouverte) {
+    // Ouverte, elle les reecrirait aussitot.
+    if tourne(application) {
         pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), "Puis effacez ses donn\u{e9}es.", Cible::Aucune);
         return true;
     }

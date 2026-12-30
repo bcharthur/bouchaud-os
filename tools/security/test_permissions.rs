@@ -27,7 +27,9 @@ fn un_autre_editeur_n_herite_de_rien() {
     let n = r.numero("Carnet.bo");
     // Des reponses d'avant que l'editeur soit retenu restent a l'application.
     r.decide(n, Reseau, true, 0);
+    assert_eq!(r.editeur(n), None);
     assert_eq!(r.reconnait(n, cle, true), Reconnue::Nouvelle);
+    assert_eq!((r.editeur(n), r.editeur(0), cle.montre().as_str()), (Some(cle), None, "signée a5a5"));
     assert_eq!(r.reconnait(n, cle, true), Reconnue::Connue);
     assert!(r.permise(n, Reseau));
     for faux in [autre, Editeur::Empreinte([0xA5; 32]), Editeur::Systeme] {

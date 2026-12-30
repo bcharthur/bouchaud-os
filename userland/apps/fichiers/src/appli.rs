@@ -39,6 +39,7 @@ pub struct Fin {
 }
 
 pub struct Appli {
+    applications: PathBuf,
     accueil: PathBuf,
     durables: Vec<PathBuf>,
     pub dossier: PathBuf,
@@ -73,12 +74,15 @@ impl Appli {
             v.to_string_lossy().split(':').filter(|r| !r.is_empty()).map(PathBuf::from).collect()
         });
         let dossier = env("BO_DOSSIER").filter(|d| disque::ouvrable(d)).unwrap_or(accueil.clone());
-        Self::dans(accueil, durables, dossier)
+        let mut a = Self::dans(accueil, durables, dossier);
+        a.applications = env("BO_APPLICATIONS").unwrap_or_default();
+        a.relit();
+        a
     }
 
     fn dans(accueil: PathBuf, durables: Vec<PathBuf>, dossier: PathBuf) -> Self {
         let mut a = Self {
-            accueil, durables, dossier, entrees: Vec::new(), raccourcis: Default::default(),
+            accueil, applications: PathBuf::new(), durables, dossier, entrees: Vec::new(), raccourcis: Default::default(),
             historique: f::Historique::new(), defil: 0, choisi: None, vue: Vue::Grille, survol: Cible::Rien,
             menu: None, message: None, renomme: None, presse: None, dernier_clic: None, tache: None,
             veille: Veille::nouvelle(), demandes: Vec::new(),
@@ -108,6 +112,7 @@ impl Appli {
     }
 
     pub fn chemin_raccourci(&self, i: usize) -> PathBuf {
+        if f::RACCOURCIS[i].1 == f::APPLICATIONS { return self.applications.clone(); }
         match f::RACCOURCIS[i].1.strip_prefix('~') {
             Some(reste) => self.accueil.join(reste.trim_start_matches('/')),
             None => f::RACCOURCIS[i].1.into(),

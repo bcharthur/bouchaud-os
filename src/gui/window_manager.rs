@@ -3796,11 +3796,18 @@ fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &
     let nom = crate::gui::bibliotheque::nom_natif(chemin);
     let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
     let lue = noeud.map(|n| crate::kernel::exec::manifeste(n).and_then(|m| {
-        if m.is_some() { crate::kernel::security::autorisations::reconnait(chemin, n)?; }
-        Ok(m)
+        use crate::gui::installation::{examine, installee, Suite};
+        match &m {
+            Some(m) if !installee(chemin) => return examine(chemin, n, m).map(Err),
+            Some(_) => crate::kernel::security::autorisations::reconnait(chemin, n)?,
+            None => {}
+        }
+        Ok(Ok::<_, Suite>(m))
     }));
     let raison = match lue {
-        Some(Ok(Some(_))) => {
+        Some(Ok(Err(crate::gui::installation::Suite::Propose(p)))) => { crate::gui::question::propose(p); return true; }
+        Some(Ok(Err(crate::gui::installation::Suite::Ouvre(c)))) => return ouvre_native(wins, home, degats, &c),
+        Some(Ok(Ok(Some(_)))) => {
             // Un fichier telecharge n'a pas le bit d'execution de POSIX. La personne
             // vient de l'ouvrir et son manifeste le confine : c'est l'accord.
             if let Some(n) = noeud {
@@ -3810,7 +3817,7 @@ fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &
             if lance_application_zone(wins, home, degats, chemin, nom, (700, 480)) { return true; }
             String::from("Elle n'a pas démarré.")
         }
-        Some(Ok(None)) => String::from("Ce fichier n'est pas une application Bouchaud."),
+        Some(Ok(Ok(None))) => String::from("Ce fichier n'est pas une application Bouchaud."),
         Some(Err(raison)) => raison,
         None => String::from("Le fichier n'est plus là."),
     };
@@ -3839,6 +3846,7 @@ fn lance_fichiers(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, dossier:
         alloc::format!("BO_DOSSIER_PERSONNEL={}", personnel),
         alloc::format!("BO_DOSSIER={}", dossier.unwrap_or(&personnel)),
         alloc::format!("BO_RACINES_DURABLES={}", durables.join(":")),
+        alloc::format!("BO_APPLICATIONS={}", crate::kernel::native::stockage::dossier_applications().unwrap_or_default()),
     ];
     lance_application_zone_env(wins, cwd, degats, CHEMIN_FICHIERS, "Fichiers", ZONE_FICHIERS, &env);
 }

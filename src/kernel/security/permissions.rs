@@ -141,6 +141,14 @@ pub enum Editeur {
 }
 
 impl Editeur {
+    /// Pour la personne : la cle abregee distingue deux editeurs.
+    pub fn montre(&self) -> String {
+        match self {
+            Editeur::Systeme => "du système".into(),
+            Editeur::Cle(o) => format!("signée {:02x}{:02x}", o[0], o[1]),
+            Editeur::Empreinte(_) => "non signée".into(),
+        }
+    }
     fn texte(&self) -> String {
         let (genre, o) = match self {
             Editeur::Systeme => return "systeme".into(),
@@ -322,6 +330,11 @@ impl Registre {
         }
         a.editeur = Some(editeur);
         Reconnue::Nouvelle
+    }
+
+    /// Celui que `reconnait` a retenu.
+    pub fn editeur(&self, application: u16) -> Option<Editeur> {
+        self.applications.get((application as usize).checked_sub(1)?)?.editeur
     }
 
     /// L'application est desinstallee : une autre du meme nom n'herite de rien.

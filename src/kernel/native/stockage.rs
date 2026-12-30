@@ -114,6 +114,13 @@ fn approprie(fs: &mut FileSystem, n: usize, mode: u16) {
 /// `/home/atelier/.donnees/NOM`. Cree au premier usage.
 fn dossier_prive(nom: &str) -> Result<String> {
     if !natif::nom_valide(nom) { return Err(Error::AccessDenied); }
+    dossier_durable(&[chemins::DONNEES_PRIVEES, nom])
+}
+
+/// Ou la personne installe ses applications. Cree au premier usage.
+pub fn dossier_applications() -> Result<String> { dossier_durable(&["Applications"]) }
+
+fn dossier_durable(morceaux: &[&str]) -> Result<String> {
     // Un disque d'abord : une racine en memoire oublierait tout a l'arret.
     let racines: Vec<(&str, usize)> = {
         let fs = ramfs::fs();
@@ -125,7 +132,7 @@ fn dossier_prive(nom: &str) -> Result<String> {
     let base = base.ok_or(Error::NotFound)?;
     let mut chemin = String::from(base);
     let mut ou = dossier_en(&fs, base).ok_or(Error::NotFound)?;
-    for morceau in [chemins::DONNEES_PRIVEES, nom] {
+    for &morceau in morceaux {
         ou = match fs.find_child(ou, morceau) {
             Some(n) if fs.nodes[n].kind == NodeKind::Dir => n,
             Some(_) => return Err(Error::AccessDenied),
