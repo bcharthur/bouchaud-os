@@ -23,5 +23,5 @@ if "$KIT/bo" cle "$T/editeur.pem" >/dev/null 2>&1; then echec "une cle ecrasee";
 [[ $("$KIT/bo" dit "Mes Études.bo") == *"nom=Mes Études"* ]] || echec "elle ne dit pas son nom"
 if "$KIT/bo" dit "$KIT/GUIDE.md" >/dev/null 2>&1; then echec "n'importe quel fichier passe pour une application"; fi
 for a in carnet minuteur meteo; do "$KIT/bo" construit "$KIT/userland/apps/$a" "$T/$a.bo" >/dev/null; done
-if cat "$T"/cible/*/release/deps/*.d "$T"/cible/tests/*/debug/deps/*.d | grep -qF "$RACINE/"; then echec "le kit lit encore le depot"; fi
+if grep -hF "$RACINE/" "$T"/cible/*/release/deps/*.d "$T"/cible/tests/*/debug/deps/*.d; then echec "le kit lit encore le depot"; fi
 echo KIT_AUTONOME_OK
