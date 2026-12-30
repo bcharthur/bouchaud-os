@@ -26,6 +26,14 @@ path = "src/outil1.rs"
 name = "outil2"
 path = "src/outil2.rs"
 
+[[bin]]
+name = "essai-sur"
+path = "src/sur.rs"
+required-features = ["banc-ca-dev"]
+
+[features]
+banc-ca-dev = ["bo/banc-ca-dev"]
+
 [dependencies]
 bo = { path = "../../libs/bo" }
 

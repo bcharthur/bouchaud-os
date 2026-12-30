@@ -165,8 +165,8 @@ pub fn dossiers_prives(fs: &FileSystem) -> Vec<(String, usize)> {
 pub fn obtient(args: [u64; 6]) -> Result<u64> {
     let manifeste = policy::manifeste_courant().ok_or_else(|| refus("natif-sans-manifeste", args[0]))?;
     let s = policy::current();
-    let demande = |permission, objet: &str| {
-        if s.application == 0 || autorisations::demande_acces(s.application, permission, objet) { Ok(()) } else { Err(Error::AccessDenied) }
+    let demande = |permission, objet: &str, tout: &str| {
+        if s.application == 0 || autorisations::demande_acces(s.application, permission, objet, tout) { Ok(()) } else { Err(Error::AccessDenied) }
     };
     let (objet, droits) = match args[0] {
         ACCES_PRIVE => {
@@ -184,7 +184,7 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
                 (manifeste.cles, Permission::Cles, String::from("/media"))
             };
             if !annonce { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(permission, &racine)?;
+            demande(permission, &racine, &racine)?;
             if dossier_en(&ramfs::fs(), &racine).is_none() { return Err(Error::NotFound); }
             let porte = Porte { application: s.application, permission: Some(permission) };
             (Object::Dossier(Dossier::racine(racine, porte)), Rights::STOCKAGE_DEFAULT)
@@ -194,7 +194,7 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
             let vers = String::from_utf8(usercopy::read(args[1], args[2] as usize)?).map_err(|_| Error::InvalidArgument)?;
             let (hote, port) = natif::destination(&vers).ok_or(Error::InvalidArgument)?;
             if !manifeste.reseau.iter().any(|r| *r == vers) { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(Permission::Reseau, &vers)?;
+            demande(Permission::Reseau, &vers, &natif::lieux(&manifeste.reseau))?;
             let porte = Porte { application: s.application, permission: Some(Permission::Reseau) };
             (Object::Reseau(super::flux::Reseau::vers(hote, port, porte)), Rights::RESEAU_DEFAULT)
         }

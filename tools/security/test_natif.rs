@@ -87,6 +87,14 @@ fn une_application_d_hier_marche_demain_pas_l_inverse() {
 }
 
 #[test]
+fn la_question_nomme_ou_compte_chaque_destination() {
+    let l = |d: &[&str]| lieux(&d.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(l(&["a.fr:443"]), "a.fr");
+    assert_eq!(l(&["a.fr:443", "b.fr:80", "c.fr:443"]), "a.fr, b.fr:80, c.fr");
+    assert_eq!(l(&["a.fr:443", "b.fr:443", "c.fr:443", "d.fr:443"]), "a.fr, b.fr et 2 autres adresses");
+}
+
+#[test]
 fn une_destination_est_un_hote_et_un_port_ailleurs() {
     assert_eq!(destination("exemple.org:443"), Some(("exemple.org", 443)));
     assert_eq!(destination("10.0.2.2:9"), Some(("10.0.2.2", 9)));

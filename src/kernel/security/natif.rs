@@ -87,6 +87,16 @@ pub fn destination(texte: &str) -> Option<(&str, u16)> {
     (lisible && !hote.contains("..") && hote != "localhost" && !hote.ends_with(".localhost")).then_some((hote, port))
 }
 
+/// Ces destinations, pour une personne. Un accord vaut pour toutes : aucune n'est
+/// passee sous silence. 443 est le port de ce qui est chiffre, il se tait.
+pub fn lieux(reseau: &[String]) -> String {
+    let noms: Vec<&str> = reseau.iter().map(|r| r.strip_suffix(":443").unwrap_or(r)).collect();
+    match noms.as_slice() {
+        [a, b, suite @ ..] if suite.len() > 1 => alloc::format!("{a}, {b} et {} autres adresses", suite.len()),
+        tous => tous.join(", "),
+    }
+}
+
 impl Manifeste {
     /// Une ligne `champ=valeur` par fait. Un champ inconnu est REFUSE : le lire
     /// a moitie lancerait une application sans ce qu'elle croit avoir demande.

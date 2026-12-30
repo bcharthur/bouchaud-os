@@ -103,14 +103,21 @@ fn enregistre() {
 }
 
 /// Attend la reponse si la question se pose. Faux : refuse.
-fn demande(application: u16, permission: Permission, objet: &str) -> bool {
+fn demande(application: u16, permission: Permission, objet: &str) -> bool { demande_tout(application, permission, objet, objet) }
+
+/// `tout` : ce que la reponse couvrira, `objet` compris ; c'est ce qu'on montre.
+fn demande_tout(application: u16, permission: Permission, objet: &str, tout: &str) -> bool {
     charge();
     let bureau = BUREAU.load(Ordering::Acquire);
     let fin = monotonic_ms() + ATTENTE_MS;
     let mut posee = false;
     loop {
         let maintenant = monotonic_ms();
-        let reponse = REGISTRE.lock().demande(application, permission, objet, bureau, maintenant);
+        let reponse = {
+            let mut r = REGISTRE.lock();
+            let quoi = if r.permise(application, permission) { objet } else { tout };
+            r.demande(application, permission, quoi, bureau, maintenant)
+        };
         match reponse {
             Reponse::Permis => return true,
             Reponse::Refuse => return false,
@@ -119,7 +126,7 @@ fn demande(application: u16, permission: Permission, objet: &str) -> bool {
         if !posee {
             posee = true;
             let nom = REGISTRE.lock().nom(application).to_string();
-            crate::serial_println!("BOUCHAUD_PERMISSION_DEMANDE application=\"{}\" permission={}", nom, permission.cle());
+            crate::serial_println!("BOUCHAUD_PERMISSION_DEMANDE application=\"{}\" permission={} objet=\"{}\"", nom, permission.cle(), tout);
             change();
         }
         // Un signal (Ctrl+C, fermeture) ou la fin du delai valent un non.
@@ -153,8 +160,8 @@ pub fn demande_chemin(security: Snapshot, chemin: &str) -> bool {
 
 /// BOUCHAUD_API_NATIVE_V1 : une application native demande un acces nomme, sans
 /// passer par un chemin ni une socket. Peut attendre la personne.
-pub fn demande_acces(application: u16, permission: Permission, objet: &str) -> bool {
-    demande(application, permission, objet)
+pub fn demande_acces(application: u16, permission: Permission, objet: &str, tout: &str) -> bool {
+    demande_tout(application, permission, objet, tout)
 }
 
 /// Un programme natif lance hors des dossiers d'applications (une cle, un

@@ -5,6 +5,13 @@ version = 4
 [[package]]
 name = "bo"
 version = "0.1.0"
+dependencies = [
+ "bouchaud-tls",
+]
+
+[[package]]
+name = "bouchaud-tls"
+version = "0.1.0"
 
 [[package]]
 name = "essai-natif"

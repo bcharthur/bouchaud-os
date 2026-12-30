@@ -23,6 +23,8 @@ pub enum Error {
     Materiel,
     /// La personne a renonce.
     Annule,
+    /// Rien ne prouve que c'est le bon serveur, ou ce qu'il envoie a ete touche.
+    PasSur,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -41,6 +43,7 @@ impl fmt::Display for Error {
             Error::Invalide => "demande invalide",
             Error::Materiel => "le matériel a échoué",
             Error::Annule => "annulé",
+            Error::PasSur => "la connexion n'est pas sûre",
         })
     }
 }

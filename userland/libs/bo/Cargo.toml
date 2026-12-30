@@ -8,3 +8,10 @@ description = "BOUCHAUD_BO_V1 : la bibliotheque des applications natives de Bouc
 [lib]
 name = "bo"
 path = "src/lib.rs"
+
+[features]
+# BOUCHAUD_CA_BANC_V1 : la CA d'un banc, jamais livree (tools/verifie-cle-dev.py).
+banc-ca-dev = ["bouchaud-tls/banc-ca-dev"]
+
+[dependencies]
+bouchaud-tls = { path = "../../../system/tls-core" }

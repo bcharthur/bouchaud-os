@@ -7,7 +7,8 @@
 //! * [`Task`] : un travail long hors de la boucle de la fenetre ;
 //! * [`Folder`] et [`File`] : ses donnees privees, ou ce que la personne accorde ;
 //! * [`Document`] : UN fichier que la personne choisit elle-meme ;
-//! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire ;
+//! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire,
+//!   chiffrees avec un serveur verifie ([`Secure`]) ou nues ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
 //! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
 //! * [`application!`] : le manifeste, qui fait d'un programme une application
@@ -17,7 +18,8 @@
 //! fichiers MEMES du bureau, inclus par leur chemin : une application ne peut
 //! pas parler une autre version, ni avoir d'autres couleurs.
 //!
-//! Aucune dependance hors de la bibliotheque standard.
+//! Aucune dependance hors de ce depot et de la bibliotheque standard : le
+//! chiffrement est celui du systeme, avec les memes autorites.
 
 extern crate alloc;
 
@@ -61,7 +63,7 @@ pub use dessin::{Boite, Toile};
 pub use fenetre::{Event, Window};
 pub use fichier::{Document, Entree, File, Folder};
 pub use police::{Corps, Polices};
-pub use reseau::{Network, Stream};
+pub use reseau::{Network, Reponse, Secure, Stream};
 pub use tache::{Suivi, Task};
 
 /// Une ligne au journal, en UNE ecriture : `eprintln!` en fait une par morceau,
