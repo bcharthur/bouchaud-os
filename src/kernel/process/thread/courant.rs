@@ -504,6 +504,13 @@ fn complete_switch_handoff_if_coupe() {
 /// jamais appele, donc /persist n'etait jamais ecrit a l'extinction.
 static RACINE_PREMIER_PLAN: AtomicU32 = AtomicU32::new(0);
 
+/// Le programme courant est-il celui qu'une ligne du shell attend, ou l'un de
+/// ses descendants ? Lui seul ecrit dans la sortie de cette ligne.
+pub fn du_premier_plan() -> bool {
+    let racine = RACINE_PREMIER_PLAN.load(Ordering::Acquire);
+    racine != 0 && descend_de(current().process.pid, racine)
+}
+
 /// Le processus `pid` descend-il de `racine` (ou est-il `racine`) ?
 fn descend_de(pid: u32, racine: u32) -> bool {
     let mut courant = pid;

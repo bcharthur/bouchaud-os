@@ -237,6 +237,9 @@ fn console_write(data: &[u8]) {
     // interactives > 200 us derriere un appel systeme (pire 9,9 ms). Les
     // lignes restent entieres (une fin de ligne ne coupe aucune sequence
     // UTF-8) ; seules des lignes d'autres coeurs peuvent s'intercaler.
+    // Le Terminal lit ses programmes par des tubes : la console ne porte la
+    // sortie d'une commande que pour un programme de premier plan.
+    let capturable = crate::drivers::vga::capture_en_cours() && crate::kernel::task::du_premier_plan();
     let mut reste = data;
     while !reste.is_empty() {
         let fin = reste.iter().position(|&o| o == b'\n').map_or(reste.len(), |i| i + 1);
@@ -248,7 +251,7 @@ fn console_write(data: &[u8]) {
         // deux fois (banc ota-complet, run local du 13/11 : 48 lignes pour 24
         // parties ; updated, serviced et Ladybird de meme).
         crate::drivers::serial::ecris_lignes(ligne);
-        crate::drivers::vga::_print_sans_serie(format_args!("{}", String::from_utf8_lossy(ligne)));
+        crate::drivers::vga::_print_sans_serie(format_args!("{}", String::from_utf8_lossy(ligne)), capturable);
         reste = suite;
         if !reste.is_empty() {
             let _ = crate::kernel::scheduler::preempt::safe_point();
