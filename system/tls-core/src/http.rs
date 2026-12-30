@@ -40,12 +40,17 @@ pub fn stamp_unix(s: u64) -> u64 {
     super::validate::stamp(a, mo, j, h, mi, se)
 }
 
+/// Les en-tetes sont-ils tous la ? Une reponse a HEAD s'arrete avec eux.
+pub fn entetes_complets(r: &[u8]) -> bool { fin_entetes(r).is_some() }
+
 /// Une reponse HTTP/1.1 est-elle complete ?
 pub fn http_complet(r: &[u8]) -> bool {
     let Some(fin) = fin_entetes(r) else { return false };
     let tete = String::from_utf8_lossy(&r[..fin]).to_ascii_lowercase();
+    // Ces reponses-la n'ont jamais de corps.
+    if matches!(tete.split_whitespace().nth(1), Some("204" | "304")) { return true; }
     if let Some(n) = tete.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()) {
-        return r.len() >= fin + 4 + n;
+        return r.len() - (fin + 4) >= n;
     }
     if tete.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) {
         return dechunk(&r[fin + 4..]).map(|(_, complet)| complet).unwrap_or(false);
@@ -65,8 +70,9 @@ fn dechunk(mut d: &[u8]) -> Option<(Vec<u8>, bool)> {
         let taille = core::str::from_utf8(&d[..eol]).ok()?.split(';').next()?.trim();
         let n = usize::from_str_radix(taille, 16).ok()?;
         d = &d[eol + 2..];
-        if n == 0 { return Some((out, true)); }
-        if d.len() < n + 2 { out.extend_from_slice(&d[..d.len().min(n)]); return Some((out, false)); }
+        // Les lignes de fin, puis une vide : la reponse suivante commence apres elles.
+        if n == 0 { return Some((out, d.starts_with(b"\r\n") || fin_entetes(d).is_some())); }
+        if d.len().saturating_sub(2) < n { out.extend_from_slice(&d[..d.len().min(n)]); return Some((out, false)); }
         out.extend_from_slice(&d[..n]);
         d = &d[n + 2..];
     }
@@ -110,9 +116,17 @@ mod tests {
         let r = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde";
         assert!(http_complet(r));
         assert!(!http_complet(&r[..r.len() - 1]));
+        assert!(http_complet(b"HTTP/1.1 204 No Content\r\nServer: x\r\n\r\n"));
         let c = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
         assert!(http_complet(c));
         assert_eq!(analyse(c).unwrap().corps, b"abcde");
+        // Le dernier morceau est vide, mais sa fin n'est pas encore la.
+        for manque in 1..=2 { assert!(!http_complet(&c[..c.len() - manque]), "{manque}"); }
+        let suite = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX: 1\r\n\r\n";
+        assert!(http_complet(suite) && !http_complet(&suite[..suite.len() - 2]));
+        // Une taille demesuree n'est ni complete ni une panique.
+        assert!(!http_complet(b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\nabc"));
+        assert!(!http_complet(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nabc"));
         // Corps tronque : rendu court, jamais complete d'octets inventes.
         let t = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc";
         assert_eq!(analyse(t).unwrap().corps, b"abc");

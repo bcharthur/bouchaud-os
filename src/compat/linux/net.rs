@@ -1450,12 +1450,12 @@ fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u3
     let mut total = 0usize;
     let mut progres_ms = crate::kernel::timer::monotonic_ms();
     loop {
-        let (n, ferme, abandonnee) = {
+        let (n, ferme, abandonnee, plein) = {
             let mut borrowed = state.lock();
             match borrowed.conn.as_mut() {
                 Some(conn) => {
                     let n = conn.ecrit(&data[total..]);
-                    let etat = (n, conn.closed, conn.abandonnee);
+                    let etat = (n, conn.closed, conn.abandonnee, conn.pair_plein());
                     if let Some(suivi) = &borrowed.suivi { suivi.emis(n); }
                     etat
                 }
@@ -1475,7 +1475,7 @@ fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u3
             return if total > 0 { total as i64 } else { -errno::EAGAIN };
         }
         let maintenant = crate::kernel::timer::monotonic_ms();
-        if n != 0 {
+        if n != 0 || plein {
             progres_ms = maintenant;
         } else if maintenant.saturating_sub(progres_ms) >= ECRITURE_TCP_PATIENCE_MS {
             return if total > 0 { total as i64 } else { -errno::ETIMEDOUT };

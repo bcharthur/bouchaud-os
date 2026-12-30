@@ -122,6 +122,9 @@ pub const CANAL_CHOISIT: u64 = NATIVE_BASE + 0xBB;
 pub const RESEAU_CONNECTE: u64 = NATIVE_BASE + 0xC0;
 pub const FLUX_LIT: u64 = NATIVE_BASE + 0xC1;
 pub const FLUX_ECRIT: u64 = NATIVE_BASE + 0xC2;
+/// BOUCHAUD_SERVICE_V1 (ABI 1.14).
+pub const SERVICE_ACCUEILLE: u64 = NATIVE_BASE + 0xC3;
+pub const SERVICE_ADRESSE: u64 = NATIVE_BASE + 0xC4;
 
 #[inline]
 pub const fn is_native(number: u64) -> bool {
@@ -192,6 +195,8 @@ pub const fn name(number: u64) -> &'static str {
         RESEAU_CONNECTE => "bo_reseau_connecte",
         FLUX_LIT => "bo_flux_lit",
         FLUX_ECRIT => "bo_flux_ecrit",
+        SERVICE_ACCUEILLE => "bo_service_accueille",
+        SERVICE_ADRESSE => "bo_service_adresse",
         _ => "bo_unknown",
     }
 }

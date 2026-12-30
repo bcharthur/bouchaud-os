@@ -17,6 +17,7 @@ pub struct Suivi {
 impl Suivi {
     /// La personne a-t-elle demande l'arret ? A verifier souvent.
     pub fn arrete(&self) -> bool { self.arrete.load(Relaxed) }
+    pub(crate) fn arrete_tout(&self) { self.arrete.store(true, Relaxed); }
     pub fn avance(&self, n: u64) { self.fait.fetch_add(n, Relaxed); }
     pub fn fait(&self) -> u64 { self.fait.load(Relaxed) }
 }

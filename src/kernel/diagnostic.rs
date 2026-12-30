@@ -73,6 +73,7 @@ fn vers(p: Permission) -> &'static str {
         Permission::Fichiers => "à vos fichiers",
         Permission::Cles => "à vos clés USB",
         Permission::Graphique => "à la carte graphique",
+        Permission::Voisinage => "à votre réseau local",
     }
 }
 

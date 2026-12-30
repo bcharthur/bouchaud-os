@@ -67,6 +67,7 @@ tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 # BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
 tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
 # BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
+tools/release/build_application.sh userland/apps/relais "$SORTIE/usr/share/bouchaud/applications/Relais.bo" >/dev/null
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 tools/release/build_application.sh userland/apps/meteo "$SORTIE/usr/share/bouchaud/applications/Météo.bo" >/dev/null
 tools/release/build_application.sh userland/apps/minuteur "$SORTIE/usr/share/bouchaud/applications/Minuteur.bo" >/dev/null

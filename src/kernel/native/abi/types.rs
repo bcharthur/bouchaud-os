@@ -18,7 +18,9 @@ pub const ABI_MAJOR: u16 = 1;
 /// 1.12 (BOUCHAUD_AVIS_V1) : le bureau recoit `Genre::Previent`, additif.
 /// 1.13 (BOUCHAUD_PARTAGE_V1) : un canal vers l'application que la personne
 /// choisit, champ `recoit` du manifeste, message `Genre::Partage`, additif.
-pub const ABI_MINOR: u16 = 13;
+/// 1.14 (BOUCHAUD_SERVICE_V1) : une application ecoute un port du reseau local,
+/// champ `ecoute` du manifeste, objet Service, additif.
+pub const ABI_MINOR: u16 = 14;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the
@@ -90,6 +92,8 @@ pub enum ObjectKind {
     /// Une destination reseau, et une seule.
     Reseau = 12,
     Flux = 13,
+    /// BOUCHAUD_SERVICE_V1 (ABI 1.14) : un port ouvert au reseau local.
+    Service = 14,
     LegacyFile = 0x100,
     LegacyWindow = 0x101,
     LegacySocket = 0x102,

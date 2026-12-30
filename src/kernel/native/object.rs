@@ -1,7 +1,7 @@
 use super::abi::types::{ObjectKind, Signals};
 use super::event::Event;
 use super::fenetre::Fenetre;
-use super::flux::{Flux, Reseau};
+use super::flux::{Flux, Reseau, Service};
 use super::ipc::ChannelEndpoint;
 use super::process::ProcessRef;
 use super::shm::SharedRegion;
@@ -27,6 +27,7 @@ pub enum Object {
     Fichier(Fichier),
     Reseau(Reseau),
     Flux(Flux),
+    Service(Service),
     Legacy(ObjectKind),
 }
 
@@ -46,6 +47,7 @@ impl Object {
             Self::Fichier(_) => ObjectKind::Fichier,
             Self::Reseau(_) => ObjectKind::Reseau,
             Self::Flux(_) => ObjectKind::Flux,
+            Self::Service(_) => ObjectKind::Service,
             Self::Legacy(kind) => *kind,
         }
     }
@@ -63,7 +65,7 @@ impl Object {
             Self::Fenetre(fenetre) => fenetre.signals(),
             Self::Graphismes => Signals::NONE,
             // Sans droit WAIT : un flux s'attend par sa lecture bornee.
-            Self::Dossier(_) | Self::Fichier(_) | Self::Reseau(_) | Self::Flux(_) => Signals::NONE,
+            Self::Dossier(_) | Self::Fichier(_) | Self::Reseau(_) | Self::Flux(_) | Self::Service(_) => Signals::NONE,
             Self::Legacy(_) => Signals::NONE,
         }
     }

@@ -73,7 +73,7 @@ fn rassemble_snapshot() -> Result<Vec<SnapshotEntree>, Echec> {
         return Err(Echec::SansZone);
     }
     let systeme = fs();
-    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme)).ok_or(Echec::Ecriture)?;
+    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme)).ok_or(Echec::Plein)?;
     let mut out = Vec::with_capacity(retenues.len());
     for entree in retenues {
         let noeud = &systeme.nodes[entree.noeud];

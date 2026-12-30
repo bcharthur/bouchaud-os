@@ -31,12 +31,13 @@ pub const OPTIONS_SYN: [u8; 12] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accord {
     pub mss: u16,
-    pub echelle: bool,
+    /// Son decalage : ses fenetres se lisent multipliees par 2 puissance ceci.
+    pub echelle: Option<u8>,
     pub sack: bool,
 }
 
 pub fn accord(mut o: &[u8]) -> Accord {
-    let mut a = Accord { mss: MSS_DEFAUT, echelle: false, sack: false };
+    let mut a = Accord { mss: MSS_DEFAUT, echelle: None, sack: false };
     while let Some(&genre) = o.first() {
         if genre == 0 { break; }
         if genre == 1 { o = &o[1..]; continue; }
@@ -45,7 +46,7 @@ pub fn accord(mut o: &[u8]) -> Accord {
         if n < 2 || n > o.len() { break; }
         match (genre, n) {
             (2, 4) => a.mss = u16::from_be_bytes([o[2], o[3]]).max(64),
-            (3, 3) => a.echelle = true,
+            (3, 3) => a.echelle = Some(o[2].min(14)), // RFC 7323
             (4, 2) => a.sack = true,
             _ => {}
         }
@@ -112,13 +113,16 @@ impl Reception {
     /// Charge maximale d'un segment envoye au pair.
     pub fn mss_pair(&self) -> usize { self.accord.mss.min(1400) as usize }
 
+    /// La place, en octets, que dit le champ `window` d'un segment du pair.
+    pub fn fenetre_pair(&self, champ: u16) -> u32 { (champ as u32) << self.accord.echelle.unwrap_or(0) }
+
     pub fn trou(&self) -> bool { !self.avance.is_empty() }
 
     fn libre(&self) -> usize { FENETRE.saturating_sub(self.rx.len()) }
 
     /// Le champ `window` du prochain segment.
     pub fn fenetre(&mut self) -> u16 {
-        let decalage = if self.accord.echelle { ECHELLE } else { 0 };
+        let decalage = if self.accord.echelle.is_some() { ECHELLE } else { 0 };
         let champ = (self.libre() >> decalage).min(65535);
         self.bord = self.bord.max(self.recus + ((champ as u64) << decalage));
         champ as u16
@@ -127,7 +131,7 @@ impl Reception {
     /// Une lecture vient de rendre assez de place pour le dire au pair, qui
     /// s'etait arrete sur une fenetre presque close.
     pub fn a_rouvrir(&self) -> bool {
-        let max = if self.accord.echelle { FENETRE } else { 65535 };
+        let max = if self.accord.echelle.is_some() { FENETRE } else { 65535 };
         let annoncee = self.bord.saturating_sub(self.recus) as usize;
         annoncee < max / 4 && self.libre().min(max) >= annoncee + max / 4
     }

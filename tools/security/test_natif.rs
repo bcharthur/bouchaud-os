@@ -152,3 +152,15 @@ fn il_ne_reste_de_posix_que_soi_meme() {
     assert!(permis(200, 9) && !permis(200, 7));
     assert!(permis(157, 15) && !permis(157, 22) && !permis(157, 38));
 }
+
+/// BOUCHAUD_SERVICE_V1 : un seul port, ni reserve, ni celui du diagnostic.
+#[test]
+fn le_port_ecoute_est_un_port_ordinaire() {
+    let lit = |p: &str| Manifeste::lit(format!("api=1.14\nnom=a\nversion=1\n{p}").as_bytes()).map(|m| m.ecoute);
+    assert_eq!(lit("ecoute=8080\n"), Ok(Some(8080)));
+    assert_eq!(lit(""), Ok(None));
+    for refuse in ["", "0", "80", "1023", "2222", "2223", "2224", "65536", "+8080", "-1", "8080 ", "a"] {
+        assert!(lit(&format!("ecoute={refuse}\n")).is_err(), "{refuse}");
+    }
+    assert!(lit("ecoute=8080\necoute=8081\n").is_err());
+}

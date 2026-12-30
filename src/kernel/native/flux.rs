@@ -13,14 +13,29 @@ use super::object::Object;
 use super::stockage::Porte;
 use crate::kernel::security::permissions::Permission;
 use crate::kernel::timer::monotonic_ns;
-use crate::net::flux::FluxTcp;
+use crate::net::ecoute::Ecoute;
+use crate::net::flux::{Fin, FluxTcp};
+use crate::kernel::sync::SpinLock;
 
 const TRANSFERT_MAX: usize = 1024 * 1024;
+/// Copie faite avant d'attendre la place : petite, l'attente peut etre longue.
+const ECRITURE_MAX: usize = 64 * 1024;
 
 pub struct Reseau { hote: String, port: u16, porte: Porte }
 
 impl Reseau {
     pub fn vers(hote: &str, port: u16, porte: Porte) -> Reseau { Reseau { hote: String::from(hote), port, porte } }
+}
+
+/// BOUCHAUD_SERVICE_V1 : le port que son manifeste annonce, sur le reseau local.
+/// Vide : l'acces a ete retire.
+pub struct Service { ecoute: SpinLock<Option<Ecoute>>, porte: Porte }
+
+impl Service {
+    pub fn sur(port: u16, porte: Porte) -> Result<Service> {
+        let ecoute = Ecoute::ouvre(port).ok_or(Error::AlreadyExists)?;
+        Ok(Service { ecoute: SpinLock::new(Some(ecoute)), porte })
+    }
 }
 
 pub struct Flux { tcp: FluxTcp, porte: Porte }
@@ -30,7 +45,11 @@ pub struct Flux { tcp: FluxTcp, porte: Porte }
 pub fn coupe(application: u16, permission: Permission) -> usize {
     let mut n = 0;
     handle::registry::pour_chaque(|o| {
-        if let Object::Flux(f) = o { n += (f.porte.est(application, permission) && f.tcp.coupe()) as usize; }
+        match o {
+            Object::Flux(f) if f.porte.est(application, permission) => n += f.tcp.coupe() as usize,
+            Object::Service(s) if s.porte.est(application, permission) => n += s.ecoute.lock().take().is_some() as usize,
+            _ => {}
+        }
     });
     n
 }
@@ -50,23 +69,58 @@ pub fn connecte(args: [u64; 6]) -> Result<u64> {
     Ok(handle::install(Object::Flux(Flux { tcp, porte: r.porte }), e.rights)?.raw())
 }
 
+/// `accueille(service, delai)` -> flux de la prochaine connexion.
+pub fn accueille(args: [u64; 6]) -> Result<u64> {
+    let flux = attend(args[0], Rights::READ | Rights::WRITE, ObjectKind::Service, args[1], |o| {
+        let Object::Service(s) = o else { return Err(Error::WrongType) };
+        s.porte.verifie()?;
+        let ecoute = s.ecoute.lock();
+        let e = ecoute.as_ref().ok_or(Error::AccessDenied)?;
+        Ok(e.accueille().map(|(qui, conn)| Flux { tcp: FluxTcp::accueilli(qui, e.port(), conn), porte: s.porte }))
+    })?;
+    // Retire a l'instant : ce qui vient de s'ouvrir se referme ici.
+    flux.porte.verifie()?;
+    Ok(handle::install(Object::Flux(flux), Rights::RESEAU_DEFAULT)?.raw())
+}
+
+/// `adresse(service)` -> ou les autres le joignent : IPv4, puis port.
+pub fn adresse(args: [u64; 6]) -> Result<u64> {
+    let e = handle::current_table().lookup_kind(HandleId::from_raw(args[0]), Rights::READ, ObjectKind::Service)?;
+    let Object::Service(s) = e.object.as_ref() else { return Err(Error::WrongType) };
+    s.porte.verifie()?;
+    let port = s.ecoute.lock().as_ref().ok_or(Error::AccessDenied)?.port();
+    let ip = crate::net::our_ip();
+    if ip == [0; 4] { return Err(Error::NotFound); }
+    Ok((u32::from_be_bytes(ip) as u64) << 16 | port as u64)
+}
+
 /// Reessaie `f` jusqu'a un resultat, l'echeance ou le retrait de l'acces.
-fn attend<R>(flux: &Flux, delai_ns: u64, mut f: impl FnMut() -> Result<Option<R>>) -> Result<R> {
+///
+/// BOUCHAUD_ATTENTE_SANS_TENIR_V1 : l'objet se cherche a chaque tour, et ne se
+/// tient jamais en dormant. Une application fermee meurt dans son sommeil, sans
+/// derouler sa pile : ce qu'elle tiendrait ne serait jamais rendu, et son port ou
+/// sa connexion resteraient ouverts jusqu'au redemarrage.
+fn attend<R>(id: u64, droits: Rights, genre: ObjectKind, delai_ns: u64, mut f: impl FnMut(&Object) -> Result<Option<R>>) -> Result<R> {
     let echeance = monotonic_ns().saturating_add(delai_ns);
     let _signalable = crate::kernel::task::AttenteSignalable::entre();
     let mut tours = 0;
     loop {
-        flux.porte.verifie()?;
-        if let Some(r) = f()? { return Ok(r); }
+        {
+            let e = handle::current_table().lookup_kind(HandleId::from_raw(id), droits, genre)?;
+            if let Some(r) = f(e.object.as_ref())? { return Ok(r); }
+        }
         if delai_ns == 0 { return Err(Error::WouldBlock); }
         if monotonic_ns() >= echeance || crate::kernel::task::signal_interrompt_attente() { return Err(Error::TimedOut); }
         crate::kernel::task::attends_io_adaptatif(&mut tours);
     }
 }
 
-fn avec_flux<R>(id: u64, droit: Rights, f: impl FnOnce(&Flux) -> Result<R>) -> Result<R> {
-    let e = handle::current_table().lookup_kind(HandleId::from_raw(id), droit, ObjectKind::Flux)?;
-    match e.object.as_ref() { Object::Flux(flux) => f(flux), _ => Err(Error::WrongType) }
+fn sur_flux<R>(id: u64, droit: Rights, delai_ns: u64, mut f: impl FnMut(&FluxTcp) -> core::result::Result<Option<R>, Fin>) -> Result<R> {
+    attend(id, droit, ObjectKind::Flux, delai_ns, |o| {
+        let Object::Flux(flux) = o else { return Err(Error::WrongType) };
+        flux.porte.verifie()?;
+        f(&flux.tcp).map_err(|_| Error::PeerClosed)
+    })
 }
 
 /// `lit(flux, tampon, taille, delai)` -> octets, 0 quand l'autre a fini. Une
@@ -76,18 +130,14 @@ pub fn lit(args: [u64; 6]) -> Result<u64> {
     if voulus == 0 { return Err(Error::InvalidArgument); }
     // Le tampon se juge avant : des octets retires du flux ne se rendent pas.
     usercopy::validate_write(args[1], voulus)?;
-    avec_flux(args[0], Rights::READ, |flux| {
-        let octets = attend(flux, args[3], || flux.tcp.recoit(voulus).map_err(|_| Error::PeerClosed))?;
-        usercopy::write(args[1], &octets)?;
-        Ok(octets.len() as u64)
-    })
+    let octets = sur_flux(args[0], Rights::READ, args[3], |tcp| tcp.recoit(voulus))?;
+    usercopy::write(args[1], &octets)?;
+    Ok(octets.len() as u64)
 }
 
 /// `ecrit(flux, tampon, taille, delai)` -> octets acceptes, au moins un.
 pub fn ecrit(args: [u64; 6]) -> Result<u64> {
     if args[2] == 0 { return Ok(0); }
-    avec_flux(args[0], Rights::WRITE, |flux| {
-        let octets = usercopy::read(args[1], (args[2] as usize).min(TRANSFERT_MAX))?;
-        attend(flux, args[3], || flux.tcp.envoie(&octets).map_err(|_| Error::PeerClosed)).map(|n| n as u64)
-    })
+    let octets = usercopy::read(args[1], (args[2] as usize).min(ECRITURE_MAX))?;
+    sur_flux(args[0], Rights::WRITE, args[3], |tcp| tcp.envoie(&octets)).map(|n| n as u64)
 }

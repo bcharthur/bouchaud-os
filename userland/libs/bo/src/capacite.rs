@@ -128,6 +128,12 @@ impl Capability {
         unsafe { appel(nr::ACCES_OBTIENT, [genre, objet.as_ptr() as u64, objet.len() as u64, 0, 0, 0]) }.map(Capability)
     }
 
+    /// De meme, pour ce qui se nomme par un nombre.
+    pub(crate) fn obtient_nombre(genre: u64, nombre: u64) -> Result<Capability> {
+        // SAFETY : aucun pointeur.
+        unsafe { appel(nr::ACCES_OBTIENT, [genre, nombre, 0, 0, 0, 0]) }.map(Capability)
+    }
+
     fn info(&self) -> Result<[u32; 4]> {
         let mut o = [0u32; 4];
         // SAFETY : `o` fait les 16 octets que l'appel ecrit.

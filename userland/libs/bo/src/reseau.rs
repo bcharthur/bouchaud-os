@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::time::{Duration, SystemTime};
 
 /// Le droit de joindre `hote:port`.
-pub struct Network { capacite: Capability, hote: String }
+pub struct Network { capacite: Capability, pub(crate) hote: String }
 
 impl Network {
     /// La personne est interrogee la premiere fois.
@@ -42,34 +42,34 @@ impl Network {
         Ok(Secure { session, reste: Vec::new() })
     }
 
-    /// Lit une page (`GET`), chiffree. `max` : la taille au-dela de laquelle on
-    /// renonce. Une page arrivee a moitie est une erreur. Une redirection est
-    /// rendue telle quelle : elle mene peut-etre ou la personne n'a rien permis.
-    pub fn page(&self, chemin: &str, max: usize) -> Result<Reponse> {
-        if !chemin.starts_with('/') || chemin.chars().any(|c| c.is_ascii_control() || c == ' ') { return Err(Error::Invalide); }
-        let mut s = self.securise()?;
-        s.write_all(format!("GET {chemin} HTTP/1.1\r\nHost: {}\r\nUser-Agent: bo/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\n\
-            Connection: close\r\n\r\n", self.hote).as_bytes()).map_err(|_| s.panne())?;
-        let rend = |r: Reponse| if r.corps.len() > max { Err(Error::TropGrand) } else { Ok(r) };
-        let mut brut = Vec::new();
-        loop {
-            // La fin dite ne suffit que si rien n'annonce la longueur.
-            let Some(bloc) = s.bloc()? else {
-                let r = http::analyse(&brut).ok_or(Error::Invalide)?;
-                let annoncee = r.entete("content-length").is_some() || r.entete("transfer-encoding").is_some();
-                return if annoncee { Err(Error::Ferme) } else { rend(r) };
-            };
-            brut.extend_from_slice(&bloc);
-            if brut.len() > max.saturating_add(64 << 10) { return Err(Error::TropGrand); }
-            if http::http_complet(&brut) {
-                return rend(http::analyse(&brut).ok_or(Error::Invalide)?);
-            }
-        }
-    }
-
     pub fn capacite(&self) -> &Capability { &self.capacite }
     /// Recu d'un autre fil. Une autre APPLICATION ne peut pas s'en servir.
     pub fn recu(capacite: Capability) -> Network { Network { capacite, hote: String::new() } }
+}
+
+/// BOUCHAUD_SERVICE_V1 : attendre les appareils du reseau local sur le port
+/// annonce par `ecoute:`. Rien d'Internet n'y arrive.
+pub struct Service { capacite: Capability }
+
+impl Service {
+    /// La personne est interrogee la premiere fois. [`Error::ExisteDeja`] : ce port
+    /// est deja pris.
+    pub fn ouvre(port: u16) -> Result<Service> { Capability::obtient_nombre(5, port as u64).map(|capacite| Service { capacite }) }
+
+    /// La prochaine connexion. [`Error::Delai`] : personne n'est venu.
+    pub fn accueille(&self, delai: Duration) -> Result<Stream> {
+        let ns = delai.as_nanos().min(u64::MAX as u128) as u64;
+        // SAFETY : aucun pointeur.
+        unsafe { appel(nr::SERVICE_ACCUEILLE, [self.capacite.id(), ns, 0, 0, 0, 0]) }
+            .map(|id| Stream { capacite: Capability::depuis(id), delai: Duration::from_secs(30) })
+    }
+
+    /// Ou les autres le joignent, a montrer a la personne.
+    pub fn adresse(&self) -> Result<std::net::SocketAddrV4> {
+        // SAFETY : aucun pointeur.
+        unsafe { appel(nr::SERVICE_ADRESSE, [self.capacite.id(), 0, 0, 0, 0, 0]) }
+            .map(|a| std::net::SocketAddrV4::new(((a >> 16) as u32).into(), a as u16))
+    }
 }
 
 /// Une connexion ouverte. [`Read`] rend 0 quand l'autre a FINI ; une connexion
@@ -79,6 +79,18 @@ pub struct Stream { capacite: Capability, delai: Duration }
 impl Stream {
     /// Le temps laisse a chaque lecture et ecriture (30 s au depart).
     pub fn delai(&mut self, delai: Duration) { self.delai = delai; }
+    /// Attend que l'autre raccroche, apres avoir tout ecrit : lacher la connexion
+    /// plus tot abandonnerait ce que le reseau a perdu et qui reste a renvoyer.
+    /// [`Error::Ferme`] : il a coupe avant d'avoir tout recu.
+    pub fn termine(mut self, delai: Duration) -> Result<()> {
+        let fin = std::time::Instant::now() + delai;
+        let mut b = [0; 4096];
+        while let Some(reste) = fin.checked_duration_since(std::time::Instant::now()) {
+            self.delai(reste);
+            if self.echange(nr::FLUX_LIT, b.as_mut_ptr() as u64, b.len())? == 0 { return Ok(()); }
+        }
+        Err(Error::Delai)
+    }
     fn echange(&self, numero: u64, ou: u64, n: usize) -> Result<usize> {
         if n == 0 { return Ok(0); }
         let ns = self.delai.as_nanos().clamp(1, u64::MAX as u128) as u64;
@@ -102,8 +114,8 @@ pub struct Secure { session: handshake::Session<Conduit>, reste: Vec<u8> }
 impl Secure {
     /// Le temps laisse a chaque lecture et ecriture (30 s au depart).
     pub fn delai(&mut self, delai: Duration) { self.session.conn.flux.delai(delai); }
-    fn panne(&self) -> Error { self.session.conn.panne.unwrap_or(if self.session.conn.fin { Error::Ferme } else { Error::PasSur }) }
-    fn bloc(&mut self) -> Result<Option<Vec<u8>>> { self.session.recois().map_err(|_| self.panne()) }
+    pub(crate) fn panne(&self) -> Error { self.session.conn.panne.unwrap_or(if self.session.conn.fin { Error::Ferme } else { Error::PasSur }) }
+    pub(crate) fn bloc(&mut self) -> Result<Option<Vec<u8>>> { self.session.recois().map_err(|_| self.panne()) }
 }
 
 impl Read for Secure {
@@ -164,6 +176,9 @@ impl Transport for Conduit {
     // La poignee se ferme avec la session.
     fn close(&mut self) { self.fin = true; }
 }
+
+/// Des octets que personne ne devine : un code, une cle.
+pub fn hasard(o: &mut [u8]) { aleatoire(o) }
 
 /// Les cles d'une connexion. Sans hasard, pas de cle.
 fn aleatoire(o: &mut [u8]) {

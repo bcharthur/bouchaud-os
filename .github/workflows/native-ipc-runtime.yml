@@ -191,6 +191,18 @@ jobs:
             --carte e1000e \
             --sortie target/reseau-sur
 
+      # BOUCHAUD_SERVICE_V1 : le reseau local joint une application, si la personne le veut.
+      - name: Bureau noyau -- application jointe par le reseau local (TCG)
+        run: |
+          python3 tools/ci/banc_service.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/service
+      - name: Bureau noyau -- Relais, fichiers d'un telephone (TCG)
+        run: |
+          python3 tools/ci/banc_relais.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/relais
+
       # BOUCHAUD_INCIDENT_V1 : une application tombe, le systeme l'explique.
       - name: Bureau noyau -- application arretee toute seule (TCG)
         run: |

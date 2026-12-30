@@ -72,6 +72,7 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
     autorisations::accepterait(&cible, &editeur)?;
     let mut acces: Vec<String> = Vec::new();
     if !m.reseau.is_empty() { acces.push(format!("Internet ({})", crate::kernel::security::natif::lieux(&m.reseau))); }
+    if m.ecoute.is_some() { acces.push("votre réseau local".into()); }
     if m.documents { acces.push("vos documents".into()); }
     if m.cles { acces.push("vos clés USB".into()); }
     let acces = if acces.is_empty() { "Elle ne demandera aucun accès.".into() } else { format!("Pourra demander : {}.", acces.join(", ")) };

@@ -8,6 +8,7 @@
 use crate::canal::Channel;
 use crate::capacite::Capability;
 use crate::dessin::Toile;
+use crate::groupe::{Courrier, Group};
 use crate::police::Polices;
 use crate::protocole::{Configure, Entete, Genre, Molette, Pointeur, Rect, Touche, Trame, CHARGE_MAX,
     FENETRE_PRINCIPALE, TAILLE_ENTETE};
@@ -48,10 +49,10 @@ pub enum Event {
 }
 
 #[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
+pub(crate) struct PollFd {
+    pub(crate) fd: i32,
+    pub(crate) events: i16,
+    pub(crate) revents: i16,
 }
 const POLLIN: i16 = 1;
 const POLLOUT: i16 = 4;
@@ -107,6 +108,9 @@ impl Drop for Surface {
     }
 }
 
+/// Ce que rend [`Window::attend_groupe`].
+pub enum Quoi<M> { Fenetre(Event), Groupe(Courrier<M>) }
+
 pub struct Window {
     canal: File,
     surface: Surface,
@@ -126,7 +130,7 @@ fn env(nom: &str) -> io::Result<usize> {
 }
 
 /// Attend qu'un descripteur soit pret. Faux si le delai passe.
-fn pret(fds: &mut [PollFd], delai: Option<Duration>) -> io::Result<bool> {
+pub(crate) fn pret(fds: &mut [PollFd], delai: Option<Duration>) -> io::Result<bool> {
     let ms = delai.map_or(-1, |d| d.as_millis().min(i32::MAX as u128) as i32);
     loop {
         // SAFETY : `fds` est une tranche valide pendant tout l'appel.
@@ -237,6 +241,22 @@ impl Window {
                 if let Some(n) = fds[1..].iter().position(|f| f.revents != 0) {
                     return Event::Autre(n);
                 }
+            }
+        }
+    }
+
+    /// Le prochain evenement OU le prochain message d'un travail du groupe
+    /// (BOUCHAUD_GROUPE_V1) : une seule attente pour tout. La personne d'abord.
+    pub fn attend_groupe<M: Send + 'static>(&mut self, groupe: &mut Group<M>, delai: Option<Duration>) -> Quoi<M> {
+        match self.attend(&[], Some(Duration::ZERO)) {
+            Event::Delai => {}
+            e => return Quoi::Fenetre(e),
+        }
+        loop {
+            if let Some(m) = groupe.prends() { return Quoi::Groupe(m); }
+            match self.attend(&[groupe.fd()], delai) {
+                Event::Autre(_) => {}
+                e => return Quoi::Fenetre(e),
             }
         }
     }
