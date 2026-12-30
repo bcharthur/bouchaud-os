@@ -27,7 +27,7 @@ pub enum Reponse {
     Acquitte { seq: u32, ack: u32 },
 }
 
-struct Fermee { qui: Qui, seq: u32, depuis_ms: u64 }
+struct Fermee { qui: Qui, seq: u32, rompue: bool, depuis_ms: u64 }
 
 pub struct Fermees(Vec<Fermee>);
 
@@ -35,11 +35,13 @@ impl Fermees {
     pub const fn neuves() -> Fermees { Fermees(Vec::new()) }
     pub fn vides(&self) -> bool { self.0.is_empty() }
 
-    /// `seq` : ce que nous enverrions ensuite, notre FIN compris.
-    pub fn ferme(&mut self, qui: Qui, seq: u32, maintenant_ms: u64) {
+    /// `seq` : ce que nous enverrions ensuite, notre FIN compris. `rompue` : notre
+    /// RST est parti, mais il a pu se perdre, ou tomber hors de la fenetre d'un
+    /// appareil qui lit lentement ; tout ce qu'il dit encore en appelle un autre.
+    pub fn ferme(&mut self, qui: Qui, seq: u32, rompue: bool, maintenant_ms: u64) {
         self.0.retain(|f| f.qui != qui && maintenant_ms.saturating_sub(f.depuis_ms) < DUREE_MS);
         if self.0.len() >= MAX { self.0.remove(0); }
-        self.0.push(Fermee { qui, seq, depuis_ms: maintenant_ms });
+        self.0.push(Fermee { qui, seq, rompue, depuis_ms: maintenant_ms });
     }
 
     /// Un segment de `qui`, portant `octets` de donnees.
@@ -50,7 +52,7 @@ impl Fermees {
             self.0.remove(i);
             return None;
         }
-        if octets > 0 { return Some(Reponse::Rompt { seq: ack }); }
+        if octets > 0 || self.0[i].rompue { return Some(Reponse::Rompt { seq: ack }); }
         if drapeaux & FIN != 0 { return Some(Reponse::Acquitte { seq: self.0[i].seq, ack: seq.wrapping_add(1) }); }
         None
     }
