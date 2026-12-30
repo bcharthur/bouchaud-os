@@ -37,7 +37,7 @@ FEATURES=uefi-boot,reference-bringup,reference-desktop
 MEDIA=""
 case "$PROFIL" in
   production)
-    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE BO_NVME_SERIE BOUCHAUD_NVME_SERIE; do
+    for v in BOUCHAUD_CLE_LAB BOUCHAUD_CLE_PQ BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE BO_NVME_SERIE BOUCHAUD_NVME_SERIE; do
       [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
     done
     FEATURES="$FEATURES,installateur" ;;

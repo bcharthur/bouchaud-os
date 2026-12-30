@@ -15,7 +15,7 @@ const PUB: &str = include_str!("vecteurs/cle-test.pub");
 fn cles() -> Vec<CleDeConfiance> {
     let mut k = [0u8; 32];
     for i in 0..32 { k[i] = u8::from_str_radix(&PUB[2 * i..2 * i + 2], 16).unwrap(); }
-    vec![CleDeConfiance { nom: "test", publique: k, developpement: true }]
+    vec![CleDeConfiance { nom: "test", publique: k, quantique: None, developpement: true }]
 }
 
 const E: Emplacements<'static> = Emplacements { racine: "/persist/apps", etat: "/persist/.bouchaud/paquets" };
@@ -100,7 +100,7 @@ fn installation_de_bout_en_bout() {
 fn refus_de_signature_de_charge_et_de_cle() {
     let mut m = Mem::default();
     assert_eq!(installe(&mut m, &E, LIBX, &[]).unwrap_err(), Echec::Paquet(Refus::AucuneCle));
-    let autre = vec![CleDeConfiance { nom: "autre", publique: [9; 32], developpement: true }];
+    let autre = vec![CleDeConfiance { nom: "autre", publique: [9; 32], quantique: None, developpement: true }];
     assert_eq!(installe(&mut m, &E, LIBX, &autre).unwrap_err(), Echec::Paquet(Refus::SignatureNonFiable));
     // Un octet du manifeste, de la signature ou de la charge change : refuse, rien d'ecrit.
     let mut vus = 0;

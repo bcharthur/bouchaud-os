@@ -117,6 +117,9 @@ pub fn receveurs(genre: &str, sauf: &str) -> Vec<(String, String)> {
         .map(|(_, c)| (String::from(nom_natif(&c)), c)).collect()
 }
 
+/// Le noeud et le chemin de chacune.
+pub fn programmes_natifs() -> Vec<(usize, String)> { fichiers_natifs() }
+
 /// Leurs noms, pour qui en cherche une.
 pub fn noms_natifs() -> Vec<String> { fichiers_natifs().iter().map(|(_, c)| String::from(nom_natif(c))).collect() }
 

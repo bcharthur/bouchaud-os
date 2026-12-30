@@ -21,7 +21,7 @@ static struct { const char *cle; char v[40]; } choix[] = {
     { "sombre", "1" }, { "animations", "0" }, { "accent", "fond" }, { "verre", "62" }, { "flou", "1" },
     { "ombres", "100" }, { "contour", "1" }, { "coins", "100" }, { "souple", "1" }, { "vitesse", "1" },
     { "loupe", "100" }, { "bond", "1" }, { "processeur", "1" }, { "memoire", "1" }, { "date", "1" },
-    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "barre", "" },
+    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "maj", "1" }, { "barre", "" },
 };
 
 static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Applications" };
@@ -282,6 +282,10 @@ static void page_applications(int y)
 {
     int x = COLONNE + MARGE, n, rangees = (n_apps + 1) / 2, moitie = (droite - x) / 2;
     char s[64];
+    titre(y, "Mises à jour");
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 54);
+    libelle(y + 25, "Les installer toutes seules", "Jamais si l'application demande un nouvel accès"); bascule(y + 25, "maj");
+    y += 92;
     place(-1, &n);
     snprintf(s, sizeof s, "Dans la barre : %d sur %d", n, BARRE_MAX);
     titre(y, s);

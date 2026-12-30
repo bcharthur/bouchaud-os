@@ -54,8 +54,9 @@ pub fn charge_retirees() {
     RETIREES_LUES.store(true, Ordering::Release);
 }
 
-/// `nouveau` signe-t-il au nom de `ancien` ? Le meme, ou la cle qui l'a remplace.
-pub fn meme_editeur(ancien: &Editeur, nouveau: &Editeur) -> bool { ancien == nouveau || CLES_RETIREES.lock().succede(ancien, nouveau) }
+/// `nouveau` signe-t-il au nom de `ancien` ? Le meme, le meme qui signe desormais
+/// deux fois, ou la cle qui l'a remplace.
+pub fn meme_editeur(ancien: &Editeur, nouveau: &Editeur) -> bool { ancien == nouveau || nouveau.renforce(ancien) || CLES_RETIREES.lock().succede(ancien, nouveau) }
 
 pub fn numero(nom: &str) -> u16 { REGISTRE.lock().numero(nom) }
 
@@ -269,16 +270,15 @@ pub fn editeur_de(node: usize) -> Result<(Editeur, [u8; 64]), String> {
 
 /// Qui a signe ce fichier, meme d'une cle retiree depuis.
 pub fn signataire(node: usize) -> Result<(Editeur, [u8; 64]), String> {
-    use super::natif;
-    use bouchaud_update_core::ed25519::{verifie, Sha512};
+    use bouchaud_update_core::{ed25519::Sha512, editeur::{self, Signataire}};
     let debut = monotonic_ms();
     let taille = crate::fs::backing::logical_len(node);
     let illisible = || String::from("Le disque n'a pas rendu tout le fichier.");
     let mut tampon = alloc::vec![0u8; 64 * 1024];
-    let n = taille.min(natif::SIGNATURE_OCTETS);
+    let n = taille.min(editeur::OCTETS_2);
     if crate::fs::backing::read_at(node, taille - n, &mut tampon[..n]) != n { return Err(illisible()); }
-    let signature = natif::signature(&tampon[..n]);
-    let fin = if signature.is_some() { taille - natif::SIGNATURE_OCTETS } else { taille };
+    let queue = Vec::from(&tampon[..n]);
+    let fin = taille - editeur::longueur(&queue);
     let (mut h, mut lu) = (Sha512::new(), 0);
     while lu < fin {
         let n = (fin - lu).min(tampon.len());
@@ -287,16 +287,13 @@ pub fn signataire(node: usize) -> Result<(Editeur, [u8; 64]), String> {
         lu += n;
     }
     let empreinte = h.finalize();
-    let editeur = match signature {
-        None => { let mut o = [0; 32]; o.copy_from_slice(&empreinte[..32]); Editeur::Empreinte(o) }
-        Some((cle, signature)) => {
-            let mut message = Vec::from(natif::SIGNATURE_DOMAINE);
-            message.extend_from_slice(&empreinte);
-            if !verifie(&cle, &message, &signature) { return Err(String::from("Ce fichier a \u{e9}t\u{e9} modifi\u{e9} apr\u{e8}s sa signature.")); }
-            Editeur::Cle(cle)
-        }
+    let (editeur, signatures) = match editeur::signataire(&queue, &empreinte) {
+        None => return Err(String::from("Ce fichier a \u{e9}t\u{e9} modifi\u{e9} apr\u{e8}s sa signature.")),
+        Some(Signataire::Personne) => { let mut o = [0; 32]; o.copy_from_slice(&empreinte[..32]); (Editeur::Empreinte(o), 0) }
+        Some(Signataire::Cle(cle)) => (Editeur::Cle(cle), 1),
+        Some(Signataire::Double(cle, quantique)) => (Editeur::Double(cle, quantique), 2),
     };
-    crate::serial_println!("BOUCHAUD_EDITEUR signee={} octets={} ms={}", signature.is_some() as u8, taille, monotonic_ms() - debut);
+    crate::serial_println!("BOUCHAUD_EDITEUR signee={} octets={} ms={}", signatures, taille, monotonic_ms() - debut);
     Ok((editeur, empreinte))
 }
 
@@ -393,6 +390,11 @@ fn avis(application: u16, montres: bool) -> bool {
 pub fn muette(image: &str) -> bool {
     charge();
     let application = numero_ailleurs(image);
+    REGISTRE.lock().muette(application)
+}
+
+pub fn muette_application(application: u16) -> bool {
+    charge();
     REGISTRE.lock().muette(application)
 }
 

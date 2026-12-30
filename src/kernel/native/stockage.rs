@@ -36,6 +36,7 @@ const ACCES_DOCUMENTS: u64 = 2;
 const ACCES_CLES: u64 = 3;
 const ACCES_RESEAU: u64 = 4;
 const ACCES_SERVICE: u64 = 5;
+const ACCES_SON: u64 = 6;
 
 // Modes de `ouvre`.
 const LECTURE: u64 = 1;
@@ -214,6 +215,7 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
             let porte = Porte { application: s.application, permission: Some(Permission::Voisinage) };
             (Object::Service(super::flux::Service::sur(port, porte)?), Rights::RESEAU_DEFAULT)
         }
+        ACCES_SON => (Object::Son(super::son::Son::ouvre()?), Rights::RESEAU_DEFAULT.without(Rights::TRANSFER)),
         _ => return Err(Error::InvalidArgument),
     };
     Ok(handle::install(objet, droits)?.raw())

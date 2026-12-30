@@ -11,7 +11,7 @@
 use crate::gui::atelier::{composants, matiere, question as g};
 use crate::gui::choix;
 use crate::gui::event::{Key, KeyEvent};
-use crate::gui::framebuffer as fb;
+use crate::gui::{framebuffer as fb, geste};
 use crate::gui::installation::{self, Proposition};
 use crate::gui::windowing::Rect;
 use crate::kernel::security::autorisations::{self, Question};
@@ -63,13 +63,14 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
     if let Some((_, depuis)) = INSTALLATION.lock().as_mut() {
         if couverte { *depuis = 0 } else if *depuis == 0 { *depuis = maintenant.max(1); change = true; }
     }
+    change |= geste::avance(couverte || installe(), maintenant);
     let (choix_change, date_choix) = choix::avance(maintenant);
     (change | choix_change, date.into_iter().chain(date_choix).min())
 }
 
 fn posee() -> bool { VUE.lock().question.is_some() }
 fn installe() -> bool { INSTALLATION.lock().is_some() }
-pub fn visible() -> bool { posee() || installe() || choix::visible() }
+pub fn visible() -> bool { posee() || installe() || geste::pose() || choix::visible() }
 
 /// Celle du choix contient celle de la question.
 pub fn zone() -> g::Cadre { let (l, h) = ecran(); choix::zone().unwrap_or(g::zone(l, h)) }
@@ -107,7 +108,7 @@ pub fn touche(e: &KeyEvent, maintenant: u64) -> Option<bool> {
 
 /// Le pointeur et la molette, a chaque tour. Rend (molette prise, repeindre).
 pub fn souris(x: i32, y: i32, crans: i32) -> (bool, bool) {
-    if posee() || installe() || !choix::visible() { return (false, false); }
+    if posee() || installe() || geste::pose() || !choix::visible() { return (false, false); }
     (true, choix::souris(x, y, crans))
 }
 
@@ -118,7 +119,7 @@ pub fn clic(x: i32, y: i32, maintenant: u64) -> bool {
         let mut v = VUE.lock();
         let Some(q) = v.question.clone() else {
             drop(v);
-            return clic_installation(x, y, maintenant).unwrap_or_else(|| choix::clic(x, y, maintenant));
+            return clic_installation(x, y, maintenant).or_else(|| geste::clic(l, h, x, y, maintenant)).unwrap_or_else(|| choix::clic(x, y, maintenant));
         };
         let reponse = g::clic(l, h, x, y, maintenant.saturating_sub(v.depuis));
         if matches!(reponse, g::Clic::Permettre | g::Clic::Refuser) { v.question = None; }
@@ -164,7 +165,11 @@ pub fn dessine() {
             "Vous pourrez changer d'avis dans Permissions.", ["Refuser", "Permettre"]);
     }
     let proposee = INSTALLATION.lock().as_ref().map(|(p, _)| p.clone());
-    let Some(i) = proposee else { return choix::dessine() };
+    let Some(i) = proposee else {
+        let Some(g) = geste::montre() else { return choix::dessine() };
+        let (titre, phrase, ligne, note) = geste::textes(&g);
+        return panneau(&titre, &phrase, &ligne, note, ["Annuler", "Faire"]);
+    };
     let (titre, version, oui) = match &i.ancienne {
         Some(v) => (alloc::format!("Mettre à jour {} ?", i.nom), alloc::format!("Version {v} → {}, {}. Vos données restent.", i.version, i.editeur()), "Mettre à jour"),
         None => (alloc::format!("Installer {} ?", i.nom), alloc::format!("Version {}, {}.", i.version, i.editeur()), "Installer"),

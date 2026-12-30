@@ -120,6 +120,7 @@ struct Widget {
     caps: u32,
 }
 
+use crate::drivers::ac97::SILENCE;
 use crate::drivers::hda_choix::{self as choix, Broche, Genre};
 
 struct Hda {
@@ -834,6 +835,7 @@ impl Hda {
         let pas = ((self.frequence as u64) << 16) / FREQUENCE_NATIVE as u64;
         let mut position: u64 = 0;
         let mut ecrites = 0usize;
+        let mut voix = crate::drivers::voix::pour_melanger();
         while ecrites < trames_max {
             let t = (position >> 16) as usize;
             if t >= trames_source {
@@ -846,7 +848,7 @@ impl Hda {
             let (g1, d1) = self.lit_trame(donnees, (t + 1).min(trames_source - 1) * par_trame);
             let part = (position & 0xffff) as i64;
             let entre = |a: i16, b: i16| (a as i64 + (((b as i64 - a as i64) * part) >> 16)) as i16;
-            let (mut g, mut d) = (entre(g0, g1), entre(d0, d1));
+            let (mut g, mut d) = voix.mele(entre(g0, g1), entre(d0, d1));
             // Sans amplificateur dans le codec (HDMI), ou vers une enceinte, le
             // volume se regle ici.
             if self.pas_volume == 0 || self.miroir.is_some() {
@@ -996,6 +998,26 @@ pub fn vide() -> bool {
 pub fn ecrit(donnees: &[u8]) -> usize {
     let mut e = ETAT.lock();
     unsafe { e.ecrit(donnees) }
+}
+
+/// Voir `ac97::trames_en_vol`.
+pub fn trames_en_vol() -> usize {
+    let mut e = ETAT.lock();
+    unsafe { e.recolte(); }
+    e.en_vol_octets() / OCTETS_PAR_TRAME
+}
+
+/// Voir `ac97::ecrit_voix`.
+pub fn ecrit_voix(avance: usize) {
+    let mut e = ETAT.lock();
+    unsafe {
+        e.recolte();
+        let manque = avance.saturating_sub(e.en_vol_octets() / OCTETS_PAR_TRAME).min(SILENCE.len() / OCTETS_PAR_TRAME);
+        let format = (e.frequence, e.voies, e.bits);
+        (e.frequence, e.voies, e.bits) = (FREQUENCE_NATIVE, 2, 16);
+        e.ecrit(&SILENCE[..manque * OCTETS_PAR_TRAME]);
+        (e.frequence, e.voies, e.bits) = format;
+    }
 }
 
 /// Le son va a l'enceinte (`true`) ou a la carte. Ce qui est deja ecrit finit

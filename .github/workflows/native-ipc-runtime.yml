@@ -170,6 +170,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/installation-bureau
 
+      # BOUCHAUD_MAJ_APPLICATIONS_V1 : un vrai serveur HTTPS et le vrai agent.
+      - name: Bureau noyau -- les applications se tiennent a jour (TCG)
+        run: |
+          python3 tools/ci/banc_maj_applications.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/maj-applications
+
       # BOUCHAUD_CLE_RETIREE_V1 : une cle volee n'ouvre plus rien, sa remplacante herite.
       - name: Bureau noyau -- cle d'editeur retiree (TCG)
         run: |
@@ -203,6 +210,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/relais
 
+      # BOUCHAUD_SON_NATIF_V1 : ce que la carte joue vraiment, enregistre et ecoute.
+      - name: Bureau noyau -- son des applications natives, carte HDA (TCG)
+        run: |
+          python3 tools/ci/banc_son.py --carte-son hda \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/son
+
       # BOUCHAUD_INCIDENT_V1 : une application tombe, le systeme l'explique.
       - name: Bureau noyau -- application arretee toute seule (TCG)
         run: |
@@ -216,6 +230,13 @@ jobs:
           python3 tools/ci/banc_reglages.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/reglages
+
+      # BOUCHAUD_ASSISTANT_AGIT_V1 : l'accord vient de la personne, jamais du modele.
+      - name: Bureau noyau -- l'Assistant agit apres accord (TCG)
+        run: |
+          python3 tools/ci/banc_assistant_agit.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/assistant-agit
 
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des

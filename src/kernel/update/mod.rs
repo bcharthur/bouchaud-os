@@ -658,9 +658,23 @@ const CLE_DEV: Option<[u8; 32]> = {
     }
     None
 };
+/// BOUCHAUD_POST_QUANTIQUE_V1: the ML-DSA-65 half of the bench or lab key,
+/// under the same two-intent rule (its Ed25519 half, hence its feature, must
+/// be there). A build that gives one requires BOTH signatures from then on.
+const CLE_PQ: Option<[u8; uc::mldsa::CLE]> = match option_env!("BOUCHAUD_CLE_PQ") {
+    Some(h) => match uc::manifeste::cle_hex(h) {
+        Some(k) if CLE_DEV.is_some() || CLE_LAB.is_some() => Some(k),
+        Some(_) => panic!("BOUCHAUD_CLE_PQ is set without a bench or lab key: refusing to build"),
+        None => panic!("BOUCHAUD_CLE_PQ: 3904 lowercase hex chars expected"),
+    },
+    None => None,
+};
+static CLE_PQ_OCTETS: [u8; uc::mldsa::CLE] = match CLE_PQ { Some(k) => k, None => [0; uc::mldsa::CLE] };
+const QUANTIQUE: Option<&'static [u8; uc::mldsa::CLE]> = if CLE_PQ.is_some() { Some(&CLE_PQ_OCTETS) } else { None };
 static CLES_DEV: [uc::manifeste::CleDeConfiance; 1] = [uc::manifeste::CleDeConfiance {
     nom: "dev-banc",
     publique: match CLE_DEV { Some(k) => k, None => [0; 32] },
+    quantique: QUANTIQUE,
     developpement: true,
 }];
 
@@ -675,17 +689,18 @@ static CLES_PRODUCTION: [uc::manifeste::CleDeConfiance; NB_PRODUCTION] =
 
 /// Bounded by the SLICE length (not a constant that may be 0: clippy's
 /// absurd_extreme_comparisons denies `i < 0`).
-const fn decode_cles_production<const N: usize>(source: &[(&'static str, &'static str)]) -> [uc::manifeste::CleDeConfiance; N] {
-    let mut t = [uc::manifeste::CleDeConfiance { nom: "", publique: [0; 32], developpement: false }; N];
+const fn decode_cles_production<const N: usize>(source: &[(&'static str, &'static str, Option<&'static [u8; uc::mldsa::CLE]>)]) -> [uc::manifeste::CleDeConfiance; N] {
+    let mut t = [uc::manifeste::CleDeConfiance { nom: "", publique: [0; 32], quantique: None, developpement: false }; N];
     let mut i = 0;
     while i < source.len() {
-        let (nom, hex) = source[i];
+        let (nom, hex, quantique) = source[i];
         t[i] = uc::manifeste::CleDeConfiance {
             nom,
             publique: match uc::manifeste::cle_hex(hex) {
                 Some(k) => k,
                 None => panic!("cles_production.rs: 64 lowercase hex chars expected"),
             },
+            quantique,
             developpement: false,
         };
         i += 1;
@@ -722,6 +737,7 @@ compile_error!("cle-lab and banc-cle-dev are exclusive: one image, one non-produ
 static CLES_LAB: [uc::manifeste::CleDeConfiance; 1] = [uc::manifeste::CleDeConfiance {
     nom: "lab",
     publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
+    quantique: QUANTIQUE,
     developpement: true,
 }];
 
@@ -737,8 +753,8 @@ pub fn journalise_cles() {
     let cles = cles_de_confiance();
     let dev = cles.iter().filter(|c| c.developpement).count();
     crate::serial_println!(
-        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={} laboratoire={}{}",
-        cles.len(), cles.len() - dev, dev - CLE_LAB.is_some() as usize, CLE_LAB.is_some() as u8,
+        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={} laboratoire={} post_quantique={}{}",
+        cles.len(), cles.len() - dev, dev - CLE_LAB.is_some() as usize, CLE_LAB.is_some() as u8, cles.iter().filter(|c| c.quantique.is_some()).count(),
         if cles.is_empty() { " installation=refusee(aucune_cle_de_confiance)" } else { "" }
     );
 }
@@ -800,21 +816,22 @@ fn note_refus(etape: &str, r: RefusInstall) -> RefusInstall {
     r
 }
 
-pub fn installation_commence(cible: Slot, texte: &[u8], signature: &[u8; 64]) -> Result<(), RefusInstall> {
+pub fn installation_commence(cible: Slot, texte: &[u8], signature: &[u8; 64], quantique: Option<&[u8; uc::mldsa::SIGNATURE]>) -> Result<(), RefusInstall> {
     let _serie = SERIALISE.lock();
     let r = (|| {
         // SIGNATURE TRUSTED first: nothing is read or written for an
         // untrusted manifest.
-        let (signe, cle) = uc::manifeste::verifie_signe(texte, signature, cles_de_confiance())
+        let (signe, cle) = uc::manifeste::verifie_signe(texte, signature, quantique, cles_de_confiance())
             .map_err(|e| RefusInstall::Refuse(match e {
                 uc::manifeste::RefusManifeste::AucuneCleDeConfiance => "aucune_cle_de_confiance",
                 uc::manifeste::RefusManifeste::SignatureNonFiable => "signature_non_fiable",
+                uc::manifeste::RefusManifeste::SignatureQuantique => "signature_post_quantique_absente_ou_fausse",
                 uc::manifeste::RefusManifeste::Format => "manifeste_non_canonique",
             }))?;
         crate::serial_println!(
-            "BOUCHAUD_UPDATE_MANIFESTE signature=fiable cle={} developpement={} version={} octets={} essais={} empreinte={:02x}{:02x}{:02x}{:02x}",
+            "BOUCHAUD_UPDATE_MANIFESTE signature=fiable cle={} developpement={} version={} octets={} essais={} empreinte={:02x}{:02x}{:02x}{:02x} post_quantique={}",
             cle.nom, cle.developpement as u8, signe.version(), signe.octets, signe.essais,
-            signe.empreinte[0], signe.empreinte[1], signe.empreinte[2], signe.empreinte[3]
+            signe.empreinte[0], signe.empreinte[1], signe.empreinte[2], signe.empreinte[3], cle.quantique.is_some() as u8
         );
         // BOUCHAUD_ANTI_RETOUR_V1: a v2 manifest names its hardware family.
         if signe.materiel_len > 0 && signe.materiel() != MATERIEL {
