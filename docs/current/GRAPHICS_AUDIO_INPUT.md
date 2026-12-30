@@ -2,9 +2,9 @@
 
 Sur main, le raster CPU et les chemins GOP/BGA/virtio-gpu 2D sont distincts du compositeur VIRGL. Le pilote possède des commandes de transfert et de scanout au-delà de GET_DISPLAY_INFO ; la présence de code ne prouve pas tous les modes. Les preuves historiques de composition sont dans [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) et [P10_GPU_RING3.md](P10_GPU_RING3.md).
 
-La branche #397 reprend de #391 les essais de Vulkan/Skia via Venus, avec lectures partielles, ressources de texture et repli CPU. Les 12 workflows réussis à l’ancienne tête #391 ne sont pas une preuve de pilote AMD natif, ni de performance physique. #361 fait aussi partie de #397.
+OpenGL et Vulkan passent par la carte AMD, en fenêtre, sur le Trigkey ([PILOTE_AMD_3D.md](PILOTE_AMD_3D.md)). Le chemin Venus (Vulkan sous QEMU) est un autre code : ses résultats ne disent rien de la carte réelle.
 
-Le bureau et le gestionnaire de fenêtres gardent des responsabilités ring 0 ; migration ring 3 partielle, voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md). Les latences HID doivent séparer entrée, ordonnanceur, I/O, raster et présentation. AC’97 et /dev/dsp sont les chemins QEMU ; HDA physique non qualifié. Aucun gain global FPS ne se déduit des réductions de copies.
+Le bureau et le gestionnaire de fenêtres gardent des responsabilités ring 0 ; migration ring 3 partielle, voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md). Les latences HID doivent séparer entrée, ordonnanceur, I/O, raster et présentation. Son : AC’97 sous QEMU, HD Audio sur le Trigkey, entendu sur la prise jack ; rien en HDMI. Les applications natives passent par le mélangeur du système. Aucun gain global FPS ne se déduit des réductions de copies.
 
 ## Écran et GPU du Trigkey (AMD Cezanne, DCN 2.1)
 

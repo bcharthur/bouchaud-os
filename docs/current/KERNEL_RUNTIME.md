@@ -18,11 +18,11 @@ Compatibilité POSIX/Linux pour les ports, distincte de l'architecture native.
 
 ## Contrats de ressources — 4 décembre 2026
 
-Memory : backing fichier, fautes à la demande, VMA, COW, références de frames et shootdown TLB. Voir [Memory Fabric](../architecture/MEMORY_FABRIC.md), [VMA Engine](../architecture/VMA_ENGINE.md) et [ordre des verrous SMP](../architecture/SMP_LOCK_ORDER.md). Premières tranches #383/#384 intégrées ; la restitution des tables vides de #379 a été portée dans #397. La carte VMA et les shootdowns ciblés de #406 sont intégrés.
+Memory : backing fichier, fautes à la demande, VMA, COW, références de frames et shootdown TLB. Voir [Memory Fabric](../architecture/MEMORY_FABRIC.md), [VMA Engine](../architecture/VMA_ENGINE.md) et [ordre des verrous SMP](../architecture/SMP_LOCK_ORDER.md). Premières tranches #383/#384 intégrées ; les tables vides sont restituées. La carte VMA et les shootdowns ciblés de #406 sont intégrés.
 
 CPU : files par cœur, préemption, réveils et comptabilité, vDSO et invalidations ; [CPU_FABRIC.md](CPU_FABRIC.md) conserve les preuves #384 et #387. Endurance et incidents d’élection restent à attribuer ; ne pas assimiler un banc de réveil à la latence produit.
 
-ABI native : version noyau 1.8, contrat [NATIVE_ABI.md](NATIVE_ABI.md), distinct de Linux/POSIX. Le registre de preuves [FABRIC_STATUS.md](FABRIC_STATUS.md) sépare les candidats et les intégrations.
+ABI native : version 1.16, contrat [NATIVE_ABI.md](NATIVE_ABI.md), distinct de Linux/POSIX. Le registre de preuves [FABRIC_STATUS.md](FABRIC_STATUS.md) sépare les candidats et les intégrations.
 
 ## Invariants observés statiquement
 - `runqueue.rs` : deux bandes, 1024 emplacements et identités publiées ; vol de travail ; `ordonnancement.rs::remet_si_perdue` réinsère les tâches Ready éligibles perdues, avec demande de reschedule distant si nécessaire. Cela n'exclut pas toutes les courses d'élection.

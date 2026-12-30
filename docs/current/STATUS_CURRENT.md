@@ -1,11 +1,18 @@
-# État au 25 décembre 2026
+# État au 30 décembre 2026
 
-Un résultat physique récent porte sur `aad34574189e`, même contenu que `main` à `cd08e26e` : démarrage, bureau, Terminal (devenu Bouchaud Commande), permissions, `diagnostic`, Assistant ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Le résultat physique le plus récent porte sur `352d014a1017` : démarrage, bureau, Assistant, Permissions, Météo, Minuteur, Relais ouvert, Nautile ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
 | Fonction | SHA |
 |---|---|
+| L'Assistant passe le bureau en clair, puis en sombre : la question montre la phrase et la commande, rien ne change avant le clic | `352d014a1017` |
+| Son natif : Minuteur joue sa sonnerie jusqu'au bout (`sonne=Ok(())` au journal ; personne n'écoutait) | `352d014a1017` |
+| Météo lit ses prévisions en HTTPS par `bo::Site`, permission gardée après la mise à jour | `352d014a1017` |
+| Le noyau tient les deux moitiés de la clé du laboratoire, Ed25519 et ML‑DSA‑65 (`post_quantique=1`) | `352d014a1017` |
+| Échange de clés post-quantique avec un vrai site : `tls_kx x25519mlkem768`, certificat vérifié, page complète (preuve Internet du noyau) | `352d014a1017` |
+| Relais : 20 Mo dans chaque sens, avec un PC | `f4b3506b5d34` |
+| Vulkan par la carte AMD, en fenêtre (`vkcube`, RADV) | 29 décembre |
 | Installation sur SSD, démarrage sans clé, mise à jour A/B dans les deux sens | jusqu'à `e9cb63cf2f4f` |
 | Clé USB démarrable branchée : la machine démarre quand même du SSD | `aa236616918e` |
 | Clé USB reconnue, nommée, annoncée, formatée, écrite, éjectée, relue | `aa236616918e`, `245a37e72f7c` |
@@ -28,6 +35,8 @@ Un résultat physique récent porte sur `aad34574189e`, même contenu que `main`
 | YouTube 60 images/s, écran à 100 Hz | `eccda5a2`, `ab8cb476` |
 
 ## Pas joué
+
+Relais avec un vrai téléphone, permission retirée pendant un transfert, mise à jour automatique d'une application : `NOT_RUN`.
 
 Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, permissions des documents et des clés sur le Trigkey, Internet accordé à un programme Windows depuis la question, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
 
