@@ -45,7 +45,7 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 
 ### L'IA observe, explique et propose. La personne décide.
 
-L'Assistant tourne entièrement sur la machine. Il lit de vraies mesures, et peut faire ce qu'on lui demande : le son, l'écran, les applications. **Ce que le modèle écrit ne déclenche jamais rien** : seule la phrase que vous tapez compte, le système montre la commande exacte et attend votre clic. Une page piégée qu'il résumerait ne peut donc pas agir à votre place. [Comment](docs/current/SECURITY_MODEL.md#quand-lassistant-agit)
+L'Assistant tourne entièrement sur la machine. Il lit de vraies mesures, et peut faire ce qu'on lui demande : le son, l'écran, les applications. **Ce que le modèle écrit ne déclenche jamais rien** : seule la phrase que vous tapez compte, et le système montre la commande exacte puis attend votre clic (ouvrir une application, qui n'accorde rien, se fait sans question). Une page piégée qu'il résumerait ne peut donc pas agir à votre place. [Comment](docs/current/SECURITY_MODEL.md#quand-lassistant-agit)
 
 ### Une sécurité qui se vérifie
 
