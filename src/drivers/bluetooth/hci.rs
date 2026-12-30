@@ -52,15 +52,15 @@ pub fn commande(opcode: u16, params: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Recolle ce que l'USB livre par morceaux d'un paquet (64 octets a pleine
-/// vitesse) : un evenement ou une trame ACL dit sa longueur en tete.
+/// Recolle ce que l'USB livre par morceaux d'un paquet (16, 64 ou 512 octets
+/// selon le point) : un evenement ou une trame ACL dit sa longueur en tete.
 #[derive(Default)]
 pub struct Remontage { partiel: Vec<u8> }
 
 impl Remontage {
     pub const fn new() -> Self { Remontage { partiel: Vec::new() } }
 
-    pub fn recoit(&mut self, acl: bool, morceau: &[u8]) -> Option<Vec<u8>> {
+    pub fn recoit(&mut self, acl: bool, morceau: &[u8], paquet: usize) -> Option<Vec<u8>> {
         self.partiel.extend_from_slice(morceau);
         let p = &self.partiel;
         let attendu = match (acl, p.len()) {
@@ -74,7 +74,7 @@ impl Remontage {
             return Some(entier);
         }
         // Un paquet court finit le transfert : la suite ne viendra pas.
-        if morceau.len() % 64 != 0 || attendu > 4096 { self.partiel.clear(); }
+        if morceau.len() % paquet.max(1) != 0 || attendu > 4096 { self.partiel.clear(); }
         None
     }
 }

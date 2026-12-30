@@ -33,11 +33,12 @@ pub fn mode_amorce(actif: bool) {
 static FILES: SpinLock<Files> = SpinLock::new(Files { evenements: VecDeque::new(), acl: VecDeque::new(), perdus: 0, morceaux: [Remontage::new(), Remontage::new()] });
 
 /// Appele par le pilote xHCI pour chaque transfert termine (kind 9 : evenement, 10 : ACL).
-pub fn recu(kind: u8, donnees: &[u8]) {
+/// `paquet` : taille maximale d'un paquet du point, qui dit ou finit un transfert.
+pub fn recu(kind: u8, donnees: &[u8], paquet: usize) {
     if donnees.is_empty() { return; }
     let kind = if AMORCE.load(Ordering::Acquire) { 9 } else { kind };
     let mut f = FILES.lock();
-    let Some(entier) = f.morceaux[(kind != 9) as usize].recoit(kind != 9, donnees) else { return };
+    let Some(entier) = f.morceaux[(kind != 9) as usize].recoit(kind != 9, donnees, paquet) else { return };
     let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
     if file.len() >= PROFONDEUR {
         file.pop_front();

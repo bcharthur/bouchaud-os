@@ -251,18 +251,20 @@ fn les_morceaux_usb_se_recollent() {
     let grand = evt(0x2F, &(0..255).map(|i| i as u8).collect::<Vec<_>>());
     let court = evt(0x0E, &[1, 2, 3, 0]);
     let juste = evt(0x3E, &[5; 62]);
+    // Une cle de liaison (25 octets) sur un point a 16 octets : deux morceaux.
+    let cle = evt(0x18, &[7; 23]);
     let mut r = hci::Remontage::new();
-    for _ in 0..2 {
-        for e in [&grand, &court, &juste] {
-            let m: Vec<_> = e.chunks(64).collect();
-            for (i, c) in m.iter().enumerate() { assert_eq!(r.recoit(false, c).as_ref(), (i + 1 == m.len()).then_some(e)); }
+    for paquet in [16, 64, 512] {
+        for e in [&grand, &court, &juste, &cle] {
+            let m: Vec<_> = e.chunks(paquet).collect();
+            for (i, c) in m.iter().enumerate() { assert_eq!(r.recoit(false, c, paquet).as_ref(), (i + 1 == m.len()).then_some(e)); }
         }
         // Un transfert ampute ne decale pas le suivant.
-        assert_eq!(r.recoit(false, &grand[..70]), None);
+        assert_eq!(r.recoit(false, &grand[..70], paquet), None);
     }
     let acl = l2cap::encode(0x2A, 0x40, &[3; 200], 1000).remove(0);
     let mut r = hci::Remontage::new();
-    let recus: Vec<_> = acl.chunks(64).filter_map(|c| r.recoit(true, c)).collect();
+    let recus: Vec<_> = acl.chunks(64).filter_map(|c| r.recoit(true, c, 64)).collect();
     assert_eq!(recus, [acl]);
 }
 
