@@ -45,6 +45,11 @@ pub fn prend(conn: &mut TcpConn, len: usize, apercu: bool) -> Result<Option<Vec<
 pub struct FluxTcp { conn: SpinLock<Option<TcpConn>>, suivi: Ligne }
 
 impl FluxTcp {
+    /// Une connexion qu'un autre a demandee, sur notre `port`.
+    pub fn accueilli(ip: Ipv4Addr, port: u16, conn: TcpConn) -> FluxTcp {
+        FluxTcp { conn: SpinLock::new(Some(conn)), suivi: Ligne::ouvre(ip, port, true) }
+    }
+
     /// Attend l'issue. `None` : refusee, sans reponse, ou interrompue.
     pub fn ouvre(ip: Ipv4Addr, port: u16) -> Option<FluxTcp> {
         let mut poignee = Poignee::commence(ip, port);

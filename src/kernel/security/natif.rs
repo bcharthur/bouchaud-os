@@ -42,6 +42,8 @@ pub struct Manifeste {
     pub reseau: Vec<String>,
     pub documents: bool,
     pub cles: bool,
+    /// Port ouvert aux appareils du reseau local (BOUCHAUD_SERVICE_V1).
+    pub ecoute: Option<u16>,
     /// Genres de contenu qu'elle sait recevoir d'une autre (BOUCHAUD_PARTAGE_V1).
     pub recoit: Vec<String>,
 }
@@ -90,6 +92,11 @@ pub fn destination(texte: &str) -> Option<(&str, u16)> {
     (lisible && !hote.contains("..") && hote != "localhost" && !hote.ends_with(".localhost")).then_some((hote, port))
 }
 
+/// Un port qu'une application peut ouvrir : ni reserve, ni celui du diagnostic.
+pub fn port_ecoute(texte: &str) -> Option<u16> {
+    texte.parse().ok().filter(|p| *p >= 1024 && !(2222..=2224).contains(p) && texte.as_bytes()[0] != b'+')
+}
+
 /// Ces destinations, pour une personne. Un accord vaut pour toutes : aucune n'est
 /// passee sous silence. 443 est le port de ce qui est chiffre, il se tait.
 pub fn lieux(reseau: &[String]) -> String {
@@ -111,7 +118,7 @@ impl Manifeste {
     pub fn lit(octets: &[u8]) -> Result<Manifeste, &'static str> {
         if octets.len() > MANIFESTE_MAX { return Err("manifeste trop long"); }
         let texte = core::str::from_utf8(octets).map_err(|_| "manifeste illisible")?;
-        let (mut nom, mut version, mut api) = (None, None, None);
+        let (mut nom, mut version, mut api, mut ecoute) = (None, None, None, None);
         let (mut reseau, mut documents, mut cles, mut recoit) = (Vec::new(), false, false, Vec::new());
         for ligne in texte.lines().filter(|l| !l.is_empty()) {
             let (champ, valeur) = ligne.split_once('=').ok_or("ligne de manifeste sans valeur")?;
@@ -128,6 +135,7 @@ impl Manifeste {
                     if reseau.len() == DESTINATIONS_MAX { return Err("trop de destinations reseau"); }
                     if !reseau.iter().any(|r| r == valeur) { reseau.push(valeur.to_string()); }
                 }
+                "ecoute" if ecoute.is_none() => ecoute = Some(port_ecoute(valeur).ok_or("port d'ecoute invalide")?),
                 "acces" if valeur == "documents" => documents = true,
                 "acces" if valeur == "cles" => cles = true,
                 "recoit" => {
@@ -142,7 +150,7 @@ impl Manifeste {
             nom: nom.ok_or("manifeste sans nom")?,
             version: version.ok_or("manifeste sans version")?,
             api: api.ok_or("manifeste sans version d'API")?,
-            reseau, documents, cles, recoit,
+            reseau, documents, cles, recoit, ecoute,
         })
     }
 

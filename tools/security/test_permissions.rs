@@ -5,7 +5,7 @@ extern crate alloc;
 mod permissions;
 use permissions::{Permission::*, *};
 
-const TOUTES: [Permission; 4] = PERMISSIONS;
+const TOUTES: [Permission; PERMISSIONS.len()] = PERMISSIONS;
 
 #[test]
 fn a_qui_appartient_un_programme() {
@@ -226,7 +226,7 @@ fn faire_taire_une_application() {
     s.importe(&texte);
     let (a, b) = (s.numero("Minuteur.bo"), s.numero("b.bo"));
     assert!(s.muette(a) && !s.muette(b) && s.permise(b, Reseau));
-    assert!(s.releve(0, |_| Presence::Installee, |_| 0).lines().any(|l| l.contains("Minuteur.bo") && l.ends_with("\t1")));
+    assert!(s.releve(0, |_| Presence::Installee, |_| 0).lines().any(|l| l.contains("Minuteur.bo") && l.ends_with("\t1\tdemander\t0")));
     // Ni un autre editeur ni une reinstallation n'heritent du silence.
     s.reconnait(a, Editeur::Cle([1; 32]), false);
     assert!(s.muette(a));
@@ -248,7 +248,7 @@ fn le_journal_reste_lisible() {
     assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
     assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
     assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
-    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\t0\n"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\t0\tdemander\t0\n"), "{t}");
     // Borne, et chaque application absente sans reponse disparait de la liste.
     for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
     assert!(r.releve(9, |_| Presence::Absente, |_| 0).lines().count() <= 201);
@@ -290,6 +290,28 @@ fn une_cle_retiree_ne_prouve_plus_rien_et_sa_suivante_herite() {
     let (m, illisibles) = Retirees::lit(&format!("{} zz\n{} {}\nzz\n", h(1), h(2), h(2)));
     assert_eq!((m.nombre(), illisibles), (2, 3));
     assert!(m.retiree(&e(1)) && !m.succede(&e(1), &e(2)));
+}
+
+/// La cinquieme reponse a sa ligne : les quatre signes restent ceux qu'un
+/// systeme plus ancien relit apres un retour arriere.
+#[test]
+fn le_reseau_local_se_retient_a_part() {
+    let mut r = Registre::neuf();
+    let (a, b) = (r.numero("Serveur.bo"), r.numero("Curieux.bo"));
+    r.decide(a, Permission::Voisinage, true, 1);
+    r.decide(b, Permission::Voisinage, false, 1);
+    r.decide(b, Permission::Reseau, true, 1);
+    let texte = r.exporte();
+    assert_eq!(texte, "PERMISSIONS1\n+??? Curieux.bo\n= voisinage+ Serveur.bo\n= voisinage- Curieux.bo\n");
+    let mut relu = Registre::neuf();
+    relu.importe(&texte);
+    let (a, b) = (relu.numero("Serveur.bo"), relu.numero("Curieux.bo"));
+    assert!(relu.permise(a, Permission::Voisinage) && !relu.permise(a, Permission::Reseau));
+    assert_eq!(relu.decision(b, Permission::Voisinage), Decision::Refusee);
+    let mut abime = Registre::neuf();
+    abime.importe("PERMISSIONS1\n= voisinage Serveur.bo\n= voisinage++ Serveur.bo\n= voisinagex Serveur.bo\n");
+    let a = abime.numero("Serveur.bo");
+    assert_eq!(abime.decision(a, Permission::Voisinage), Decision::Demander);
 }
 
 #[test]

@@ -19,6 +19,7 @@
 pub mod tableau;
 pub mod connexions;
 pub mod flux;
+pub mod ecoute;
 pub mod releve_osi;
 pub mod wifi;
 pub mod bascule;
@@ -2089,6 +2090,7 @@ fn route_ipv4(trame: &[u8]) {
             None => {}
         }
     }
+    if iph.proto == ipv4::PROTO_TCP && ecoute::demande(iph.src, iph.dst, charge) { return; }
     depose_en_attente_verrouille(iph.proto, iph.src, charge);
 }
 

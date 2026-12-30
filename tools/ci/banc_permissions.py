@@ -98,7 +98,7 @@ class Banc(BancUtilisable):
         self.qemu = subprocess.Popen(
             ["qemu-system-x86_64", *accel, "-drive", f"format=raw,file={self.o.boot}",
              "-drive", f"format=raw,file={self.disque}", "-m", "2048", "-smp", str(self.o.smp),
-             "-display", "none", "-no-reboot", "-nic", f"user,model={getattr(self.o, 'carte', 'e1000')}",
+             "-display", "none", "-no-reboot", "-nic", f"user,model={getattr(self.o, 'carte', 'e1000')}{getattr(self, 'renvois', '')}",
              "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)

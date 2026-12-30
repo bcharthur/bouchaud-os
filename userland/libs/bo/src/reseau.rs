@@ -47,6 +47,31 @@ impl Network {
     pub fn recu(capacite: Capability) -> Network { Network { capacite, hote: String::new() } }
 }
 
+/// BOUCHAUD_SERVICE_V1 : attendre les appareils du reseau local sur le port
+/// annonce par `ecoute:`. Rien d'Internet n'y arrive.
+pub struct Service { capacite: Capability }
+
+impl Service {
+    /// La personne est interrogee la premiere fois. [`Error::ExisteDeja`] : ce port
+    /// est deja pris.
+    pub fn ouvre(port: u16) -> Result<Service> { Capability::obtient_nombre(5, port as u64).map(|capacite| Service { capacite }) }
+
+    /// La prochaine connexion. [`Error::Delai`] : personne n'est venu.
+    pub fn accueille(&self, delai: Duration) -> Result<Stream> {
+        let ns = delai.as_nanos().min(u64::MAX as u128) as u64;
+        // SAFETY : aucun pointeur.
+        unsafe { appel(nr::SERVICE_ACCUEILLE, [self.capacite.id(), ns, 0, 0, 0, 0]) }
+            .map(|id| Stream { capacite: Capability::depuis(id), delai: Duration::from_secs(30) })
+    }
+
+    /// Ou les autres le joignent, a montrer a la personne.
+    pub fn adresse(&self) -> Result<std::net::SocketAddrV4> {
+        // SAFETY : aucun pointeur.
+        unsafe { appel(nr::SERVICE_ADRESSE, [self.capacite.id(), 0, 0, 0, 0, 0]) }
+            .map(|a| std::net::SocketAddrV4::new(((a >> 16) as u32).into(), a as u16))
+    }
+}
+
 /// Une connexion ouverte. [`Read`] rend 0 quand l'autre a FINI ; une connexion
 /// perdue est une erreur, jamais une fin.
 pub struct Stream { capacite: Capability, delai: Duration }

@@ -3,7 +3,7 @@
 //! `tools/security/test_permissions.rs`. Le noyau l'emploie par `autorisations`.
 //!
 //! Une application installee (`Applications/NOM`, un paquet, un programme
-//! Windows) n'a AUCUNE de ces quatre permissions au depart. La premiere fois
+//! Windows) n'a AUCUNE de ces permissions au depart. La premiere fois
 //! qu'elle en a besoin, le bureau pose la question ; sans reponse, c'est non.
 //! La reponse se retire a tout moment dans l'application Permissions.
 //!
@@ -15,10 +15,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Permission { Reseau, Fichiers, Cles, Graphique }
+pub enum Permission { Reseau, Fichiers, Cles, Graphique, Voisinage }
 
-pub const PERMISSIONS: [Permission; 4] =
-    [Permission::Reseau, Permission::Fichiers, Permission::Cles, Permission::Graphique];
+pub const PERMISSIONS: [Permission; 5] =
+    [Permission::Reseau, Permission::Fichiers, Permission::Cles, Permission::Graphique, Permission::Voisinage];
+/// Les premieres tiennent en quatre signes sur le disque, format qu'un systeme
+/// plus ancien relit apres un retour arriere ; les suivantes ont leur ligne.
+const EN_SIGNES: usize = 4;
 
 impl Permission {
     pub const fn cle(self) -> &'static str {
@@ -27,6 +30,7 @@ impl Permission {
             Permission::Fichiers => "fichiers",
             Permission::Cles => "cles",
             Permission::Graphique => "graphique",
+            Permission::Voisinage => "voisinage",
         }
     }
     /// « NOM veut ... »
@@ -36,6 +40,7 @@ impl Permission {
             Permission::Fichiers => "ouvrir vos fichiers personnels",
             Permission::Cles => "accéder à vos clés USB",
             Permission::Graphique => "utiliser la carte graphique",
+            Permission::Voisinage => "recevoir des connexions de votre réseau local",
         }
     }
     pub fn depuis(rang: u8) -> Option<Permission> { PERMISSIONS.get(rang as usize).copied() }
@@ -231,10 +236,10 @@ pub enum Reconnue { Connue, Nouvelle, Etrangere }
 pub enum Presence { Absente = 0, Installee = 1, Retirable = 2 }
 
 #[derive(Clone, Debug)]
-struct Application { nom: String, droits: [Droit; 4], editeur: Option<Editeur>, muette: bool }
+struct Application { nom: String, droits: [Droit; PERMISSIONS.len()], editeur: Option<Editeur>, muette: bool }
 
 impl Application {
-    fn neuve(nom: &str) -> Self { Self { nom: nom.into(), droits: [DROIT_NEUF; 4], editeur: None, muette: false } }
+    fn neuve(nom: &str) -> Self { Self { nom: nom.into(), droits: [DROIT_NEUF; PERMISSIONS.len()], editeur: None, muette: false } }
 }
 
 #[derive(Clone, Debug)]
@@ -382,7 +387,7 @@ impl Registre {
         match a.editeur {
             Some(e) if e == editeur => return Reconnue::Connue,
             Some(_) if garde => return Reconnue::Etrangere,
-            Some(_) => (a.droits, a.muette) = ([DROIT_NEUF; 4], false),
+            Some(_) => (a.droits, a.muette) = ([DROIT_NEUF; PERMISSIONS.len()], false),
             None => {}
         }
         a.editeur = Some(editeur);
@@ -416,7 +421,7 @@ impl Registre {
     pub fn oublie(&mut self, nom: &str) -> bool {
         let Some(a) = self.applications.iter_mut().find(|a| a.nom == nom) else { return false };
         let change = a.muette || a.droits.iter().any(|d| d.decision != Decision::Demander);
-        (a.droits, a.muette) = ([DROIT_NEUF; 4], false);
+        (a.droits, a.muette) = ([DROIT_NEUF; PERMISSIONS.len()], false);
         change
     }
 
@@ -437,8 +442,8 @@ impl Registre {
     /// chaque application. Un systeme plus ancien saute les lignes en `=`.
     pub fn exporte(&self) -> String {
         let mut t = format!("{ENTETE}\n");
-        for a in self.applications.iter().filter(|a| a.droits.iter().any(|d| d.decision != Decision::Demander)) {
-            for d in &a.droits {
+        for a in self.applications.iter().filter(|a| a.droits[..EN_SIGNES].iter().any(|d| d.decision != Decision::Demander)) {
+            for d in &a.droits[..EN_SIGNES] {
                 t.push(match d.decision { Decision::Demander => '?', Decision::Permise => '+', Decision::Refusee => '-' });
             }
             t.push(' ');
@@ -448,6 +453,10 @@ impl Registre {
         for a in &self.applications {
             if let Some(e) = &a.editeur { t.push_str(&format!("= {} {}\n", e.texte(), a.nom)); }
             if a.muette { t.push_str(&format!("= {MUETTE} {}\n", a.nom)); }
+            for (p, d) in PERMISSIONS.iter().zip(&a.droits).skip(EN_SIGNES) {
+                let signe = match d.decision { Decision::Demander => continue, Decision::Permise => '+', Decision::Refusee => '-' };
+                t.push_str(&format!("= {}{signe} {}\n", p.cle(), a.nom));
+            }
         }
         t
     }
@@ -462,6 +471,13 @@ impl Registre {
             if signes == "=" {
                 let Some((e, nom)) = nom.split_once(' ') else { continue };
                 if nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control) { continue; }
+                let suivante = PERMISSIONS.into_iter().skip(EN_SIGNES).find_map(|p| Some((p, match e.strip_prefix(p.cle())? {
+                    "+" => Decision::Permise, "-" => Decision::Refusee, _ => return None })));
+                if let Some((p, decision)) = suivante {
+                    let numero = self.numero(nom);
+                    if let Some(d) = self.droit(numero, p).filter(|d| d.decision == Decision::Demander) { d.decision = decision; }
+                    continue;
+                }
                 let editeur = Editeur::lit(e);
                 if editeur.is_none() && e != MUETTE { continue; }
                 // Celui du disque est le plus ancien connu : il l'emporte.
@@ -502,12 +518,15 @@ impl Registre {
             let presence = present(&a.nom);
             if !decide && octets == 0 && presence == Presence::Absente { continue; }
             t.push_str(&format!("application={}\t{}\t{}", i + 1, presence as u8, a.nom));
-            for d in &a.droits {
+            let ecrit = |t: &mut String, droits: &[Droit]| for d in droits {
                 let e = match d.decision { Decision::Demander => "demander", Decision::Permise => "permise", Decision::Refusee => "refusee" };
                 t.push_str(&format!("\t{}\t{}", e, d.fois));
-            }
+            };
+            ecrit(&mut t, &a.droits[..EN_SIGNES]);
             let editeur = a.editeur.as_ref().map_or(String::from("-"), |e| e.texte().chars().take(20).collect());
-            t.push_str(&format!("\t{}\t{}\t{}\n", octets, editeur, a.muette as u8));
+            t.push_str(&format!("\t{}\t{}\t{}", octets, editeur, a.muette as u8));
+            ecrit(&mut t, &a.droits[EN_SIGNES..]);
+            t.push('\n');
         }
         for l in self.journal.iter().rev() {
             t.push_str(&format!("journal={}\t{}\t{}\t{}\t{}\t{}\n", maintenant.saturating_sub(l.quand_ms) / 1000,

@@ -10,6 +10,7 @@
 //! * [`Document`] : UN fichier que la personne choisit elle-meme ;
 //! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire,
 //!   chiffrees avec un serveur verifie ([`Secure`]) ou nues ;
+//! * [`Service`] : attendre les appareils du reseau local, sur UN port annonce ;
 //! * [`Site`] : lire et envoyer (HTTPS), sur une session qui se garde et se reprend ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
 //!   [`Channel::vers`] mene a l'application que la personne choisit ;
@@ -69,7 +70,7 @@ pub use fenetre::{Event, Quoi, Window};
 pub use fichier::{Document, Entree, File, Folder};
 pub use groupe::{Courrier, Group, Poste};
 pub use police::{Corps, Polices};
-pub use reseau::{Network, Reponse, Secure, Stream};
+pub use reseau::{Network, Reponse, Secure, Service, Stream};
 pub use site::Site;
 pub use tache::{Suivi, Task};
 

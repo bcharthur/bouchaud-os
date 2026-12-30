@@ -35,6 +35,7 @@ const ACCES_PRIVE: u64 = 1;
 const ACCES_DOCUMENTS: u64 = 2;
 const ACCES_CLES: u64 = 3;
 const ACCES_RESEAU: u64 = 4;
+const ACCES_SERVICE: u64 = 5;
 
 // Modes de `ouvre`.
 const LECTURE: u64 = 1;
@@ -55,8 +56,8 @@ impl Porte {
 
     pub fn verifie(&self) -> Result<()> {
         match self.permission {
-            // Internet ne se prete pas : chaque application a la reponse de la personne.
-            Some(Permission::Reseau) if self.application != policy::current().application => Err(Error::AccessDenied),
+            // Le reseau ne se prete pas : chaque application a la reponse de la personne.
+            Some(Permission::Reseau | Permission::Voisinage) if self.application != policy::current().application => Err(Error::AccessDenied),
             Some(p) if self.application != 0 && !autorisations::accordee(self.application, p) => Err(Error::AccessDenied),
             _ => Ok(()),
         }
@@ -205,6 +206,13 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
             demande(Permission::Reseau, &vers, &natif::lieux(&manifeste.reseau))?;
             let porte = Porte { application: s.application, permission: Some(Permission::Reseau) };
             (Object::Reseau(super::flux::Reseau::vers(hote, port, porte)), Rights::RESEAU_DEFAULT)
+        }
+        ACCES_SERVICE => {
+            let port = manifeste.ecoute.filter(|&p| p as u64 == args[1]).ok_or_else(|| refus("natif-acces-non-annonce", args[0]))?;
+            let objet = format!("port {port}");
+            demande(Permission::Voisinage, &objet, &objet)?;
+            let porte = Porte { application: s.application, permission: Some(Permission::Voisinage) };
+            (Object::Service(super::flux::Service::sur(port, porte)?), Rights::RESEAU_DEFAULT)
         }
         _ => return Err(Error::InvalidArgument),
     };

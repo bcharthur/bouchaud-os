@@ -20,6 +20,7 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Un fichier choisi | `Document::ouvre()?`, `Document::enregistre("nom.txt")?` | un panneau ; l'application ne reçoit que ce fichier |
 | Tous les documents | `documents: oui` au manifeste, puis `Folder::documents()?` | une question, une fois |
 | Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
+| Être jointe par un appareil proche | `ecoute: 8080` au manifeste, puis `Service::ouvre(8080)?.accueille(délai)` | une question, une fois ; rien d'Internet n'y arrive |
 | Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic ; la personne peut les couper dans Permissions |
 | Envoyer un texte à une autre | `Channel::partage_texte(texte)?` | un panneau : à quelle application ? |
 | En recevoir un | `recoit: ["texte"]` au manifeste, puis `Event::Recu { de, canal, .. }` et `canal.prends_texte()?` | l'application s'ouvre avec le contenu |
@@ -39,7 +40,7 @@ Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreu
 
 ## Sur quels systèmes elle marche
 
-Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Le partage entre applications demande la 1.13. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
+Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Le partage entre applications demande la 1.13, `ecoute` la 1.14. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
 
 ```rust
 bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icone.rgba" }

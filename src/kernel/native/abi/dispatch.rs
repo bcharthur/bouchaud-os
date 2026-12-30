@@ -737,6 +737,8 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::RESEAU_CONNECTE => flux::connecte(args),
         numbers::FLUX_LIT => flux::lit(args),
         numbers::FLUX_ECRIT => flux::ecrit(args),
+        numbers::SERVICE_ACCUEILLE => flux::accueille(args),
+        numbers::SERVICE_ADRESSE => flux::adresse(args),
 
         _ => Err(Error::InvalidCall),
     }

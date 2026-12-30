@@ -545,6 +545,81 @@ impl Poignee {
     }
 }
 
+/// Le port vise, si ce segment demande une connexion (SYN seul).
+pub fn port_demande(segment: &[u8]) -> Option<u16> {
+    parse(segment).filter(|h| h.flags & (SYN | ACK | RST | FIN) == SYN).map(|h| h.dport)
+}
+
+/// BOUCHAUD_SERVICE_V1 : quelqu'un demande une connexion ; nous avons repondu et
+/// attendons sa confirmation. `net::ecoute` les tient.
+pub struct Demie { src: Ipv4Addr, sport: u16, port: u16, leur_seq: u32, accord: reception::Accord, isn: u32, envois: usize, envoi_ms: u64 }
+
+pub enum Issue { EnCours, Ouverte(TcpConn), Perdue }
+
+/// Attente apres chaque SYN-ACK.
+const PATIENCE_ACCUEIL_MS: [u64; 5] = [250, 1_000, 2_000, 4_000, 4_000];
+
+impl Demie {
+    pub fn neuve(src: Ipv4Addr, segment: &[u8]) -> Option<Demie> {
+        let h = parse(segment)?;
+        let mut d = Demie { src, sport: h.sport, port: h.dport, leur_seq: h.seq, accord: reception::accord(&segment[20..h.data_off]),
+            isn: cpu::rdtsc() as u32, envois: 0, envoi_ms: 0 };
+        d.repond();
+        Some(d)
+    }
+
+    pub fn est(&self, src: Ipv4Addr, segment: &[u8]) -> bool {
+        parse(segment).is_some_and(|h| (src, h.sport, h.seq) == (self.src, self.sport, self.leur_seq))
+    }
+    pub fn qui(&self) -> Ipv4Addr { self.src }
+
+    /// SYN-ACK. On n'y offre que ce que l'autre a propose.
+    pub fn repond(&mut self) {
+        let (mut options, mut n) = ([1u8; 12], 4);
+        options[..4].copy_from_slice(&OPTIONS_SYN[..4]);
+        if self.accord.sack { options[n..n + 4].copy_from_slice(&OPTIONS_SYN[4..8]); n += 4; }
+        if self.accord.echelle { options[n..n + 4].copy_from_slice(&OPTIONS_SYN[8..]); n += 4; }
+        let mut seg = [0u8; 64];
+        let l = build_options(&mut seg, &self.src, self.port, self.sport, self.isn, self.leur_seq.wrapping_add(1), SYN | ACK, WINDOW, &options[..n], &[]);
+        self.envoi_ms = crate::kernel::timer::monotonic_ms();
+        self.envois += 1;
+        net::send_ip_immediat(self.src, 6, &seg[..l]);
+    }
+
+    pub fn avance(&mut self) -> Issue {
+        let mut rb = [0u8; 2048];
+        let mut autres: Vec<Vec<u8>> = Vec::new();
+        let mut issue = Issue::EnCours;
+        while let Some((_, n)) = net::poll_ip(6, Some(self.src), &mut rb) {
+            let Some(h) = parse(&rb[..n]) else { continue };
+            let notre = (h.sport, h.dport) == (self.sport, self.port);
+            if notre && h.flags & RST != 0 { issue = Issue::Perdue; break; }
+            // Rendu a la file meme quand il nous confirme : il porte peut-etre
+            // deja des octets, que la connexion lira.
+            autres.push(rb[..n].to_vec());
+            if notre && h.flags & (SYN | ACK) == ACK && h.ack == self.isn.wrapping_add(1) {
+                let seq = h.ack;
+                issue = Issue::Ouverte(TcpConn {
+                    dst: self.src, sport: self.port, dport: self.sport, seq,
+                    reception: Reception::neuve(self.leur_seq.wrapping_add(1), self.accord),
+                    peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
+                    emission: Emission::neuve(seq), abandonnee: false,
+                });
+                break;
+            }
+        }
+        for segment in autres { net::depose_en_attente(6, self.src, &segment); }
+        if matches!(issue, Issue::EnCours) {
+            let attendu = crate::kernel::timer::monotonic_ms().saturating_sub(self.envoi_ms);
+            if attendu >= PATIENCE_ACCUEIL_MS[self.envois.min(PATIENCE_ACCUEIL_MS.len()) - 1] {
+                if self.envois >= PATIENCE_ACCUEIL_MS.len() { return Issue::Perdue; }
+                self.repond();
+            }
+        }
+        issue
+    }
+}
+
 /// Connexion TCP avec etat (necessaire pour TLS : plusieurs envois/receptions).
 pub struct TcpConn {
     dst: Ipv4Addr,
@@ -749,7 +824,8 @@ impl TcpConn {
                 break;
             };
             let Some(h) = parse(&rb[..n]) else { continue };
-            if h.dport != self.sport {
+            // Les deux ports : un service a plusieurs clients sur le sien.
+            if (h.dport, h.sport) != (self.sport, self.dport) {
                 differes.push(rb[..n].to_vec());
                 continue;
             }

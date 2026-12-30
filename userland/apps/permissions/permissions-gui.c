@@ -28,14 +28,15 @@
 #include "client_gui.h"
 
 #define ACTION_PERMISSION 13u
-#define N_PERM 4
+#define N_PERM 5
+#define VOISINAGE (N_PERM - 1) /* applications natives seulement ; en fin de ligne du releve */
 /* Zones d'une ligne qui ne sont pas des permissions. */
 enum { SES_AVIS = N_PERM, SES_DONNEES, ELLE_MEME };
 #define N_COL (N_PERM + 1) /* les permissions, puis les avis */
 #define G 360 /* la part gauche d'une ligne : nom, etat, boutons */
 
-static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphique" };
-static const char *const titres[N_COL] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D", "Avis" };
+static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphique", "voisinage" };
+static const char *const titres[N_COL] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D", "Réseau local", "Avis" };
 
 enum etat { DEMANDER, PERMISE, REFUSEE };
 struct appli { unsigned numero; int installee, native, muette; char nom[72], editeur[24]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
@@ -59,6 +60,13 @@ static char *champ(char **s)
 }
 #define COPIE(dest, s) snprintf(dest, sizeof dest, "%s", s)
 
+static void droit(struct appli *a, int p, char **l)
+{
+    char *e = champ(l);
+    a->etat[p] = !strcmp(e, "permise") ? PERMISE : !strcmp(e, "refusee") ? REFUSEE : DEMANDER;
+    a->fois[p] = strtoull(champ(l), 0, 10);
+}
+
 static void releve(void)
 {
     static char t[131072];
@@ -75,14 +83,11 @@ static void releve(void)
         if (!strncmp(l, "application=", 12) && n_applis < 128) {
             struct appli *a = &applis[n_applis++]; l += 12;
             a->numero = (unsigned)strtoul(champ(&l), 0, 10); a->installee = atoi(champ(&l)); COPIE(a->nom, champ(&l)); a->native = sans_suffixe(a->nom);
-            for (int p = 0; p < N_PERM; p++) {
-                char *e = champ(&l);
-                a->etat[p] = !strcmp(e, "permise") ? PERMISE : !strcmp(e, "refusee") ? REFUSEE : DEMANDER;
-                a->fois[p] = strtoull(champ(&l), 0, 10);
-            }
+            for (int p = 0; p < VOISINAGE; p++) droit(a, p, &l);
             a->octets = strtoull(champ(&l), 0, 10);
             COPIE(a->editeur, champ(&l));
             a->muette = atoi(champ(&l));
+            droit(a, VOISINAGE, &l);
         } else if (!strncmp(l, "journal=", 8) && n_lignes < 200) {
             struct ligne *j = &lignes[n_lignes]; l += 8;
             j->age = strtoull(champ(&l), 0, 10);
@@ -215,6 +220,7 @@ static int dessine_applis(int y, int W)
         if (a->installee == 2) bouton_sur(x + 262, y + 27, 92, a, i, ELLE_MEME, "Désinstaller");
         cg_texte(&cg_p12, x + 14, y + 30, s, permises ? AT_ENCRE : AT_DOUCE, 0, x + 174);
         for (int p = 0; p < N_PERM; p++) {
+            if (p == VOISINAGE && !a->native) continue;
             int cx = x + G + col * p + col / 2;
             interrupteur(cx, y + 9, a->etat[p]);
             const char *e = a->etat[p] == PERMISE ? (a->fois[p] ? "utilisé" : "permis") : a->etat[p] == REFUSEE ? "refusé" : "demandera";
@@ -244,7 +250,7 @@ static void il_y_a(char *s, size_t n, unsigned long long a)
 
 static int dessine_journal(int y, int W, int H)
 {
-    static const char *const objets[N_PERM] = { "à Internet", "à vos fichiers", "à vos clés USB", "à la carte graphique" };
+    static const char *const objets[N_PERM] = { "à Internet", "à vos fichiers", "à vos clés USB", "à la carte graphique", "à votre réseau local" };
     const struct at_toile *t = cg_toile();
     int x = 16;
     if (!n_lignes) { cg_texte(&cg_p14, x, y + 8, "Rien à signaler depuis le démarrage.", AT_ENCRE, 1, W); return y + 40; }
