@@ -7643,6 +7643,24 @@ fn nom_vitesse(vitesse: u8) -> &'static str {
     }
 }
 
+/// L'allumage a la demande, dans sa propre tache : il construit un `Controller`
+/// (27 Kio) sur la pile, et celle du bureau, d'ou le Terminal lance `lsusb`, n'a
+/// pas cette place.
+fn allume_a_part() {
+    static FAIT: AtomicBool = AtomicBool::new(false);
+    fn fil() -> ! {
+        let _ = bring_up();
+        FAIT.store(true, Ordering::Release);
+        crate::kernel::task::exit_current(0)
+    }
+    FAIT.store(false, Ordering::Release);
+    if !crate::kernel::task::spawn_noyau(fil, "usb-allumage") {
+        crate::println!("lsusb: allumage USB impossible, plus de tache libre");
+        return;
+    }
+    while !FAIT.load(Ordering::Acquire) { crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(5)); }
+}
+
 /// L'arbre USB, tel qu'il a ete enumere.
 ///
 /// # Pourquoi cette commande existe
@@ -7658,7 +7676,7 @@ fn nom_vitesse(vitesse: u8) -> &'static str {
 /// la commande le parcourt maintenant.
 pub fn lsusb(attente_ms: u64) {
     if !ACTIVE.load(Ordering::Acquire) && CONTROLLERS.load(Ordering::Acquire) == 0 {
-        let _ = bring_up();
+        allume_a_part();
     }
     // ATTENDRE QU'UN PERIPHERIQUE ARRIVE.
     //
