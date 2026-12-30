@@ -16,6 +16,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # banc_api_native.py reconstruit Carnet 1.0 depuis son commit.
+          fetch-depth: 0
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -147,6 +150,7 @@ jobs:
       # ouvert. Le meme source sans manifeste sert de temoin.
       - name: Bureau noyau -- application native (TCG)
         run: |
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages 'cryptography==46.0.3'
           python3 tools/ci/banc_api_native.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
