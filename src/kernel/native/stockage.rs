@@ -55,6 +55,8 @@ impl Porte {
 
     pub fn verifie(&self) -> Result<()> {
         match self.permission {
+            // Internet ne se prete pas : chaque application a la reponse de la personne.
+            Some(Permission::Reseau) if self.application != policy::current().application => Err(Error::AccessDenied),
             Some(p) if self.application != 0 && !autorisations::accordee(self.application, p) => Err(Error::AccessDenied),
             _ => Ok(()),
         }

@@ -62,6 +62,8 @@ pub fn champ(c: Cadre) -> Cadre { Cadre { x: c.x + MARGE, y: c.y + TETE, w: c.w 
 
 pub struct Choix {
     pub enregistre: bool,
+    /// On choisit une application, pas un fichier : ni dossiers, ni lieux.
+    pub applications: bool,
     /// Ou se trouve chacun des `LIEUX` : les dossiers de CETTE personne, ceux
     /// que Fichiers lui montre.
     pub racines: [String; 4],
@@ -93,9 +95,18 @@ pub fn nom_donne(texte: &str) -> Option<&str> {
 impl Choix {
     pub fn neuf(enregistre: bool, propose: &str, racines: [String; 4]) -> Choix {
         Choix {
-            enregistre, racines, lieu: 0, sous: Vec::new(), elements: Vec::new(), present: false, choisi: None, defil: 0,
+            enregistre, applications: false, racines, lieu: 0, sous: Vec::new(), elements: Vec::new(), present: false, choisi: None, defil: 0,
             saisie: Saisie::neuve(propose), survol: None, pris: None, dernier: None, touche: false,
         }
+    }
+
+    /// Choisir l'une de ces applications (BOUCHAUD_PARTAGE_V1).
+    pub fn parmi(noms: impl Iterator<Item = String>) -> Choix {
+        let mut c = Choix { applications: true, ..Choix::neuf(false, "", Default::default()) };
+        c.montre(Some(noms.map(|nom| Element { nom, dossier: false, taille: 0 }).collect()));
+        // Une seule : la designer n'apprend rien. L'accord reste le bouton.
+        if c.elements.len() == 1 { c.choisi = Some(0); }
+        c
     }
 
     pub fn racine(&self) -> &String { &self.racines[self.lieu] }
@@ -138,7 +149,7 @@ impl Choix {
     }
     /// La ligne du dossier montre ; cliquer remonte.
     pub fn tete(&self, c: Cadre) -> Cadre {
-        let x = c.x + MARGE + LIEU_L;
+        let x = c.x + MARGE + if self.applications { -10 } else { LIEU_L };
         Cadre { x, y: self.haut(c), w: c.x + c.w - MARGE - x, h: 30 }
     }
     pub fn rang(&self, c: Cadre, i: usize) -> Cadre {
@@ -153,7 +164,7 @@ impl Choix {
         if !c.contient(x, y) { return None; }
         if valider(c).contient(x, y) { return Some(Cible::Valider); }
         if annuler(c).contient(x, y) { return Some(Cible::Annuler); }
-        if let Some(i) = (0..LIEUX.len()).find(|&i| self.boite_lieu(c, i).contient(x, y)) { return Some(Cible::Lieu(i)); }
+        if let Some(i) = (0..if self.applications { 0 } else { LIEUX.len() }).find(|&i| self.boite_lieu(c, i).contient(x, y)) { return Some(Cible::Lieu(i)); }
         if !self.sous.is_empty() && self.tete(c).contient(x, y) { return Some(Cible::Remonter); }
         Some((0..self.visibles(c)).find(|&i| self.rang(c, i).contient(x, y)).map(|i| i + self.defil)
             .filter(|&n| n < self.elements.len()).map_or(Cible::Fond, Cible::Ligne))
@@ -206,9 +217,10 @@ impl Choix {
     /// `mots` : Ctrl est tenu.
     pub fn touche(&mut self, c: Cadre, touche: Touche, mots: bool, age_ms: u64) -> Effet {
         if age_ms < GARDE_MS { return Effet::Rien; }
-        // Entree, tapee pour la fenetre d'avant, ne doit remplacer aucun fichier.
+        // Entree, tapee pour la fenetre d'avant, ne doit ni remplacer un fichier
+        // ni envoyer quoi que ce soit.
         let deja = core::mem::replace(&mut self.touche, true);
-        if touche == Touche::Entree && !deja && self.remplacera() { return Effet::Rien; }
+        if touche == Touche::Entree && !deja && (self.remplacera() || self.applications) { return Effet::Rien; }
         match touche {
             Touche::Echap => Effet::Annuler,
             Touche::Entree => match self.choisi {

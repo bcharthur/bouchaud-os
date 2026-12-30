@@ -319,6 +319,7 @@ enum Genre : uint16_t {
     EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
     OuvreOnglet = 0x10A,
     EtatBureau = 0x10B,
+    Partage = 0x10C,
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

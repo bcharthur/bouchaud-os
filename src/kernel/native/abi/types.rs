@@ -16,7 +16,9 @@ pub const ABI_MAJOR: u16 = 1;
 /// 1.10 (BOUCHAUD_API_NATIVE_V1) : manifeste d'application, objets Dossier,
 /// Fichier, Reseau et Flux, erreurs AlreadyExists et NotEmpty, additif.
 /// 1.12 (BOUCHAUD_AVIS_V1) : le bureau recoit `Genre::Previent`, additif.
-pub const ABI_MINOR: u16 = 12;
+/// 1.13 (BOUCHAUD_PARTAGE_V1) : un canal vers l'application que la personne
+/// choisit, champ `recoit` du manifeste, message `Genre::Partage`, additif.
+pub const ABI_MINOR: u16 = 13;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the

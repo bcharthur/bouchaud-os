@@ -155,6 +155,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
 
+      # BOUCHAUD_PARTAGE_V1 : deux applications se parlent, la personne ayant choisi.
+      - name: Bureau noyau -- partager entre applications (TCG)
+        run: |
+          python3 tools/ci/banc_partage.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/partage
+
       # BOUCHAUD_INSTALLATION_V1 : un double-clic installe ou met a jour, un
       # autre editeur est refuse, « Annuler » n'installe rien.
       - name: Bureau noyau -- installer une application (TCG)

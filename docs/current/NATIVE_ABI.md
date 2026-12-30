@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.12 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.13 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -26,8 +26,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.10 | manifeste d'application (§9), objets **Dossier** (10), **Fichier** (11), **Reseau** (12), **Flux** (13), appels 0xB0–0xB9 et 0xC0–0xC2, erreurs `AlreadyExists` (16) et `NotEmpty` (17) |
 | 1.11 | `acces_choisit` (0xBA) : un fichier choisi par la personne ; erreur `Cancelled` (18) |
 | 1.12 | message `Previent` au bureau (§9, avis) ; aucun appel nouveau |
+| 1.13 | `canal_choisit` (0xBB), champ `recoit` du manifeste, message `Partage` du bureau (§9, partage) |
 
-La version 1.12 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.13 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -75,6 +76,7 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0xB5–0xB6 | `fichier_lit/ecrit(fichier, position, tampon, taille)` | READ / WRITE | ≤ 1 Mio par appel |
 | 0xB7–0xB9 | `fichier_taille/retaille/durable(fichier)` | INSPECT / WRITE / WRITE | |
 | 0xBA | `acces_choisit(genre, nom, len, sortie, cap ≥ 256)` | manifeste + geste de la personne | genre : 1 lire, 2 modifier, 3 enregistrer ; rend un Dossier qui ne connaît **qu'un nom**, écrit dans `sortie` ; `Cancelled` : elle a renoncé ; `WouldBlock` : sa fenêtre n'est pas devant |
+| 0xBB | `canal_choisit(genre, len, sortie, cap ≥ 256)` | manifeste + geste de la personne | rend un Channel vers l'application choisie, dont le nom va dans `sortie` ; mêmes refus que 0xBA |
 | 0xC0 | `reseau_connecte(reseau)` | READ+WRITE | nom résolu par le noyau ; la machine elle-même est refusée |
 | 0xC1–0xC2 | `flux_lit/ecrit(flux, tampon, taille, delai_ns)` | READ / WRITE | lire 0 : l'autre a fini ; connexion perdue : `PeerClosed` |
 
@@ -163,6 +165,17 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Ses données sont à la personne.** Permissions dit ce que chaque application a rangé dans son dossier privé, même désinstallée, et le supprime après confirmation ; ouverte, l'application est d'abord à fermer. C'est une suppression, pas un effacement des cellules du disque.
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
+
+### Partager entre applications (BOUCHAUD_PARTAGE_V1)
+
+Une application ne peut ni en nommer une autre, ni la lancer, ni savoir qu'elle existe. Elle propose un **genre** de contenu ; le bureau montre celles dont le manifeste l'annonce (`recoit: ["texte"]`) ; la personne choisit, et ce geste est l'accord. L'autre s'ouvre ou revient devant, et chacune tient un bout du même canal.
+
+- Envoyer : `Channel::partage_texte(t)`, ou `Channel::vers(genre)` pour un autre contenu. Recevoir : `Event::Recu { genre, de, canal }`, puis `canal.prends_texte()`.
+- `de` est le nom que le **système** connaît, pas celui que l'émetteur se donne.
+- Prêter un fichier sans le copier : `envoie_avec`, avec `READ | INSPECT`. Celui qui reçoit ne peut ni l'écrire ni élargir ce droit ; retirer la permission de l'émetteur coupe aussi ce qu'il a prêté.
+- **Internet ne se prête pas** : une poignée Reseau ou Flux passée à une autre application y est refusée. Chacune a la réponse de la personne, la sienne.
+- Le canal dure tant que les deux le gardent. Si l'autre ne s'ouvre pas, se ferme ou se tait, l'émetteur reçoit `Ferme` ou `Delai`, jamais une attente sans fin.
+- Genres : `[a-z0-9-]`, 24 lettres, 8 par application. Convention : « texte » est un message UTF-8, auquel on répond par un message quand il est pris.
 
 ### Ce que cela change par rapport à POSIX
 

@@ -107,6 +107,15 @@ pub fn native(nom: &str) -> Option<String> {
     fichiers_natifs().into_iter().map(|(_, c)| c).find(|c| sans_accent(nom_natif(c)) == voulu)
 }
 
+/// Les applications installees qui savent recevoir ce genre de contenu, sauf
+/// celle qui le propose : (nom, chemin).
+pub fn receveurs(genre: &str, sauf: &str) -> Vec<(String, String)> {
+    use crate::kernel::native::abi::types::{ABI_MAJOR, ABI_MINOR};
+    fichiers_natifs().into_iter().filter(|(n, c)| nom_natif(c) != sauf
+        && matches!(crate::kernel::exec::manifeste(*n), Ok(Some(m)) if m.servie_par((ABI_MAJOR, ABI_MINOR)) && m.recoit.iter().any(|r| r == genre)))
+        .map(|(_, c)| (String::from(nom_natif(&c)), c)).collect()
+}
+
 /// Leurs noms, pour qui en cherche une.
 pub fn noms_natifs() -> Vec<String> { fichiers_natifs().iter().map(|(_, c)| String::from(nom_natif(c))).collect() }
 
