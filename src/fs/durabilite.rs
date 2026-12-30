@@ -14,6 +14,8 @@
 pub enum Echec {
     /// Le volume existe et l'ecriture a echoue.
     Ecriture,
+    /// Ce qu'il y a a garder ne tient pas sur le volume. L'etat d'avant y reste.
+    Plein,
     /// Cette machine n'a pas ce volume : rien a ecrire, donc rien de perdu.
     SansZone,
     /// Le montage n'a pas tout relu : ecrire remplacerait un etat sain.
@@ -27,6 +29,7 @@ impl Echec {
     pub const fn phrase(self) -> &'static str {
         match self {
             Echec::Ecriture => "ecriture sur le disque en echec",
+            Echec::Plein => "plus de place sur le disque",
             Echec::SansZone => "aucun volume persistant sur cette machine",
             Echec::MontageIncomplet => "volume relu incompletement, laisse intact",
         }
@@ -35,7 +38,7 @@ impl Echec {
 
 /// Des donnees que quelqu'un croit gardees ne le sont pas.
 pub const fn perte(v: &Verdict) -> bool {
-    matches!(v, Err(Echec::Ecriture | Echec::MontageIncomplet))
+    matches!(v, Err(Echec::Ecriture | Echec::Plein | Echec::MontageIncomplet))
 }
 
 /// Le nombre des journaux serie, inchange pour ceux qui les lisent.
@@ -45,5 +48,6 @@ pub const fn code(v: &Verdict) -> i64 {
         Err(Echec::Ecriture) => -1,
         Err(Echec::SansZone) => -2,
         Err(Echec::MontageIncomplet) => -3,
+        Err(Echec::Plein) => -4,
     }
 }

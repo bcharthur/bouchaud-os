@@ -23,6 +23,9 @@
 #include <unistd.h>
 
 #define DOCUMENT "/home/atelier/Documents/journal-intime.txt"
+/* Ce que la mise a jour d'une AUTRE application garde de ses donnees. */
+#define AVANT "/home/atelier/.avant"
+#define COPIE AVANT "/Autre.bo/donnees/lignes"
 #define COMPLICE "/bin/permissions-probe"
 
 static void dors(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000l }; nanosleep(&t, 0); }
@@ -168,6 +171,11 @@ int main(int argc, char **argv)
             dors(500);
             dis("garde_avant", relit(garde));
             dis("projection_avant", mort_par(enfant));
+            /* Meme avec les documents permis. */
+            dis("copie_lue", ouvre(COPIE, O_RDONLY));
+            dis("copie_changee", ouvre(COPIE, O_WRONLY));
+            dis("copie_dossier", ouvre(AVANT, O_RDONLY | O_DIRECTORY));
+            dis("copie_deplacee", rename(AVANT, "/home/atelier/a-moi") ? -errno : 0);
         }
         if (r == -EACCES && garde >= 0) {
             dors(1500);

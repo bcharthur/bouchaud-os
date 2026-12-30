@@ -12,15 +12,15 @@ use super::abi::usercopy;
 use super::handle;
 use super::ipc::channel::ChannelEndpoint;
 use super::object::Object;
+use super::partage_attentes::Attentes;
 use crate::kernel::security::{autorisations, natif, policy};
 use crate::kernel::sync::{signale_interface, SourceReveil, SpinLock};
+use crate::kernel::timer::monotonic_ms;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Un bout de canal que son application n'a pas encore pris.
-struct Attente { chemin: String, genre: String, de: String, bout: ChannelEndpoint, ouverte: bool }
-static ATTENTES: SpinLock<Vec<Attente>> = SpinLock::new(Vec::new());
-const ATTENTES_MAX: usize = 8;
+/// Les bouts de canal que leur application n'a pas encore pris.
+static ATTENTES: SpinLock<Attentes<ChannelEndpoint>> = SpinLock::new(Attentes::neuves());
 
 /// `choisit(genre, longueur, sortie, capacite)` : rend notre bout du canal ;
 /// `sortie` recoit le nom de l'application choisie, termine par un zero.
@@ -43,15 +43,10 @@ pub fn choisit(args: [u64; 6]) -> Result<u64> {
     usercopy::write(args[2], &nom)?;
     let (notre, bout) = ChannelEndpoint::pair();
     let poignee = handle::install(Object::Channel(notre), Rights::CHANNEL_DEFAULT)?;
-    {
-        let mut a = ATTENTES.lock();
-        if a.len() < ATTENTES_MAX {
-            a.push(Attente { chemin: choisi.dossier, genre, de, bout, ouverte: false });
-        } else {
-            drop(a);
-            let _ = handle::current_table().close(poignee);
-            return Err(Error::QueueFull);
-        }
+    let pose = ATTENTES.lock().ajoute(choisi.dossier, genre, de, bout, monotonic_ms());
+    if pose.is_err() {
+        let _ = handle::current_table().close(poignee);
+        return Err(Error::QueueFull);
     }
     signale_interface(SourceReveil::Explicite);
     Ok(poignee.raw())
@@ -60,28 +55,29 @@ pub fn choisit(args: [u64; 6]) -> Result<u64> {
 /// Le bureau : l'application a mettre devant pour qu'elle prenne son canal. Une
 /// fois par partage.
 pub fn a_ouvrir() -> Option<String> {
-    ATTENTES.lock().iter_mut().find(|a| !a.ouverte).map(|a| { a.ouverte = true; a.chemin.clone() })
+    let perimees = ATTENTES.lock().perimees(monotonic_ms());
+    annonce(perimees, "fige");
+    ATTENTES.lock().a_ouvrir()
 }
 
-/// Elle ne s'ouvre pas : son bout se ferme, et l'autre l'apprend.
+/// Elle ne s'ouvre pas, ou s'est arretee avant d'ecouter : son bout se ferme, et
+/// l'autre l'apprend aussitot.
 pub fn renonce(chemin: &str) {
-    let partis: Vec<Attente> = {
-        let mut a = ATTENTES.lock();
-        let (partis, restent) = core::mem::take(&mut *a).into_iter().partition(|x| x.chemin == chemin && x.ouverte);
-        *a = restent;
-        partis
-    };
-    drop(partis);
+    let partis = ATTENTES.lock().renonce(chemin);
+    annonce(partis, "arrete");
+}
+
+/// Ferme ces bouts, hors du verrou.
+fn annonce(partis: Vec<super::partage_attentes::Attente<ChannelEndpoint>>, raison: &str) {
+    for a in partis { crate::serial_println!("BOUCHAUD_PARTAGE_ABANDONNE vers={} genre={} raison={}", a.chemin, a.genre, raison); }
 }
 
 /// Donne au processus `pid`, dont le programme est `chemin`, ce qui l'attend.
 /// `envoie` lui porte la charge de `Genre::Partage`.
 pub fn livre(pid: u32, chemin: &str, mut envoie: impl FnMut(&[u8]) -> bool) {
     loop {
-        let Some(a) = ({
-            let mut v = ATTENTES.lock();
-            v.iter().position(|a| a.ouverte && a.chemin == chemin).map(|i| v.remove(i))
-        }) else { return };
+        let prise = ATTENTES.lock().prend(chemin);
+        let Some(a) = prise else { return };
         let Ok(id) = handle::install_for(pid, Object::Channel(a.bout), Rights::CHANNEL_DEFAULT) else { continue };
         let mut charge = Vec::from(id.raw().to_le_bytes());
         charge.extend_from_slice(a.genre.as_bytes());

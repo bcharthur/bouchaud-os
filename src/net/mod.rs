@@ -1880,9 +1880,14 @@ pub fn verifie_la_reception() {
 
 pub(crate) fn draine_anneau() -> usize {
     DRAIN_TENTATIVES.fetch_add(1, OrdreCompteur::Relaxed);
-    let _garde = VERROU_RECEPTION.lock();
-    DRAIN_ENTREES.fetch_add(1, OrdreCompteur::Relaxed);
-    draine_verrouille()
+    let traitees = {
+        let _garde = VERROU_RECEPTION.lock();
+        DRAIN_ENTREES.fetch_add(1, OrdreCompteur::Relaxed);
+        draine_verrouille()
+    };
+    // Emettre sous le verrou de reception l'inverserait avec celui de la carte.
+    tcp::repond_aux_orphelins();
+    traitees
 }
 
 static DRAIN_TENTATIVES: AtomicU64 = AtomicU64::new(0);
@@ -2090,7 +2095,10 @@ fn route_ipv4(trame: &[u8]) {
             None => {}
         }
     }
-    if iph.proto == ipv4::PROTO_TCP && ecoute::demande(iph.src, iph.dst, charge) { return; }
+    if iph.proto == ipv4::PROTO_TCP {
+        if iph.dst == our_ip() && tcp::orphelin(iph.src, charge) { return; }
+        if ecoute::demande(iph.src, iph.dst, charge) { return; }
+    }
     depose_en_attente_verrouille(iph.proto, iph.src, charge);
 }
 

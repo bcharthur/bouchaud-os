@@ -105,14 +105,14 @@ font:17px system-ui,sans-serif;background:#1a1218;color:#f4eef2}h1{margin:0;font
 .b{display:block;width:100%;max-width:360px;padding:18px;border:0;border-radius:16px;background:#c455d4;color:#1a1218;font-weight:600;font-size:17px;text-align:center;text-decoration:none;cursor:pointer;overflow-wrap:anywhere}
 .b small{display:block;font-weight:400;margin-top:4px}label.b{background:#3a2f38;color:#f4eef2}input{position:absolute;opacity:0;width:1px;height:1px}input:focus+span{text-decoration:underline}
 progress{width:100%;max-width:360px;height:8px;accent-color:#c455d4}</style>
-<h1>Relais</h1><p>Entre ce téléphone et votre ordinateur, sur votre réseau. Rien ne passe par Internet.</p>@PRENDRE
+<h1>Relais</h1><p>Entre ce téléphone et votre ordinateur, sur votre réseau. Rien ne passe par Internet, mais rien n'est chiffré : évitez les Wi-Fi publics.</p>@PRENDRE
 <label class=b><input type=file id=f multiple><span>Donner des fichiers à l'ordinateur</span></label><progress id=p max=1 value=0 hidden></progress><p id=m role=status></p>
 <script>
 const f=document.getElementById('f'),p=document.getElementById('p'),m=document.getElementById('m');
 function donne(x){return new Promise((ok,non)=>{const r=new XMLHttpRequest;r.open('POST','/@CODE/donner?nom='+encodeURIComponent(x.name));
-r.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded/e.total};r.onload=()=>r.status==200?ok():non();r.onerror=non;r.send(x)})}
+r.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded/e.total};r.onload=()=>r.status==200?ok():non(r.responseText);r.onerror=non;r.send(x)})}
 f.onchange=async()=>{p.hidden=false;let n=0,t=[...f.files];try{for(const x of t){m.textContent='Envoi de '+x.name;p.value=0;await donne(x);n++}
-m.textContent=n>1?n+' fichiers arrivés.':'Fichier arrivé.'}catch(e){m.textContent="L'envoi s'est interrompu. Relais est-il encore ouvert sur l'ordinateur ?"}p.hidden=true;f.value=''}
+m.textContent=n>1?n+' fichiers arrivés.':'Fichier arrivé.'}catch(e){m.textContent="L'envoi s'est interrompu"+(typeof e=='string'?' : '+e+'.':". L'ordinateur dit peut-être pourquoi.")}p.hidden=true;f.value=''}
 </script></html>"##;
 
 #[cfg(test)]
