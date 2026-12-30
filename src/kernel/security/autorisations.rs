@@ -397,6 +397,7 @@ fn retire(application: u16, entiere: bool) -> bool {
         }
     }
     crate::kernel::partage::balaie();
+    crate::kernel::incidents::oublie(&montre);
     if entiere {
         REGISTRE.lock().desinstalle(&nom);
         super::retrait::coupe_tout(application);

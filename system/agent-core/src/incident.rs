@@ -71,6 +71,9 @@ impl Registre {
         self.0.iter().rev().filter(move |i| (0..JOUR_S).contains(&(maintenant_s - i.quand_s)))
     }
 
+    /// Les donnees de cette application s'en vont : ses lignes aussi.
+    pub fn oublie(&mut self, application: &str) { self.0.retain(|i| i.application != application); }
+
     /// Une ligne par incident.
     pub fn exporte(&self) -> String {
         self.0.iter().map(|i| format!("{}\t{}\t{}\t{}\t{}\n", i.quand_s, i.duree_s, champ(&i.application), champ(&i.cause), champ(&i.trace))).collect()

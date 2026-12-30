@@ -64,19 +64,29 @@ fn charge() {
     if !CHARGE.swap(true, AcqRel) { REGISTRE.lock().importe(&texte); }
 }
 
+/// La personne supprime les donnees de cette application. L'appelant synchronise.
+pub fn oublie(application: &str) {
+    charge();
+    REGISTRE.lock().oublie(application);
+    let _ = range();
+}
+
 fn enregistre() -> Result<(), &'static str> {
+    range()?;
+    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
+}
+
+fn range() -> Result<(), &'static str> {
     // Sans avoir lu l'ancien, on ne l'ecrase pas.
     charge();
     if !CHARGE.load(Acquire) { return Err("zone persistante absente"); }
     let texte = REGISTRE.lock().exporte();
-    {
-        let mut fs = crate::fs::ramfs::fs();
-        let dossier = fs.resolve("/persist", 0).and_then(|r| fs.find_child(r, DOSSIER)).ok_or("zone persistante absente")?;
-        let fichier = fs.touch_at(dossier, FICHIER)?;
-        (fs.nodes[fichier].uid, fs.nodes[fichier].gid, fs.nodes[fichier].mode) = (0, 0, 0o600);
-        fs.write_node(fichier, &texte);
-    }
-    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
+    let mut fs = crate::fs::ramfs::fs();
+    let dossier = fs.resolve("/persist", 0).and_then(|r| fs.find_child(r, DOSSIER)).ok_or("zone persistante absente")?;
+    let fichier = fs.touch_at(dossier, FICHIER)?;
+    (fs.nodes[fichier].uid, fs.nodes[fichier].gid, fs.nodes[fichier].mode) = (0, 0, 0o600);
+    fs.write_node(fichier, &texte);
+    Ok(())
 }
 
 fn fil_enregistre() -> ! {

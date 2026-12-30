@@ -35,6 +35,8 @@ fn le_registre_compte_se_garde_et_se_borne() {
     let t = relu.raconte(95_000 + 7_200);
     assert!(t.find("Neuf, il y a 2 heures").unwrap() < t.find("Météo").unwrap(), "{t}");
     assert!(t.contains("ouverte depuis 1 minute.") && t.contains("| un\n    | deux fin"), "{t}");
+    relu.oublie("Neuf");
+    assert!(!relu.exporte().contains("Neuf") && relu.exporte().contains("Carnet"));
     for i in 0..99 { relu.ajoute(arrive("Boucle", 100_000 + i)); }
     assert_eq!(relu.exporte().lines().count(), 30);
 }
