@@ -50,9 +50,12 @@ class Banc(banc_permissions.Banc):
             (personnel / nom).chmod(0o644)
         # « Telechargements » est un lien sur une machine installee : le suivre.
         (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
-        (personnel / "Outil (1).bo").symlink_to("/tmp/un.bo")
+        # L'archive de demarrage ignore les liens : un programme le pose.
+        source = self.sortie / "lie.c"
+        source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=1\ndesktop\n")
+        (scen / "autorun").write_text("/bin/lie\nexport BO_ATELIER_OUVRE=1\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
