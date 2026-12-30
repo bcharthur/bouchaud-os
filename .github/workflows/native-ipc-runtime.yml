@@ -210,6 +210,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/relais
 
+      # BOUCHAUD_SON_NATIF_V1 : ce que la carte joue vraiment, enregistre et ecoute.
+      - name: Bureau noyau -- son des applications natives, carte HDA (TCG)
+        run: |
+          python3 tools/ci/banc_son.py --carte-son hda \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/son
+
       # BOUCHAUD_INCIDENT_V1 : une application tombe, le systeme l'explique.
       - name: Bureau noyau -- application arretee toute seule (TCG)
         run: |

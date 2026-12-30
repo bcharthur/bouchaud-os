@@ -739,6 +739,8 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::FLUX_ECRIT => flux::ecrit(args),
         numbers::SERVICE_ACCUEILLE => flux::accueille(args),
         numbers::SERVICE_ADRESSE => flux::adresse(args),
+        numbers::SON_JOUE => crate::kernel::native::son::joue(args),
+        numbers::SON_RESTE => crate::kernel::native::son::reste(args),
 
         _ => Err(Error::InvalidCall),
     }

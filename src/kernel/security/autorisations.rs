@@ -396,6 +396,11 @@ pub fn muette(image: &str) -> bool {
     REGISTRE.lock().muette(application)
 }
 
+pub fn muette_application(application: u16) -> bool {
+    charge();
+    REGISTRE.lock().muette(application)
+}
+
 // --- Les donnees d'une application -------------------------------------------------
 
 /// Dans `action`, a la place d'une permission : ce que l'application a range chez elle.

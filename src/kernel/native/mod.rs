@@ -24,6 +24,7 @@ pub mod memory;
 pub mod network;
 pub mod object;
 pub mod partage;
+pub mod son;
 pub mod process;
 pub mod scheduler;
 pub mod shm;

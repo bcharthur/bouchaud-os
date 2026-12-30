@@ -36,7 +36,7 @@ enum { SES_AVIS = N_PERM, SES_DONNEES, ELLE_MEME };
 #define G 360 /* la part gauche d'une ligne : nom, etat, boutons */
 
 static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphique", "voisinage" };
-static const char *const titres[N_COL] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D", "Réseau local", "Avis" };
+static const char *const titres[N_COL] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D", "Réseau local", "Avis et son" };
 
 enum etat { DEMANDER, PERMISE, REFUSEE };
 struct appli { unsigned numero; int installee, native, muette; char nom[72], editeur[24]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };

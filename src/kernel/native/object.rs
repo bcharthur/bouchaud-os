@@ -5,6 +5,7 @@ use super::flux::{Flux, Reseau, Service};
 use super::ipc::ChannelEndpoint;
 use super::process::ProcessRef;
 use super::shm::SharedRegion;
+use super::son::Son;
 use super::stockage::{Dossier, Fichier};
 use super::waitset::WaitSet;
 
@@ -28,6 +29,8 @@ pub enum Object {
     Reseau(Reseau),
     Flux(Flux),
     Service(Service),
+    /// Une voix dans ce que la carte joue (`son.rs`).
+    Son(Son),
     Legacy(ObjectKind),
 }
 
@@ -48,6 +51,7 @@ impl Object {
             Self::Reseau(_) => ObjectKind::Reseau,
             Self::Flux(_) => ObjectKind::Flux,
             Self::Service(_) => ObjectKind::Service,
+            Self::Son(_) => ObjectKind::Son,
             Self::Legacy(kind) => *kind,
         }
     }
@@ -65,7 +69,7 @@ impl Object {
             Self::Fenetre(fenetre) => fenetre.signals(),
             Self::Graphismes => Signals::NONE,
             // Sans droit WAIT : un flux s'attend par sa lecture bornee.
-            Self::Dossier(_) | Self::Fichier(_) | Self::Reseau(_) | Self::Flux(_) | Self::Service(_) => Signals::NONE,
+            Self::Dossier(_) | Self::Fichier(_) | Self::Reseau(_) | Self::Flux(_) | Self::Service(_) | Self::Son(_) => Signals::NONE,
             Self::Legacy(_) => Signals::NONE,
         }
     }

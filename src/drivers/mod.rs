@@ -32,6 +32,10 @@ pub mod dcn_curseur;
 #[path = "display/dcn_couleur.rs"]
 pub mod dcn_couleur;
 pub mod bluetooth;
+#[path = "audio/melange.rs"]
+pub mod melange;
+#[path = "audio/voix.rs"]
+pub mod voix;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;
 #[path = "block/ata.rs"]

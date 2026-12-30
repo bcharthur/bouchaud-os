@@ -100,7 +100,7 @@ pub fn adresse(args: [u64; 6]) -> Result<u64> {
 /// tient jamais en dormant. Une application fermee meurt dans son sommeil, sans
 /// derouler sa pile : ce qu'elle tiendrait ne serait jamais rendu, et son port ou
 /// sa connexion resteraient ouverts jusqu'au redemarrage.
-fn attend<R>(id: u64, droits: Rights, genre: ObjectKind, delai_ns: u64, mut f: impl FnMut(&Object) -> Result<Option<R>>) -> Result<R> {
+pub(super) fn attend<R>(id: u64, droits: Rights, genre: ObjectKind, delai_ns: u64, mut f: impl FnMut(&Object) -> Result<Option<R>>) -> Result<R> {
     let echeance = monotonic_ns().saturating_add(delai_ns);
     let _signalable = crate::kernel::task::AttenteSignalable::entre();
     let mut tours = 0;
