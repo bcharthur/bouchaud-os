@@ -60,8 +60,9 @@ impl Transport for Usb {
         for _ in 0..20 {
             if let Some(e) = prend_evenement() { return Some(e); }
             crate::drivers::xhci_active::poll();
-            let fin = crate::kernel::timer::monotonic_ns() + 1_000_000;
-            while crate::kernel::timer::monotonic_ns() < fin { core::hint::spin_loop(); }
+            // Dormir : une recherche dure des secondes, et une tache du noyau
+            // qui tourne garde son coeur.
+            crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(1));
         }
         None
     }

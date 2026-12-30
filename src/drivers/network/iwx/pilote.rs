@@ -47,6 +47,11 @@ impl Bus for Mmio {
         unsafe { write_volatile(self.base.add(o as usize), v) }
     }
     fn attend_us(&mut self, us: u32) {
+        // Une milliseconde ou plus se dort : une tache du noyau n'est pas
+        // preemptee, et le bureau patienterait derriere elle sur ce coeur.
+        if us >= 1000 {
+            return crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(us.div_ceil(1000) as u64));
+        }
         let fin = crate::kernel::timer::monotonic_ns() + us as u64 * 1000;
         while crate::kernel::timer::monotonic_ns() < fin {
             core::hint::spin_loop();
@@ -247,7 +252,7 @@ pub static MOTEUR: SleepMutex<Option<Moteur<Mmio>>> = SleepMutex::new(None);
 
 /// Fait tourner le moteur (scrutation) jusqu'a la fin de la sequence ou le delai.
 pub fn pompe_jusqu_a(fin: impl Fn(&Moteur<Mmio>) -> bool, timo_us: u32) -> bool {
-    let mut ecoule = 0u32;
+    let limite = crate::kernel::timer::monotonic_ns() + timo_us as u64 * 1000;
     loop {
         {
             let mut g = MOTEUR.lock();
@@ -255,10 +260,12 @@ pub fn pompe_jusqu_a(fin: impl Fn(&Moteur<Mmio>) -> bool, timo_us: u32) -> bool 
             if let Evenement::Erreur(_) = m.pompe() { return false; }
             if m.erreur.is_some() { return false; }
             if fin(m) { return true; }
-            if ecoule >= timo_us { return false; }
-            m.nic.bus.attend_us(1000);
+            if crate::kernel::timer::monotonic_ns() >= limite { return false; }
         }
-        ecoule += 1000;
+        // Dormir, et sans le verrou : un balayage dure huit secondes. Tourner
+        // ici figeait le bureau quand il partageait ce coeur (physique
+        // 2026-12-30, attente de 7,7 s).
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(1));
     }
 }
 
