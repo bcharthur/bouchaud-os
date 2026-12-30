@@ -23,10 +23,12 @@ fn lis(ligne: &str) -> Option<Suivie<'_>> {
     (c.next().is_none() && s.fichier.ends_with(".bo") && !s.fichier.contains('/') && s.adresse.starts_with("https://")).then_some(s)
 }
 
-/// La version offerte, si elle vaut d'etre telechargee.
-fn offerte(s: &Suivie, lue: &[u8], deja: Option<&String>) -> Option<String> {
+/// La version offerte, si elle vaut d'etre telechargee. `deja` : celle qui l'a ete, et
+/// si elle `attend` encore. Disparue sans etre installee, le noyau l'a jetee (l'editeur
+/// l'annonce parfois avant d'en poser le fichier) : on reessaie a la visite suivante.
+fn offerte(s: &Suivie, lue: &[u8], deja: Option<&String>, attend: bool) -> Option<String> {
     let v = std::str::from_utf8(lue).ok()?.trim();
-    (plus_recente(v, s.version) && v != s.tombee && deja.map(String::as_str) != Some(v)).then(|| v.into())
+    (plus_recente(v, s.version) && v != s.tombee && !(attend && deja.map(String::as_str) == Some(v))).then(|| v.into())
 }
 
 fn telecharge(s: &Suivie) -> Result<usize, String> {
@@ -50,7 +52,8 @@ pub fn suit() -> ! {
         let liste = fs::read_to_string(LISTE).unwrap_or_default();
         for s in liste.lines().filter_map(lis) {
             let Ok(lue) = crate::telecharge(&format!("{}.version", s.adresse), VERSION_MAX) else { continue };
-            let Some(version) = offerte(&s, &lue, deja.get(s.fichier)) else { continue };
+            let attend = fs::metadata(format!("{PREPAREES}/{}", s.fichier)).is_ok();
+            let Some(version) = offerte(&s, &lue, deja.get(s.fichier), attend) else { continue };
             match telecharge(&s) {
                 Ok(octets) => {
                     println!("BOUCHAUD_MAJ_APPLICATION fichier=\"{}\" version={version} suite=telechargee octets={octets}", s.fichier);
@@ -83,8 +86,10 @@ mod tests {
     #[test]
     fn seule_une_version_neuve_se_telecharge() {
         let s = lis("a.bo\t1.0\t1.1\thttps://x.org/a.bo").unwrap();
-        assert_eq!(offerte(&s, b"1.2\n", None).as_deref(), Some("1.2"));
-        assert_eq!(offerte(&s, b"1.2\n", Some(&"1.2".into())), None, "deja telechargee");
-        for non in [&b"1.0"[..], b"0.9", b"1.1", b"<html>", b"\xff", b""] { assert_eq!(offerte(&s, non, None), None, "{non:?}"); }
+        assert_eq!(offerte(&s, b"1.2\n", None, false).as_deref(), Some("1.2"));
+        assert_eq!(offerte(&s, b"1.2\n", Some(&"1.2".into()), true), None, "telechargee, elle attend");
+        assert_eq!(offerte(&s, b"1.2\n", Some(&"1.2".into()), false).as_deref(), Some("1.2"), "jetee par le noyau");
+        assert_eq!(offerte(&s, b"1.3\n", Some(&"1.2".into()), true).as_deref(), Some("1.3"), "une plus neuve la remplace");
+        for non in [&b"1.0"[..], b"0.9", b"1.1", b"<html>", b"\xff", b""] { assert_eq!(offerte(&s, non, None, false), None, "{non:?}"); }
     }
 }
