@@ -93,7 +93,9 @@ Tout est en petit-boutiste explicite. En-tete de 16 octets devant chaque charge 
 | `DemandeTaille` | 10 | `fenetre:u32`, `largeur:u32`, `hauteur:u32` ; zone utile proposée, accordée tant que la personne n'a ni agrandi ni retaillé la fenêtre |
 | `PleinEcran` | 11 | `fenetre:u32`, `actif:u32` ; tout l'écran, sans titre ni barres. Entrée accordée au seul client ayant le foyer ; un `Configure` plus petit annonce que le bureau y a mis fin |
 | `DemandeGeste` | 20 | la phrase que la personne vient d'écrire (UTF-8) ; accepté du seul `/bin/assistant-gui`. Réponse : `ReponseGeste` (0x10D), un code (0 rien à faire, 1 question posée, 2 fait, 3 échec, 4 refusé) puis un texte |
-| `OuvreDocument` | 15 | chemin absolu en UTF-8, ouvert dans Notes ; accepté du seul client `/bin/fichiers-gui` ayant le foyer |
+| `OuvreDocument` | 15 | chemin absolu en UTF-8, ouvert dans Notes ; accepté des seuls clients `/bin/fichiers-gui` et `/bin/commande-gui` ayant le foyer |
+| `Commande` | 21 | une ligne du shell : `u32` descripteur d'un bout d'écriture de tube (cédé au noyau), dossier courant, `0`, ligne UTF-8 ; accepté du seul `/bin/commande-gui`, qui a le foyer. Ligne vide : seulement le dossier et les variables. Charge vide : interrompre sa ligne. La réponse arrive dans le tube : `u32` longueur, sortie, `i32` code, dossier, `0`, `NOM=valeur`, `0`… puis la fin du tube |
+| `Navigateur` | 22 | `demarre` ou `arrete` ; accepté du seul `/bin/insights-gui` ayant le foyer |
 
 ### Gestionnaire de fenetres -> client
 

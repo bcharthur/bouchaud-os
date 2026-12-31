@@ -163,6 +163,14 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
 
+      # BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services dans une application ;
+      # une copie sous un autre nom n'arrete pas le navigateur.
+      - name: Bureau noyau -- Insights (TCG)
+        run: |
+          python3 tools/ci/banc_insights.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/insights-bureau
+
       # BOUCHAUD_PARTAGE_V1 : deux applications se parlent, la personne ayant choisi.
       - name: Bureau noyau -- partager entre applications (TCG)
         run: |

@@ -45,9 +45,11 @@ from pathlib import Path
 PAS = 120  # pas maximal d'un mouse_move (un paquet PS/2)
 
 
+RACINE = Path(__file__).resolve().parents[2]
+
 # --- disque de scenario (format de tools/userland/mkdisk.sh) ----------------
 
-def disque_scenario(chemin: Path, autorun: str) -> None:
+def disque_scenario(chemin: Path, autorun: str, insights: Path) -> None:
     tampon = io.BytesIO()
     with tarfile.open(fileobj=tampon, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         racine = tarfile.TarInfo("./")
@@ -58,6 +60,12 @@ def disque_scenario(chemin: Path, autorun: str) -> None:
         info = tarfile.TarInfo("./autorun")
         info.size = len(donnees)
         info.mode = 0o644
+        tar.addfile(info, io.BytesIO(donnees))
+        # La fenetre que le banc ouvre est une application (anneau 3).
+        donnees = insights.read_bytes()
+        info = tarfile.TarInfo("./bin/insights-gui")
+        info.size = len(donnees)
+        info.mode = 0o755
         tar.addfile(info, io.BytesIO(donnees))
     image = bytearray(tampon.getvalue())
     image += b"\0" * ((-len(image)) % 512)
@@ -182,7 +190,10 @@ class Banc:
         lignes = ["export BO_ATELIER_PERF_TRAME=1", f"export BO_ATELIER_ANIMATIONS={self.o.animations}"]
         if self.o.affichage == "virtio-gl":
             lignes.append(f"gpu-composition {self.o.gpu_composition}")
-        disque_scenario(disque, "\n".join(lignes + ["desktop", ""]))
+        insights = Path(self.o.insights) if self.o.insights else (self.sortie / "insights-gui").resolve()
+        if not self.o.insights:
+            subprocess.run([str(RACINE / "tools/release/build_insights.sh"), str(insights)], check=True, stdout=subprocess.DEVNULL)
+        disque_scenario(disque, "\n".join(lignes + ["desktop", ""]), insights)
         port = port_libre()
         extra = self.o.qemu_extra.split()
         affichage = {"std": ["-vga", "std"],
@@ -389,6 +400,7 @@ def main(argv) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--boot", required=True)
     p.add_argument("--sortie", required=True)
+    p.add_argument("--insights", help="/bin/insights-gui deja construit (Windows)")
     p.add_argument("--accel", choices=["tcg", "kvm", "whpx"], default="tcg")
     p.add_argument("--whpx-irqchip", default="off")
     p.add_argument("--smp", type=int, default=2)

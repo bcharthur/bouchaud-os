@@ -427,7 +427,6 @@ pub(crate) fn application_active(wins: &[Win]) -> &str {
         return window::epingles().nth(e).map_or("Application", |e| e.0);
     }
     match &w.app {
-        App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
         _ if !w.title.is_empty() => &w.title,
         _ => "Application",
@@ -1299,15 +1298,12 @@ fn draw_window(w: &Win, focused: bool) {
             (largeur > 0 && hauteur > 0)
                 .then(|| crate::gui::windowing::Rect::new(zone.x, zone.y, largeur, hauteur))
         }
-        _ => None,
     };
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que
     // `paint_window_shape_spans` : le plan de scene n'a rien a apprendre.
-    // Le terminal reste sombre dans les deux apparences ; ailleurs, le corps a
-    // la couleur du contenu, qui laisse deux pixels tout autour.
-    let corps = if matches!(&w.app, App::Terminal { .. }) { crate::gui::theme::COLOR_SURFACE }
-        else { crate::gui::atelier::reglages::palette().contenu };
+    // Le corps a la couleur du contenu, qui laisse deux pixels tout autour.
+    let corps = crate::gui::atelier::reglages::palette().contenu;
     crate::gui::atelier::matiere::fenetre(geometry.outer, window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT, focused, corps, opaque);
     let coins = CoinsBas::garde(geometry.outer, window::rayon(w), damage);

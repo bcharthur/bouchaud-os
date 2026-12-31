@@ -116,6 +116,14 @@ pub enum Genre {
     /// geste a faire (`gui::geste`) ? Le bureau n'obeit qu'a `/bin/assistant-gui`,
     /// et demande lui-meme l'accord (BOUCHAUD_ASSISTANT_AGIT_V1).
     DemandeGeste = 20,
+    /// Bouchaud Commande demande une ligne du shell (`terminal_exec::demande`) ;
+    /// vide, elle interrompt la sienne. Le bureau n'obeit qu'a
+    /// `/bin/commande-gui`, qui a le foyer pour en lancer une
+    /// (BOUCHAUD_COMMANDE_RING3_V1).
+    Commande = 21,
+    /// Insights demarre ou arrete Nautile (`demarre`, `arrete`). Le bureau
+    /// n'obeit qu'a `/bin/insights-gui`, qui a le foyer.
+    Navigateur = 22,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -170,6 +178,8 @@ impl Genre {
             18 => Genre::Previent,
             19 => Genre::Telecharge,
             20 => Genre::DemandeGeste,
+            21 => Genre::Commande,
+            22 => Genre::Navigateur,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

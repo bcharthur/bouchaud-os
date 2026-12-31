@@ -37,7 +37,7 @@ use crate::gui::protocole::Rect;
 use crate::gui::widgets;
 use crate::gui::window::{
     self as window,
-    clamp_win, icon_rect, make_app, menu_rect,
+    clamp_win, icon_rect, menu_rect,
     zone_utile, App, Drag, Win, BAR_H, DOCK_H, ICONS, MENU, MIN_H, MIN_W,
     NAV_HAUTEUR, NAV_LARGEUR, TITLE_H,
 };
@@ -670,11 +670,11 @@ fn ouvre_recherche(menu_open: &mut bool, degats: &mut Degats) {
 
 /// Ouvre ce que Spotlight a trouve : une application, un dossier dans
 /// Fichiers, ou un fichier dans Notes.
-fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32,
+fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats,
     entree: crate::gui::recherche::Entree) {
     use crate::gui::recherche::Quoi;
     match entree.quoi {
-        Quoi::Application(kind) => lance_par_kind(wins, home, degats, spawn_n, kind),
+        Quoi::Application(kind) => lance_par_kind(wins, home, degats, kind),
         Quoi::Installee(exec) => { lance_installee(wins, home, degats, &exec, &entree.nom); }
         Quoi::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
         Quoi::Fichier(chemin) => {
@@ -684,14 +684,14 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 }
 
 /// Ce qu'ouvre un clic sur une notification.
-fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32,
+fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats,
     cible: crate::gui::notifications::Cible) {
     use crate::gui::notifications::Cible;
     match cible {
         Cible::Aucune => {}
-        Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB, spawn_n),
-        Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
-        Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
+        Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB),
+        Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR),
+        Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS),
         Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
         Cible::Installation(chemin) => { ouvre_native(wins, home, degats, &chemin); }
         // Fermee depuis : il n'y a plus rien a ramener.
@@ -943,7 +943,6 @@ fn boucle() {
     let mut drag: Option<Drag> = None;
     // Position du pointeur a l'appui qui a ouvert le glissement en cours.
     let mut depart_glissement = (0i32, 0i32);
-    let mut spawn_n = 0i32;
     // (icon_idx, offset_x_from_icon, offset_y_from_icon, start_mx, start_my)
     let mut icon_drag: Option<(usize, i32, i32, i32, i32)> = None;
     let mut last_icon_tap: Option<(usize, u64)> = None;
@@ -982,24 +981,22 @@ fn boucle() {
     // BOUCHAUD_ATELIER_TERMINAL_BOOT_V15: session normale sans Terminal impose.
     // Les bancs M8 explicitement armes gardent leur point de lancement initial.
     let lancement_explicite = crate::shell::exported().iter().any(|entree| {
-        entree == "BO_AUTOSTART_BROWSER=1" || entree == "BO_AUTOSTART_SERVICES=1"
+        entree == "BO_AUTOSTART_BROWSER=1"
     });
     crate::serial_println!(
         "BOUCHAUD_ATELIER_TERMINAL_BOOT_V15 terminal_auto=0 lancement_explicite={}",
         lancement_explicite as u8
     );
     // BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 (10/11) : AUCUN Terminal au
-    // demarrage, meme dans un lancement explicite. `make_app(0)` retombait sur
+    // demarrage, meme dans un lancement explicite. L'ancien code retombait sur
     // un Terminal quand le navigateur demande ne pouvait pas partir (disque
     // sans Ladybird, lancement DOOM...) : c'est le Terminal « deja ouvert »
     // vu au demarrage. Le Terminal ne s'ouvre plus qu'a la demande.
     #[cfg(not(feature = "reference-desktop"))]
     if lancement_explicite {
-        let fenetre = make_app(0, home, &mut spawn_n);
-        if matches!(fenetre.app, App::Terminal { .. }) {
-            crate::serial_println!("BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 repli_terminal_refuse=1");
-        } else {
-            ouvre_fenetre(&mut wins, fenetre, &mut degats);
+        match window::navigateur_demande(home) {
+            Some(fenetre) => ouvre_fenetre(&mut wins, fenetre, &mut degats),
+            None => crate::serial_println!("BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 repli_terminal_refuse=1"),
         }
     }
     for kind in window::fenetres_demandees_au_demarrage() {
@@ -1007,7 +1004,7 @@ fn boucle() {
             lance_calculatrice(&mut wins, home, &mut degats);
             continue;
         }
-        ouvre_app_integree(&mut wins, home, &mut degats, kind, &mut spawn_n);
+        ouvre_app_integree(&mut wins, home, &mut degats, kind);
     }
     // Avant tout lancement : une application peut demander des sa premiere ligne.
     crate::kernel::security::autorisations::bureau_ouvert(true);
@@ -1111,7 +1108,7 @@ fn boucle() {
             }
         }
         if let Some(entree) = crate::gui::recherche::prends_demande() {
-            ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
+            ouvre_resultat(&mut wins, home, &mut degats, entree);
             sale = true;
         }
         // BOUCHAUD_USB_INVENTAIRE_V1 : ce qui vient d'etre branche ou retire.
@@ -1119,7 +1116,7 @@ fn boucle() {
             crate::gui::notifications::annonce_usb(&c);
         }
         if let Some(dossier) = crate::fs::cle_usb::prends_ouverture() {
-            ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, crate::gui::notifications::Cible::Dossier(dossier));
+            ouvre_cible(&mut wins, home, &mut degats, crate::gui::notifications::Cible::Dossier(dossier));
             sale = true;
         }
         // Le bureau est peint depuis deux tours : la persistance peut etre
@@ -1373,7 +1370,7 @@ fn boucle() {
                 degats.ajoute(Origine::Menu, empreinte_menu());
                 if let Some(entree) = ouvrir {
                     ferme_menu(&mut menu_open, &mut degats);
-                    ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
+                    ouvre_resultat(&mut wins, home, &mut degats, entree);
                 }
                 sale = true;
                 continue;
@@ -1388,21 +1385,11 @@ fn boucle() {
             if k == Key::Other && (menu_open || !client_actif) {
                 sale = true;
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                // Une application native peut prendre Echap pour elle (un menu
-                // contextuel ouvert se ferme) : la fenetre ne se ferme pas.
-                let prise = !menu_open && actif.map_or(false, |i| {
-                    !window::est_client(&wins[i]) && apps::app_echap(&mut wins[i])
-                });
                 if menu_open {
                     ferme_menu(&mut menu_open, &mut degats);
                 } else {
                     use crate::gui::atelier::session::{action_echap, EchapSansMenu};
-                    match action_echap(prise, !wins.is_empty()) {
-                        EchapSansMenu::PrisParApplication => {
-                            if let Some(i) = actif {
-                                degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[i]));
-                            }
-                        }
+                    match action_echap(!wins.is_empty()) {
                         EchapSansMenu::FermerFenetre => {
                             if !ferme_fenetre_du_dessus(&mut wins, &mut degats) {
                                 crate::serial_println!("BOUCHAUD_ATELIER_ECHAP_IGNOREE raison=aucune_fenetre_fermable");
@@ -1423,14 +1410,8 @@ fn boucle() {
                     note_entree_bureau(&mut veilleur, maintenant);
                     continue;
                 }
-                // Application du noyau : c'est le bureau qui la dessine, donc
-                // c'est bien lui qui se salit — mais sa fenetre seulement.
-                sale = true;
-                degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
+                // Les vues de diagnostic du noyau ne lisent pas le clavier.
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                if apps::key_to_app(&mut wins[index], k, &evenement, home) {
-                    ferme_fenetre(&mut wins, index, &mut degats);
-                }
             }
         }
 
@@ -1485,7 +1466,7 @@ fn boucle() {
         } else if click {
             if let Some(cible) = crate::gui::notifications::clic(mx, my, maintenant) {
                 appui_notification = true;
-                ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, cible);
+                ouvre_cible(&mut wins, home, &mut degats, cible);
                 sale = true;
             }
         }
@@ -1528,7 +1509,7 @@ fn boucle() {
                 if let Some(i) = fenetre {
                     if widgets::indice_focus(&wins) != Some(i) {
                         handle_click(mx, my, maintenant, &mut title_clicks, &mut wins, &mut menu_open, &mut centre_ouvert,
-                            &mut drag, &mut quit, home, &mut spawn_n, &mut icon_drag, &mut degats);
+                            &mut drag, &mut quit, home, &mut icon_drag, &mut degats);
                     }
                     let agrandie = widgets::indice_focus(&wins).is_some_and(|i|
                         wins[i].placement == crate::gui::windowing::WindowPlacement::Maximized);
@@ -1710,7 +1691,7 @@ fn boucle() {
                             } else if kind == window::KIND_CALCULATRICE {
                                 lance_calculatrice(&mut wins, home, &mut degats);
                             } else {
-                                ouvre_app_integree(&mut wins, home, &mut degats, kind, &mut spawn_n);
+                                ouvre_app_integree(&mut wins, home, &mut degats, kind);
                             }
                             // Une fenetre vient d'apparaitre : sans cela, la
                             // trame ne serait composee qu'au prochain degat.
@@ -1733,7 +1714,7 @@ fn boucle() {
             let sans_glissement = drag.is_none();
             handle_click(mx, my, maintenant, &mut title_clicks, &mut wins, &mut menu_open,
                 &mut centre_ouvert,
-                &mut drag, &mut quit, home, &mut spawn_n, &mut icon_drag, &mut degats);
+                &mut drag, &mut quit, home, &mut icon_drag, &mut degats);
             if sans_glissement && drag.is_some() {
                 depart_glissement = (mx, my);
             }
@@ -1750,7 +1731,7 @@ fn boucle() {
             }
         }
         if wheel != 0 {
-            if handle_wheel(mx, my, wheel, &mut wins, &mut degats) {
+            if handle_wheel(mx, my, wheel, &mut wins) {
                 sale = true;
             }
         }
@@ -2196,7 +2177,7 @@ fn boucle() {
         });
         for (r, ou) in des_reglages.into_iter().chain(crate::gui::reglage_demande::prends_reglages()) {
             if matches!(r, crate::gui::reglage_demande::Reglage::Fonds) {
-                lance_par_kind(&mut wins, home, &mut degats, &mut spawn_n, window::KIND_FONDS);
+                lance_par_kind(&mut wins, home, &mut degats, window::KIND_FONDS);
                 sale = true;
             } else if let crate::gui::reglage_demande::Reglage::Panneau { bluetooth } = r {
                 ouvre_panneau_radio(&mut wins, home, &mut degats, bluetooth);
@@ -2210,14 +2191,6 @@ fn boucle() {
         if crate::gui::atelier::reglages::tour_choix(t) {
             sale = true;
             degats.tout();
-        }
-
-        for w in &mut wins {
-            let App::Terminal(t) = &mut w.app else { continue };
-            if t.pompe() && !w.min {
-                sale = true;
-                degats.ajoute(Origine::Fenetre, empreinte_fenetre(w));
-            }
         }
 
         // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
@@ -2383,8 +2356,7 @@ fn boucle() {
         // Ce qui change a la SECONDE : le compteur de trames (diagnostic) et les
         // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
         // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
-        let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
-            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Insights));
+        let besoin_seconde = crate::gui::atelier::reglages::diagnostic();
         if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
             periode_horloge = PERIODE_HORLOGE_MS;
         }
@@ -2414,9 +2386,6 @@ fn boucle() {
                 sale = true;
             }
             if change {
-                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Insights)) {
-                    degats.ajoute(Origine::Client, window::zone_utile(w));
-                }
                 horloge_seule = !sale;
                 sale = true;
                 if minute_change {
@@ -2864,8 +2833,7 @@ fn boucle() {
             (a, b) => a.or(b),
         };
         let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns(),
-            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000),
-            crate::gui::apps::terminal::echeance_ns(&wins)].into_iter().flatten().min();
+            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -3562,7 +3530,6 @@ fn ferme_fenetre(wins: &mut Vec<Win>, index: usize, degats: &mut Degats) {
     // ce n'est pas un geste de l'utilisateur.
     let vivant = match &mut wins[index].app {
         App::Navigateur { client } | App::Doom { client } | App::Application { client } => client.vivant(),
-        _ => true,
     };
     let actif = widgets::indice_focus(wins) == Some(index);
     if vivant && !wins[index].min {
@@ -3836,6 +3803,11 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// texte utilise la police d'Atelier publiee par le noyau
 /// (`gui::atlas_police`).
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
+/// BOUCHAUD_COMMANDE_RING3_V1 : le terminal et son agent
+/// (`userland/apps/commande`). Lui seul demande une commande du shell
+/// (`terminal_exec::demande`).
+pub(crate) const CHEMIN_COMMANDE: &str = "/bin/commande-gui";
+const ZONE_COMMANDE: (i32, i32) = (896, 564);
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
 pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
@@ -4030,6 +4002,9 @@ pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
 /// Le Moniteur systeme (ring 3).
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
+/// BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services ; seul client autorise a
+/// demarrer ou arreter Nautile (`Genre::Navigateur`).
+pub(crate) const CHEMIN_INSIGHTS: &str = "/bin/insights-gui";
 /// BOUCHAUD_OSI_RING3_V1 : le tableau de bord du systeme, couche par couche.
 pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
 /// BOUCHAUD_USB_GESTIONNAIRE_V1 : les ports USB et ce qui y est branche ; seul
@@ -4100,7 +4075,7 @@ pub(crate) const CHEMIN_REGLAGES: &str = "/bin/visuels-reglages";
 const ZONE_REGLAGES: (i32, i32) = (800, 540);
 
 /// Lance l'application de `kind` : meme dispatch que le menu Applications.
-fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32, kind: usize) {
+fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, kind: usize) {
     if kind == window::KIND_NAVIGATEUR {
         lance_navigateur(wins, home, degats);
     } else if kind == window::KIND_DOOM {
@@ -4110,7 +4085,7 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
     } else if kind == window::KIND_FONDS {
         lance_fonds(wins, home, degats);
     } else {
-        ouvre_app_integree(wins, home, degats, kind, spawn_n);
+        ouvre_app_integree(wins, home, degats, kind);
     }
 }
 
@@ -4135,7 +4110,7 @@ fn ouvre_panneau_radio(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, blu
     degats.tout();
 }
 
-fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
+fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize) {
     if kind == window::KIND_SERVICES
         && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Réglages", ZONE_REGLAGES)
     {
@@ -4152,6 +4127,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     // Applications ring 3 sans double dans le noyau : si le programme manque a
     // l'image, rien ne s'ouvre et `BOUCHAUD_APP_LAUNCH_ERROR` le dit.
     let ring3 = match kind {
+        window::KIND_COMMANDE => Some((CHEMIN_COMMANDE, window::TITRE_COMMANDE, ZONE_COMMANDE)),
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
         window::KIND_NOTES => Some((CHEMIN_NOTES, "Notes", ZONE_NOTES)),
         window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
@@ -4164,6 +4140,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_STOCKAGE => Some((CHEMIN_STOCKAGE, "Stockage", (900, 620))),
         window::KIND_CONNEXIONS => Some((CHEMIN_CONNEXIONS, "Connexions", (900, 600))),
         window::KIND_PERSONNALISATION => Some((CHEMIN_PERSONNALISATION, "Personnalisation", (820, 600))),
+        window::KIND_INSIGHTS => Some((CHEMIN_INSIGHTS, "Insights", (1120, 660))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
@@ -4171,8 +4148,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         lance_application_zone(wins, cwd, degats, chemin, titre, zone);
         return;
     }
-    let fenetre = make_app(kind, cwd, spawn_n);
-    ouvre_fenetre(wins, fenetre, degats);
+    crate::serial_println!("BOUCHAUD_APP_LAUNCH_ERROR kind={} inconnu", kind);
 }
 
 /// BOUCHAUD_GUI_CLIENT_GENERIQUE_V1 : lance n'importe quel programme ring 3
@@ -4351,7 +4327,6 @@ fn handle_wheel(
     my: i32,
     delta: i32,
     wins: &mut Vec<Win>,
-    degats: &mut Degats,
 ) -> bool {
     for i in (0..wins.len()).rev() {
         let w = &wins[i];
@@ -4381,17 +4356,13 @@ fn handle_wheel(
                 // fond, la barre et les cadres n'ont pas bouge.
                 return false;
             }
-            // Une application du noyau, pas le navigateur : le cran est bien
-            // consomme, mais pas par la page. C'est une reponse a « ou est
-            // passe mon defilement », pas une panne.
+            // Une vue du noyau : le cran est consomme et ne defile rien. C'est une
+            // reponse a « ou est passe mon defilement », pas une panne.
             crate::serial_println!(
                 "[GUI-WHEEL-APP] fenetre={} screen_x={} screen_y={} dy={}",
                 i, mx, my, delta,
             );
-            apps::wheel_to_app(&mut wins[i], mx, my, delta);
-            // Celle-la, c'est le bureau qui la dessine : sa fenetre se salit.
-            degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[i]));
-            return true;
+            return false;
         }
     }
     crate::serial_println!(
@@ -4410,7 +4381,6 @@ fn handle_click(
     drag: &mut Option<Drag>,
     quit: &mut bool,
     home: usize,
-    spawn_n: &mut i32,
     icon_drag: &mut Option<(usize, i32, i32, i32, i32)>,
     degats: &mut Degats,
 ) {
@@ -4492,7 +4462,7 @@ fn handle_click(
                     c::Action::Fonds => window::KIND_FONDS,
                     c::Action::Energie => window::KIND_ENERGIE,
                     _ => window::KIND_SERVICES,
-                }, spawn_n);
+                });
                 return;
             }
             // Les memes chemins que le menu Applications : ecrire ce que la
@@ -4538,7 +4508,7 @@ fn handle_click(
         }
         ferme_menu(menu_open, degats);
         if let Some(entree) = choix {
-            ouvre_resultat(wins, home, degats, spawn_n, entree);
+            ouvre_resultat(wins, home, degats, entree);
         }
         return;
     }
@@ -4567,7 +4537,7 @@ fn handle_click(
     if !*menu_open && crate::gui::smooth::prete() {
         use crate::gui::atelier::ilots::Ilot;
         if [Ilot::Processeur, Ilot::Memoire].into_iter().any(|i| barre(&window::ilot(i))) {
-            lance_par_kind(wins, home, degats, spawn_n, window::KIND_MONITEUR);
+            lance_par_kind(wins, home, degats, window::KIND_MONITEUR);
             return;
         }
     }
@@ -4635,7 +4605,7 @@ fn handle_click(
                     lance_calculatrice(wins, home, degats);
                     fenetre_ouverte = true;
                 } else {
-                    ouvre_app_integree(wins, home, degats, kind, spawn_n);
+                    ouvre_app_integree(wins, home, degats, kind);
                     fenetre_ouverte = true;
                 }
             }
@@ -4682,7 +4652,7 @@ fn handle_click(
             Some(i) => cellule_fenetre = Some(i),
             None => {
                 let Some((_, kind)) = window::epingles().nth(k) else { return };
-                lance_par_kind(wins, home, degats, spawn_n, kind);
+                lance_par_kind(wins, home, degats, kind);
                 let emp = window::agencement_dock(wins, mx, my).empreinte(fb::height() as u32);
                 crate::gui::atelier::effets::rebondit(k, emp);
                 degats.ajoute(Origine::BarreTaches, depuis_boite(emp));
@@ -4857,10 +4827,6 @@ fn handle_click(
                     }
                     // Un clic remis a un client ne salit rien : il repeindra
                     // s'il en a besoin, et annoncera lui-meme son degat.
-                }
-                _ => {
-                    apps::app_click(&mut wins[index], mx, my, home);
-                    degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 }
             }
         }

@@ -1,0 +1,24 @@
+[package]
+name = "commande"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Bouchaud Commande : le terminal et son agent, hors du noyau"
+
+[[bin]]
+name = "commande-gui"
+path = "src/main.rs"
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+bouchaud-agent-core = { path = "../../../system/agent-core" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true
+
+[workspace]

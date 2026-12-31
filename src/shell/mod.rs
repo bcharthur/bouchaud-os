@@ -7,7 +7,7 @@
 pub(crate) mod agent;
 mod bureau;
 mod mots;
-pub use mots::{hors_guillemets, mots as mots_de, octets, remainder_after_tokens, tokenize, Protection};
+pub use mots::{hors_guillemets, mots as mots_de, remainder_after_tokens, tokenize};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -426,6 +426,18 @@ fn print_prompt(cwd: usize) {
     vga::set_color(COLOR_DEFAULT);
 }
 
+/// Le dossier courant du shell texte, pour l'agent.
+struct Ici(usize);
+impl agent::Lieu for Ici {
+    fn interne(&self, nom: &str) -> bool { INTERNES.contains(&nom) }
+    fn programme(&self, nom: &str) -> bool { commands::resout_programme(nom, self.0).is_some() }
+    fn est_dossier(&self, chemin: &str) -> bool {
+        let fs = ramfs::fs();
+        fs.resolve(chemin, self.0).is_some_and(|i| fs.nodes[i].kind == ramfs::NodeKind::Dir)
+    }
+    fn note(&self, ligne: &str) { crate::serial_println!("{}", ligne) }
+}
+
 /// Boucle de session : prompt + execution, jusqu'a `logout`/`exit`.
 fn session_loop() {
     let mut cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
@@ -450,7 +462,7 @@ fn session_loop() {
             println!("Deconnexion.");
             return;
         }
-        let suite = agent.reponse_ecrite(trimmed, cwd).unwrap_or_else(|| agent.interprete(trimmed, cwd));
+        let suite = agent.reponse_ecrite(trimmed, &Ici(cwd)).unwrap_or_else(|| agent.interprete(trimmed, &Ici(cwd)));
         match suite {
             agent::Suite::Dit(texte) => println!("{}", texte),
             agent::Suite::Choisis => println!("{}", agent.question_ecrite()),

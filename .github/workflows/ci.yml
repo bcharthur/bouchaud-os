@@ -283,7 +283,7 @@ jobs:
       - name: Bibliotheque bo et Fichiers (tests hote)
         run: |
           cd /
-          for c in userland/libs/bo userland/apps/fichiers userland/apps/carnet userland/apps/meteo userland/apps/minuteur userland/apps/relais; do
+          for c in userland/libs/bo userland/apps/fichiers userland/apps/commande userland/apps/insights userland/apps/carnet userland/apps/meteo userland/apps/minuteur userland/apps/relais; do
             cargo +"$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")" test --locked \
               --manifest-path "$GITHUB_WORKSPACE/$c/Cargo.toml" --target x86_64-unknown-linux-gnu
           done

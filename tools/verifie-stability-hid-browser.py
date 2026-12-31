@@ -22,7 +22,7 @@ expected = {
     ],
     "src/drivers/display/vga_text.rs": ["TERMINAL_TRACE_DEPTH", "terminal_trace_begin", "terminal_sortie(args.clone())"],
     "src/shell/mod.rs": ["run_line_journalisee", 'run_line_journalisee("gui"', 'run_line_journalisee("tty"'],
-    "src/gui/apps/mod.rs": ["journal_gui_special"],
+    "src/gui/apps/terminal_exec.rs": ["fn journal_gui_special(", "journal_gui_special(ligne, cwd, 126, &message)"],
     "src/drivers/usb/xhci_active.rs": [
         "SENTINELLE_APRES_NS: u64 = 100_000_000",
         "SENTINELLE_PERIODE_NS: u64 = 50_000_000",

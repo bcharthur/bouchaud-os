@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Bouchaud Commande, dans QEMU : taper comme quelqu'un, regarder ce qui se passe.
+"""Bouchaud Commande (/bin/commande-gui, anneau 3), dans QEMU : taper comme
+quelqu'un, regarder ce qui se passe.
 
 Une phrase devient une commande, « / » montre la palette, une action demande un
 accord, un programme tourne sans arreter le bureau, une application s'ouvre.
@@ -59,6 +60,18 @@ int main(void) {
   for (;;) { fputs("trace du voisin\n", stderr); usleep(1000); }
 }
 """
+# Un programme lance d'ici cherche le canal et la surface de la fenetre : ils
+# lui permettraient de parler au bureau en son nom.
+INTRUS = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <fcntl.h>
+int main(void) {
+  int n = 0;
+  for (int i = 3; i < 256; i++) if (fcntl(i, F_GETFD) >= 0) { printf("ouvert %d\n", i); n++; }
+  if (getenv("BO_GUI_FD") || getenv("BO_SURFACE_FD")) { puts("canal nomme"); n++; }
+  return n != 0; }
+"""
 
 
 class Banc(BancAssistant):
@@ -71,6 +84,9 @@ class Banc(BancAssistant):
         for nom, source in (("assistant-gui", APP / "assistant-gui.c"),
                             ("permissions-gui", RACINE / "userland/apps/permissions/permissions-gui.c")):
             subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", *polices, "-o", str(scen / "bin" / nom), str(source)], check=True)
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True)
+        (scen / "intrus.c").write_text(INTRUS)
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/intrus"), str(scen / "intrus.c")], check=True)
         (scen / "parle.c").write_text(PROGRAMME)
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/parle"), str(scen / "parle.c")], check=True)
         (scen / "voisin.c").write_text(VOISIN)
@@ -113,6 +129,15 @@ class Banc(BancAssistant):
         self.capture("01-accueil")
         self.commande("c'est quoi mon ip", "ip", 1, "02-ip")
         self.commande("est ce que le systeme va bien", "diagnostic", 1, "03-diagnostic")
+
+        # BOUCHAUD_COMMANDE_RING3_V1 : c'est un programme ordinaire, pas le bureau.
+        self.exige(self.attend(r"BOUCHAUD_APP_LAUNCH chemin=/bin/commande-gui", 5) is not None, "c'est le processus /bin/commande-gui")
+        self.commande("intrus", "intrus", 1, "03b-intrus")
+        self.commande("export BONJOUR=toi", "export", 1)
+        self.commande("env | grep BONJOUR=toi", "env", 1)
+        self.commande("cd /tmp", "cd", 1)
+        self.commande("pwd | grep /tmp", "pwd", 1, "03c-dossier")
+        self.commande("cd /", "cd", 1)
 
         # La palette : filtrer, descendre, lancer.
         self.tape("/")
@@ -222,7 +247,7 @@ class Banc(BancAssistant):
         time.sleep(2)
         self.capture("11-ouvert")
         x, y = int(g.group(1)), int(g.group(2))
-        self.clique(x + 40, y + 300)  # a cote de Permissions, qui recouvre le reste
+        self.clique(x + 10, y + 300)  # a cote de Permissions, qui recouvre le reste
         time.sleep(0.5)
         self.commande("ferme permissions", "ferme", 1, "11b-ferme")
         if self.o.modele:
@@ -230,6 +255,12 @@ class Banc(BancAssistant):
             self.commande("et maintenant sur la montagne", "Assistant", 1, "13-assistant-suite", 120)
         else:
             self.commande("ecris une phrase sur la mer", "Assistant", 1, "12-assistant-sans-modele", 30)
+        # Fermee pendant une commande : la fenetre part, le bureau et la suite restent.
+        depuis = self.taille()
+        self.tape("exit\n")
+        self.exige(self.attend(r"client pid=\d+ termine \(code 0\)|BOUCHAUD_FENETRE_FERMEE", 10, depuis) is not None or
+                   self.attend(r"GUI_SURFACE_BILAN", 5, depuis) is not None, "« exit » ferme la fenetre")
+        self.exige("BOUCHAUD_COMMANDE_REFUS" not in self.texte(), "le bureau n'a refuse aucune demande de la fenetre")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:
