@@ -79,6 +79,7 @@ $B sleep 600
 """
 # Trois etats jamais visites depuis le demarrage : un programme reste dans le
 # premier pendant que les deux autres s'ouvrent ; le quatrieme se lit par un lien.
+# Puis deux etats sont occupes a la fois pendant que tous s'ouvrent.
 RESTE = DEBUT + """
 set -- $($B ls /avant | $B cut -c1-10 | $B sort -u | $B tail -5 | $B head -4)
 D() { for d in /avant/$1*; do echo "$d"; return; done; }
@@ -88,9 +89,10 @@ cd "$(D $1)/projet/src"
 [ "$($B cat ../note)" = $1 ] && [ "$($B sha256sum gros | $B cut -d' ' -f1)" = "$($B cat ../somme)" ] && echo BANC_RESTE_OK
 $B ln -s "$(D $4)" /tmp/lien
 [ "$($B ls /tmp/lien/projet | $B wc -l)" = 4 ] && [ "$($B cat /tmp/lien/projet/lien)" = $4 ] && echo BANC_PAR_LIEN_OK
+( cd "$(D $2)/projet/src" && $B sleep 6; [ "$($B cat ../note)" = $2 ] && echo BANC_DEUX_OCCUPES_OK ) &
 $B sleep 3; for i in 1 2 3; do for d in /avant/*; do $B ls "$d/projet" >/dev/null; done; done
 [ "$($B cat ../note)" = $1 ] && echo BANC_RESTE_ENCORE_OK
-echo BANC_RESTE_FINI
+wait; echo BANC_RESTE_FINI
 $B sleep 600
 """
 
@@ -172,7 +174,7 @@ def main():
     print("ETATS", " ".join(d for d, _ in etats))
     exige(len(etats) == min(12, args.jours - 2), f"{len(etats)} etats au dernier jour")
     t = tour(args.jours, archive(out, args, "reste", RESTE), "BANC_RESTE_FINI")
-    for marque in ("BANC_MODE 555", "BANC_TROIS_OK", "BANC_RESTE_OK", "BANC_PAR_LIEN_OK", "BANC_RESTE_ENCORE_OK"):
+    for marque in ("BANC_MODE 555", "BANC_TROIS_OK", "BANC_RESTE_OK", "BANC_PAR_LIEN_OK", "BANC_RESTE_ENCORE_OK", "BANC_DEUX_OCCUPES_OK"):
         exige(marque in t, marque)
     print(f"AVANT_OK jours={args.jours} etats={len(etats)}")
 

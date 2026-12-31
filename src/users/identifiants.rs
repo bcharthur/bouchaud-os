@@ -126,10 +126,6 @@ pub fn caviarde(octets: &mut [u8]) -> (usize, core::ops::Range<usize>) {
     (n, debut.min(fin)..fin)
 }
 
-/// Une ligne d'identifiants ne depasse pas ces octets : ce que deux lectures
-/// voisines doivent partager pour n'en manquer aucune.
-pub const LIGNE_MAX: usize = 1024;
-
 /// Applique un fichier lu. Rend le nombre de comptes restaures ; une ligne mal
 /// formee est ignoree (jamais une empreinte qui accepterait tout).
 pub fn importe(texte: &str) -> usize {
