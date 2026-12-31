@@ -103,6 +103,16 @@ fn un_controleur_muet_donne_un_delai_pas_un_succes() {
 }
 
 #[test]
+fn une_foule_d_annonces_n_use_pas_l_attente() {
+    let mut t = faux();
+    // Trois cents appareils s'annoncent avant chaque reponse.
+    for i in 0..300u16 { t.evts.push_back(annonce([0xC0, 0, 0, 0, (i >> 8) as u8, i as u8], -60, &[])); }
+    assert!(amorce(&mut t, 5).is_ok());
+    t.vues = (0..300u16).map(|i| annonce([0xC0, 0, 0, 0, (i >> 8) as u8, i as u8], -60, &[])).collect();
+    assert_eq!(scanne(&mut t, 5).unwrap().len(), 300);
+}
+
+#[test]
 fn le_scan_rassemble_les_peripheriques_et_leurs_noms() {
     let mut t = faux();
     let nom = [7u8, 0x09, b'C', b'a', b's', b'q', b'u', b'e'];

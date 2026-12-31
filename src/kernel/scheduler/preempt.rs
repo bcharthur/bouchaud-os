@@ -277,8 +277,12 @@ pub fn preemption_noyau_sure() -> bool {
 /// une interruption qui le coupe. Ceder en tenant un `SpinLock` livrerait le
 /// coeur a une tache qui pourrait tourner dessus pendant que son porteur,
 /// pret, attend ce meme coeur.
+///
+/// Un controleur USB tenu est un verrou comme un autre. Le fil du clavier, son
+/// controleur en main, ecrivait une ligne et prenait la file de la console : sur
+/// une machine chargee il y a attendu 14 s, et clavier, souris et Bluetooth avec lui.
 pub fn cession_volontaire_sure() -> bool {
-    if !crate::kernel::task::in_user_task() {
+    if !crate::kernel::task::in_user_task() || crate::drivers::xhci_active::controleurs_a_moi() != 0 {
         return false;
     }
     let Some(id) = local_id() else { return false; };

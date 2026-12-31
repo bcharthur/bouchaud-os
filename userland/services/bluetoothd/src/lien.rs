@@ -58,23 +58,22 @@ pub fn connecte<L: Liaison>(l: &mut L, pair: [u8; 6], type_pair: u8, locale: [u8
     p.extend_from_slice(&0u16.to_le_bytes());
     p.extend_from_slice(&0u16.to_le_bytes());
     if !l.envoie_commande(&hci::commande(OP_LE_CREER_CONNEXION, &p)) { return Err("envoi de la connexion"); }
-    for _ in 0..tentatives {
-        let Some(brut) = l.lit_evenement() else { continue };
-        if brut.len() < 3 { continue; }
+    hci::lit_jusqu_au_silence(l, tentatives, |brut| {
+        if brut.len() < 3 { return None; }
         match brut[0] {
-            hci::EVT_COMMAND_STATUS if brut.len() >= 6 && brut[2] != 0 => return Err("connexion refusee par le controleur"),
+            hci::EVT_COMMAND_STATUS if brut.len() >= 6 && brut[2] != 0 => return Some(Err("connexion refusee par le controleur")),
             hci::EVT_LE_META if matches!(brut[2], SOUS_CONNEXION | SOUS_CONNEXION_AMELIOREE) && brut.len() >= 6 => {
-                if brut[3] != 0 { return Err("connexion echouee"); }
+                if brut[3] != 0 { return Some(Err("connexion echouee")); }
                 let handle = u16::from_le_bytes([brut[4], brut[5]]) & 0x0fff;
-                return Ok(Lien {
+                Some(Ok(Lien {
                     handle, etat: Etat::Connecte, reass: Reassemblage::new(),
                     smp: Smp::new(locale, 0, pair, type_pair, alea), hogp: Hogp::new(),
-                });
+                }))
             }
-            _ => {}
+            _ => None,
         }
-    }
-    Err("pas de connexion (delai)")
+    })
+    .unwrap_or(Err("pas de connexion (delai)"))
 }
 
 impl Lien {

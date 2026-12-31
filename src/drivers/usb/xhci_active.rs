@@ -2353,17 +2353,31 @@ pub fn bt_present() -> bool {
 
 /// Envoie une commande HCI (sans octet H4) par controle classe : bmRequestType 0x20, bRequest 0.
 pub fn bt_envoie_commande(octets: &[u8]) -> bool {
+    let raison = match bt_commande(octets) {
+        Ok(()) => return true,
+        Err(r) => r,
+    };
+    let v = etat_du_verrou();
+    crate::serial_println!(
+        "BOUCHAUD_BT_COMMANDE_RATEE opcode={:02x}{:02x} raison={} tenu_par={:?} depuis_ms={}",
+        octets[1], octets[0], raison, v.proprietaire, v.tenue_courante_ns / 1_000_000,
+    );
+    false
+}
+
+fn bt_commande(octets: &[u8]) -> Result<(), &'static str> {
+    let mut raison = "controleur-absent";
     for ic in 0..nombre_controleurs() {
-        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
+        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { raison = "controleur-occupe"; continue };
         let c: &mut Controller = &mut j;
         let Some(slot) = c.hids[..c.hid_count].iter().find(|e| e.kind == 9 && e.active && bt_retenu(c, e)).map(|e| e.slot_id as usize) else { continue };
-        let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return false };
+        let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return Err("appareil-pris") };
         let setup = setup_packet(0x20, 0, 0, 0, octets.len() as u16);
         let r = control_transfer_sortant(c, &mut device, setup, octets, 200_000_000);
         c.devices[slot] = Some(device);
-        return r.is_ok();
+        return r.map(|_| ());
     }
-    false
+    Err(raison)
 }
 
 /// Envoie une trame ACL (en-tete HCI ACL compris) par le point bulk OUT du controleur Bluetooth.
