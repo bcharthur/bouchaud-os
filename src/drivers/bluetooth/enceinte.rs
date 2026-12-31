@@ -27,6 +27,10 @@ const OP_PAS_DE_CLE: u16 = 0x040C;
 const OP_CODE: u16 = 0x040D;
 const OP_AUTHENTIFIE: u16 = 0x0411;
 const OP_CHIFFRE: u16 = 0x0413;
+const OP_TAILLE_CLE: u16 = 0x1408;
+/// BOUCHAUD_BT_CLE_FORTE_V1 : un intermediaire peut faire negocier une cle d'un
+/// octet (CVE-2019-9506). La norme fixe depuis le minimum a sept.
+const CLE_MIN: u8 = 7;
 const OP_DEMANDE_NOM: u16 = 0x0419;
 const OP_CAPACITES: u16 = 0x042B;
 const OP_CONFIRME: u16 = 0x042C;
@@ -317,8 +321,8 @@ impl Enceinte {
             },
             0x08 if est_lien(1) && self.etat == Etat::Chiffrement => {
                 if c[0] != 0 || c.get(3) == Some(&0) { return self.echoue("Liaison non chiffr\u{e9}e"); }
-                self.etat = Etat::Signalisation;
-                self.demande_canal(false);
+                let h = self.handle.unwrap_or(0).to_le_bytes();
+                self.commande(OP_TAILLE_CLE, &h);
             }
             0x13 => {
                 for e in c.get(1..).unwrap_or(&[]).chunks_exact(4) {
@@ -332,6 +336,14 @@ impl Enceinte {
                 OP_AUTHENTIFIE | OP_CHIFFRE => self.echoue("Appairage impossible"),
                 _ => {}
             },
+            // Nombre, commande, statut, liaison, taille. Aucune donnee ne part avant.
+            EVT_COMMAND_COMPLETE if self.etat == Etat::Chiffrement && c.get(1..3) == Some(&OP_TAILLE_CLE.to_le_bytes()[..]) => {
+                if c.get(3) != Some(&0) || !est_lien(4) || c.get(6).is_none_or(|t| *t < CLE_MIN) {
+                    return self.echoue("Liaison trop faiblement chiffr\u{e9}e");
+                }
+                self.etat = Etat::Signalisation;
+                self.demande_canal(false);
+            }
             EVT_COMMAND_COMPLETE => {}
             _ => {}
         }

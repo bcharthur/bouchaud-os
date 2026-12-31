@@ -46,9 +46,9 @@ La cryptographie est écrite ici (`system/tls-core`, `system/update-core`, `src/
 ## Faiblesses que nous connaissons
 
 - Bureau, pilotes et pile réseau ont tous les droits : une corruption mémoire y prend la machine.
-- Le chiffrement ne couvre pas `/persist` : réglages, mots de passe Wi‑Fi, données du navigateur.
+- Le chiffrement couvre les fichiers, les clés du Wi‑Fi et des enceintes, et le profil du navigateur. Il ne couvre pas `/persist` : réglages du bureau, noms des comptes, dossiers jamais déplacés.
 - Le démarrage n'est pas mesuré : pas de Secure Boot de production, un disque rendu a pu être modifié.
-- Bluetooth : appairage « sans confirmation » faute d'écran sur l'appareil, donc sans protection contre un intermédiaire à cet instant ; la taille de la clé négociée n'est pas vérifiée. Le Wi‑Fi se limite à WPA2.
+- Bluetooth : appairage « sans confirmation » faute d'écran sur l'appareil, donc sans protection contre un intermédiaire à cet instant. Le Wi‑Fi se limite à WPA2.
 - Les images de laboratoire portent une clé d'accès à distance : elles ne se distribuent pas.
 
 ## Reproduire

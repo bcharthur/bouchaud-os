@@ -25,6 +25,7 @@ pub const OP_INFO_CHIFFREMENT: u8 = 0x06;
 pub const OP_IDENT_MAITRE: u8 = 0x07;
 
 pub const ECHEC_CONFIRMATION: u8 = 0x04;
+pub const ECHEC_TAILLE_CLE: u8 = 0x06;
 pub const ECHEC_NON_SUPPORTE: u8 = 0x05;
 pub const ECHEC_INATTENDU: u8 = 0x08;
 
@@ -110,6 +111,8 @@ impl Smp {
         let tk = [0u8; 16]; // Just Works
         match (self.etape, op) {
             (Etape::DemandeEnvoyee, OP_REPONSE) if pdu.len() == 7 => {
+                // La cle de session fait 16 octets ; une plus courte se devine.
+                if pdu[4] < 16 { return self.echoue(ECHEC_TAILLE_CLE); }
                 // Le pair doit rester sans MITM ni SC : on ne soutient que le legacy Just Works.
                 if pdu[2] != 0 && pdu[1] != 0x03 { /* OOB ou capacites interactives : tout de meme Just Works cote initiateur */ }
                 self.pres.copy_from_slice(pdu);
