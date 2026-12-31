@@ -516,7 +516,7 @@ pub mod platform {
         pub use crate::emprunts::decor;
         pub mod ecran_faute {
             pub fn point(nom: &str) { crate::appel::point(nom.into()) }
-            pub fn point_silencieux(nom: &str) { crate::appel::point(nom.into()) }
+            pub fn point_silencieux(nom: &str) { crate::appel::point_silencieux(nom.into()) }
             pub fn amorcage_clos() { crate::appel::amorcage_clos() }
             pub fn jauge_affichee() -> u32 { crate::appel::jauge_affichee() }
         }

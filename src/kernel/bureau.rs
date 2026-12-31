@@ -509,7 +509,9 @@ mod clients {
         if [zone, place].iter().any(|z| z.0 == 0 || z.1 == 0 || z.0 > max.0 || z.1 > max.1) { return Err(String::from("taille refusée")); }
         crate::gui::atlas_police::installe();
         let cwd = crate::fs::ramfs::fs().resolve(&crate::users::session().home(), 0).unwrap_or(0);
-        let client = Client::lance_avec(chemin, titre, cwd, zone, place, env)?;
+        let mut client = Client::lance_avec(chemin, titre, cwd, zone, place, env)?;
+        // Sa taille l'attend deja : sans elle, sa premiere image prendrait toute la surface.
+        client.envoie_configuration(false);
         let fiche = fiche(&client)?;
         TABLE.lock().insert(client.pid, Arc::new(Tenu { client: SleepMutex::new(client), place: SpinLock::new(None) }));
         Ok(fiche)

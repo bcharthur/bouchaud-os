@@ -195,7 +195,8 @@ appels! {
     direct_presente(x: usize, y: usize, l: usize, h: usize) -> () = crate::net::diag_distant::VUE.presente(x, y, l, h);
     direct_observation() -> bool = crate::net::diag_distant::observation::demandee();
     direct_observe() -> () = crate::net::diag_distant::observation::pompe();
-    point(nom: String) -> () = crate::platform::pc::ecran_faute::point_silencieux(&nom);
+    point(nom: String) -> () = crate::platform::pc::ecran_faute::point(&nom);
+    point_silencieux(nom: String) -> () = crate::platform::pc::ecran_faute::point_silencieux(&nom);
     amorcage_clos() -> () = crate::platform::pc::ecran_faute::amorcage_clos();
     jauge_affichee() -> u32 = crate::platform::pc::ecran_faute::jauge_affichee();
     ecrit_journal(texte: String) -> () = journal(&texte);
