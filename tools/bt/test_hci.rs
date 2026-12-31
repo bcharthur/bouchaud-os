@@ -109,7 +109,10 @@ fn une_foule_d_annonces_n_use_pas_l_attente() {
     for i in 0..300u16 { t.evts.push_back(annonce([0xC0, 0, 0, 0, (i >> 8) as u8, i as u8], -60, &[])); }
     assert!(amorce(&mut t, 5).is_ok());
     t.vues = (0..300u16).map(|i| annonce([0xC0, 0, 0, 0, (i >> 8) as u8, i as u8], -60, &[])).collect();
-    assert_eq!(scanne(&mut t, 5).unwrap().len(), 300);
+    assert_eq!(scanne(&mut t, 5, || true).unwrap().len(), 300);
+    // Des annonces sans fin n'allongent pas l'ecoute.
+    let reste = std::cell::Cell::new(10);
+    assert_eq!(scanne(&mut t, 5, || reste.replace(reste.get() - 1) > 0).unwrap().len(), 10);
 }
 
 #[test]
@@ -121,7 +124,7 @@ fn le_scan_rassemble_les_peripheriques_et_leurs_noms() {
         annonce([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF], -50, &[]),
         annonce([1, 2, 3, 4, 5, 6], -90, &[]),
     ];
-    let vus = scanne(&mut t, 20).expect("scan");
+    let vus = scanne(&mut t, 20, || true).expect("scan");
     assert_eq!(vus.len(), 2);
     let casque = vus.iter().find(|v| v.adresse == [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]).unwrap();
     assert_eq!(casque.rssi, -50, "meilleur signal retenu");

@@ -235,13 +235,16 @@ pub fn amorce<T: Transport>(t: &mut T, tentatives: u32) -> Result<Infos, Erreur>
 }
 
 /// Scan LE actif pendant `tentatives` lectures ; rend les peripheriques vus.
-pub fn scanne<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<Vu>, Erreur> {
+/// `encore` dit si l'ecoute continue : elle dure un temps, pas un nombre de lectures.
+pub fn scanne<T: Transport>(t: &mut T, tentatives: u32, encore: impl Fn() -> bool) -> Result<Vec<Vu>, Erreur> {
     // Actif, intervalle et fenetre 0x0010 (10 ms), adresse publique, sans filtre.
     execute(t, OP_LE_PARAMS_SCAN, &[0x01, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00], tentatives)?;
     execute(t, OP_LE_ACTIVE_SCAN, &[0x01, 0x00], tentatives)?;
     let mut vus: Vec<Vu> = Vec::new();
-    lit_jusqu_au_silence(t, tentatives, |brut| {
-        for e in decode(brut)? {
+    let mut vides = 0;
+    while vides < tentatives && encore() {
+        let Some(brut) = t.lit_evenement() else { vides += 1; continue };
+        for e in decode(&brut).unwrap_or_default() {
             if let Evenement::Annonce { adresse, type_adresse, rssi, donnees } = e {
                 let nom = nom_annonce(&donnees);
                 match vus.iter_mut().find(|v| v.adresse == adresse) {
@@ -253,8 +256,7 @@ pub fn scanne<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<Vu>, Erreu
                 }
             }
         }
-        None::<()>
-    });
+    }
     execute(t, OP_LE_ACTIVE_SCAN, &[0x00, 0x00], tentatives)?;
     Ok(vus)
 }
