@@ -16,6 +16,8 @@ pub const PERIODE_NS: u64 = 33_000_000;
 pub struct Repetition {
     /// (scancode du jeu 1, prefixe 0xE0)
     touche: Option<(u8, bool)>,
+    /// Un service hors du noyau l'a dite enfoncee : ses repetitions ne valent pas mieux.
+    d_un_service: bool,
     echeance_ns: u64,
     pub delai_ns: u64,
     pub periode_ns: u64,
@@ -32,32 +34,33 @@ fn se_repete(code: u8, etendu: bool) -> bool {
 
 impl Repetition {
     pub const fn neuve() -> Self {
-        Self { touche: None, echeance_ns: 0, delai_ns: DELAI_NS, periode_ns: PERIODE_NS }
+        Self { touche: None, d_un_service: false, echeance_ns: 0, delai_ns: DELAI_NS, periode_ns: PERIODE_NS }
     }
 
     /// Une transition venue d'un clavier qui ne repete pas lui-meme. La
     /// derniere touche enfoncee est celle qui se repete ; la relacher arrete
     /// tout de suite.
-    pub fn note(&mut self, code: u8, etendu: bool, appui: bool, maintenant_ns: u64) {
+    pub fn note(&mut self, code: u8, etendu: bool, appui: bool, d_un_service: bool, maintenant_ns: u64) {
         if !se_repete(code, etendu) {
             return;
         }
         if appui {
             self.touche = Some((code, etendu));
+            self.d_un_service = d_un_service;
             self.echeance_ns = maintenant_ns.saturating_add(self.delai_ns);
         } else if self.touche == Some((code, etendu)) {
             self.touche = None;
         }
     }
 
-    /// La touche a rejouer maintenant. Un appel en retard ne produit qu'UNE
+    /// La touche a rejouer maintenant, et si elle vient d'un service. Un appel en retard ne produit qu'UNE
     /// repetition : rattraper ferait une rafale apres chaque blocage.
-    pub fn tic(&mut self, maintenant_ns: u64) -> Option<(u8, bool)> {
-        let touche = self.touche?;
+    pub fn tic(&mut self, maintenant_ns: u64) -> Option<(u8, bool, bool)> {
+        let (code, etendu) = self.touche?;
         if maintenant_ns < self.echeance_ns {
             return None;
         }
         self.echeance_ns = maintenant_ns.saturating_add(self.periode_ns);
-        Some(touche)
+        Some((code, etendu, self.d_un_service))
     }
 }

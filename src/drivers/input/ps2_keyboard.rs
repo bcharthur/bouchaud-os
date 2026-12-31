@@ -410,20 +410,23 @@ fn pose_transition(code: u8, etendu: bool, appui: bool) {
 /// Une transition venue d'un clavier USB ou Bluetooth : il ne repete pas une
 /// touche maintenue, c'est [`tic_repetition`] qui le fait pour lui.
 pub fn pousse_hid(code: u8, etendu: bool, appui: bool) {
-    REPETITION.lock().note(code, etendu, appui, crate::kernel::timer::monotonic_ns());
+    REPETITION.lock().note(code, etendu, appui, false, crate::kernel::timer::monotonic_ns());
     pose_transition(code, etendu, appui);
 }
 
 /// La meme, rapportee par un service hors du noyau (`mouse::note_douteuse`).
 pub fn pousse_d_un_service(code: u8, etendu: bool, appui: bool) {
     crate::drivers::mouse::note_douteuse();
-    pousse_hid(code, etendu, appui);
+    REPETITION.lock().note(code, etendu, appui, true, crate::kernel::timer::monotonic_ns());
+    pose_transition(code, etendu, appui);
 }
 
 /// Appelee par la scrutation USB.
 pub fn tic_repetition() {
     let touche = REPETITION.lock().tic(crate::kernel::timer::monotonic_ns());
-    if let Some((code, etendu)) = touche {
+    if let Some((code, etendu, d_un_service)) = touche {
+        // Une touche tenue par un service avant qu'une question ne se pose y repondrait seule.
+        if d_un_service { crate::drivers::mouse::note_douteuse(); }
         pose_transition(code, etendu, true);
     }
 }
