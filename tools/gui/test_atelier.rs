@@ -1673,6 +1673,8 @@ fn le_contraste_renforce_se_lit() {
                 assert!(rapport(texte, fond) >= 7.0, "{texte:06x} sur {fond:06x} : {:.1}", rapport(texte, fond));
             }
         }
+        assert!(rapport(r.infobulle_encre, r.infobulle) >= 7.0);
+        assert!(rapport(r.sur_accent, r.accent) >= 4.5, "{:.1}", rapport(r.sur_accent, r.accent));
         // Un trait se voit : 3 pour 1.
         for trait_ in [r.bordure_fenetre, r.separateur] { assert!(rapport(trait_, r.contenu) >= 3.0); }
     }

@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn a_cent_pour_cent_rien_ne_change() {
-        let src: Vec<u32> = (0..64 * 48).map(|i| i * 2654435761u32 & 0xffffff).collect();
+        let src: Vec<u32> = (0..64 * 48u32).map(|i| i.wrapping_mul(2654435761) & 0xffffff).collect();
         assert_eq!(image(&src, 64, 48, Vue::de(100, (31, 17))), src);
     }
 

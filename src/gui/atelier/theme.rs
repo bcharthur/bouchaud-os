@@ -214,6 +214,7 @@ pub const fn renforcee(p: Palette, a: Apparence) -> Palette {
         survol_opacite: 0x34,
         infobulle: if sombre { 0x000000 } else { 0x101014 },
         infobulle_opacite: 0xf7,
+        infobulle_encre: 0xffffff,
         indicateur: encre,
         ..p
     }
