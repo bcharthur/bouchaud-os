@@ -118,6 +118,8 @@ void CompositorState::present_contexts_drawing_video_sink(CompositorStateWebCont
 
     # 2. Le tampon de conversion ressert.
     "Libraries/LibGfx/YUVData.h": [(
+        "#include <AK/NonnullRefPtr.h>\n",
+        "#include <AK/NonnullRefPtr.h>\n#include <AK/RefPtr.h>\n"), (
         "    ErrorOr<NonnullRefPtr<Bitmap>> to_bitmap() const;\n",
         "    // BOUCHAUD_VIDEO_TENUE_V1 : `reutilise` est ecrase s'il a la bonne taille.\n"
         "    ErrorOr<NonnullRefPtr<Bitmap>> to_bitmap(RefPtr<Bitmap> reutilise = nullptr) const;\n")],
@@ -236,7 +238,7 @@ TimeRanges PlaybackManager::buffered_time_ranges() const
         "    RefPtr<Core::Timer> m_minuterie;\n"
         "    Optional<MonotonicTime> m_pret_depuis;\n"), (
         "#include <LibMedia/PlaybackStates/Forward.h>\n",
-        "#include <AK/Time.h>\n#include <LibCore/Forward.h>\n#include <LibMedia/PlaybackStates/Forward.h>\n")],
+        "#include <AK/Time.h>\n#include <LibCore/Timer.h>\n#include <LibMedia/PlaybackStates/Forward.h>\n")],
     "Libraries/LibMedia/PlaybackStates/BufferingStateHandler.cpp": [(
         "#include <LibMedia/PlaybackManager.h>\n",
         "#include <LibCore/EventLoop.h>\n#include <LibCore/Timer.h>\n#include <LibMedia/PlaybackManager.h>\n"), (
@@ -248,10 +250,10 @@ BufferingStateHandler::~BufferingStateHandler() = default;
 
 void BufferingStateHandler::on_enter()
 {
-    m_minuterie = Core::Timer::create_repeating(20, [manager = manager().weak()] {
-        Core::deferred_invoke([manager] {
-            if (manager)
-                manager->update_pipeline_state();
+    m_minuterie = Core::Timer::create_repeating(20, [lecteur = manager().weak()] {
+        Core::deferred_invoke([lecteur] {
+            if (lecteur)
+                lecteur->update_pipeline_state();
         });
     });
     m_minuterie->start();
