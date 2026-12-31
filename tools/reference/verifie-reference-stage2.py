@@ -306,7 +306,7 @@ for token in (
     "BOUCHAUD_STAGE2_CLICK_DISPATCHED",
     "BOUCHAUD_STAGE2_LADYBIRD_LAUNCHED",
     "handle_click(mx, my",
-    "mouse::init();",
+    "stage2::demarre_la_souris_ps2();",
     "Client::lance(",
 ):
     req(token in wm, f"window manager interactif incomplet: {token}")
