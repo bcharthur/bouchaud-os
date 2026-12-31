@@ -31,6 +31,8 @@ const PROFONDEUR: usize = 64;
 const FIRMWARE_MAX: usize = 4 << 20;
 /// 5 x 1,28 s d'ecoute, puis les noms qui manquent : quinze secondes au plus.
 const ECOUTE: u8 = 5;
+/// Ce que dure l'ecoute d'une recherche.
+const ECOUTE_LE: std::time::Duration = std::time::Duration::from_secs(8);
 const RECHERCHE_TICS: u32 = 15_000 / protocole::TIC_MS as u32;
 const OP_ANNULE_CONNEXION: u16 = 0x200E;
 const OP_RACCROCHE: u16 = 0x0406;
@@ -231,7 +233,8 @@ fn enceintes(n: &mut Noyau) -> Vec<enceinte::Trouvee> {
 }
 
 fn cherche(n: &mut Noyau) -> Result<String, String> {
-    let vus = hci::scanne(n, 400).map_err(|e| format!("scan : {e:?}"))?;
+    let debut = std::time::Instant::now();
+    let vus = hci::scanne(n, 400, || debut.elapsed() < ECOUTE_LE).map_err(|e| format!("scan : {e:?}"))?;
     let audio = enceintes(n);
     let mut s = format!("{} peripherique(s)\n", vus.len() + audio.len());
     // Un message porte 4 Ko : les plus proches d'abord, trente-deux de chaque.

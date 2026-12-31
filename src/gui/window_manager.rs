@@ -2285,30 +2285,7 @@ pub(crate) fn boucle() {
                     degats.tout();
                 } else {
                     let (w, h) = window::zone_maximale();
-                    let env = [
-                        #[cfg(volume_rr_rust)]
-                        String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
-                        // RustRover interroge la copie de std hors du projet et de
-                        // son .cargo/config.toml, avec --filter-platform cible.json.
-                        #[cfg(volume_rr_rust)]
-                        String::from("CARGO_UNSTABLE_JSON_TARGET_SPEC=true"),
-                        #[cfg(volume_rr_rust)]
-                        String::from("BROWSER=/usr/bin/xdg-open"),
-                        // Terminal de l'IDE et outil Bash de Claude Code.
-                        #[cfg(volume_rr_rust)]
-                        String::from("SHELL=/usr/bin/bash"),
-                        #[cfg(volume_rr_rust)]
-                        String::from("CARGO_PROFILE_DEV_DEBUG=0"),
-                        #[cfg(volume_rr_rust)]
-                        String::from("CARGO_INCREMENTAL=0"),
-                        String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
-                        // Le volume IDE fournit fsnotifier statique et le noyau inotify.
-                        // SDL des applications du terminal doit dessiner dans Xvfb.
-                        String::from("SDL_VIDEODRIVER=x11"),
-                        String::from("SDL_RENDER_DRIVER=software"),
-                        String::from("BO_XBRIDGE_NOM=RustRover"),
-                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
-                    ];
+                    let env = env_rustrover();
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
                             "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
                         pont_rr = wins.last().and_then(|w| w.app.client()).map(|c| c.pid);
@@ -3738,6 +3715,44 @@ pub(crate) const CHEMIN_PERSONNALISATION: &str = "/bin/personnalisation-gui";
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
 
+/// L'environnement de developpement. Le noyau compose le meme : c'est le seul que le
+/// bureau puisse donner au pont avec une commande a arguments (`security::lancements`).
+#[cfg(volume_rr)]
+pub(crate) fn env_rustrover() -> Vec<String> {
+    let env = [
+        #[cfg(volume_rr_rust)]
+        String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+        // RustRover interroge la copie de std hors du projet et de
+        // son .cargo/config.toml, avec --filter-platform cible.json.
+        #[cfg(volume_rr_rust)]
+        String::from("CARGO_UNSTABLE_JSON_TARGET_SPEC=true"),
+        #[cfg(volume_rr_rust)]
+        String::from("BROWSER=/usr/bin/xdg-open"),
+        // Terminal de l'IDE et outil Bash de Claude Code.
+        #[cfg(volume_rr_rust)]
+        String::from("SHELL=/usr/bin/bash"),
+        #[cfg(volume_rr_rust)]
+        String::from("CARGO_PROFILE_DEV_DEBUG=0"),
+        #[cfg(volume_rr_rust)]
+        String::from("CARGO_INCREMENTAL=0"),
+        String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
+        // Le volume IDE fournit fsnotifier statique et le noyau inotify.
+        // SDL des applications du terminal doit dessiner dans Xvfb.
+        String::from("SDL_VIDEODRIVER=x11"),
+        String::from("SDL_RENDER_DRIVER=software"),
+        String::from("BO_XBRIDGE_NOM=RustRover"),
+        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
+    ];
+    Vec::from(env)
+}
+
+pub(crate) fn env_fonds() -> Vec<String> {
+    let mut env = crate::kernel::exec::shell_environment();
+    env.push(alloc::format!("BO_ECRAN_LARGEUR={}", fb::width()));
+    env.push(alloc::format!("BO_ECRAN_HAUTEUR={}", fb::height()));
+    env
+}
+
 /// La fenetre des fonds, si elle est ouverte, passe devant. Sinon l'application
 /// demarre ; `montre_fonds` ouvrira sa fenetre.
 fn lance_fonds(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
@@ -3745,10 +3760,7 @@ fn lance_fonds(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
     if remonte_fonds(wins, degats) { return; }
     #[cfg(not(volume_rr_rust))]
     let _ = (&wins, &degats);
-    let mut env = crate::kernel::exec::shell_environment();
-    env.push(alloc::format!("BO_ECRAN_LARGEUR={}", fb::width()));
-    env.push(alloc::format!("BO_ECRAN_HAUTEUR={}", fb::height()));
-    match crate::kernel::exec::lance_detache(CHEMIN_FONDS, &[String::from(CHEMIN_FONDS)], &env, cwd, &mut |_| Vec::new()) {
+    match crate::kernel::exec::lance_detache(CHEMIN_FONDS, &[String::from(CHEMIN_FONDS)], &env_fonds(), cwd, &mut |_| Vec::new()) {
         Ok(pid) => crate::serial_println!("BOUCHAUD_APP_LAUNCH chemin={} pid={}", CHEMIN_FONDS, pid),
         Err(e) => crate::serial_println!("BOUCHAUD_APP_LAUNCH_ERROR chemin={} {}", CHEMIN_FONDS, e),
     }
