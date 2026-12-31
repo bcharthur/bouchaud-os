@@ -1,4 +1,4 @@
-//! Le bureau tenu par un fil du noyau : quand `/bin/bureau` manque ou ne tient pas.
+//! Le fil « desktop » : il lance `/bin/bureau`, le sert et le relance (`kernel::bureau`).
 
 use crate::kernel::task;
 
@@ -32,11 +32,8 @@ fn fil_bureau() -> ! {
 }
 
 fn vit() -> ! {
-    // BOUCHAUD_BUREAU_RING3_V1 : dans son programme ; sans lui, sur ce fil.
-    if matches!(crate::kernel::bureau::tient(), crate::kernel::bureau::Fin::Impossible) {
-        crate::gui::reprise::admis();
-        crate::gui::window_manager::boucle();
-    }
+    // BOUCHAUD_BUREAU_RING3_V1 : le bureau est un programme ; ce fil le sert.
+    crate::kernel::bureau::tient();
     crate::gui::reprise::rend();
     task::bureau_parti();
     crate::drivers::dcn_curseur::cache();

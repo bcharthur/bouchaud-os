@@ -281,7 +281,7 @@ req(fil_body, "fil_bureau introuvable")
 req("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER" in fil_body,
     "preuve d'entree dans le fil desktop absente")
 # BOUCHAUD_BUREAU_RELEVE_V1 : le demarrage et la releve finissent par le meme
-# corps, `vit`, qui seul lance la boucle et seul termine le fil.
+# corps, `vit`, qui seul sert le bureau et seul termine le fil.
 releve_body = function_body(fil, "pub fn fil_bureau_releve()")
 req(releve_body, "fil_bureau_releve introuvable")
 for nom, corps in (("fil_bureau", fil_body), ("fil_bureau_releve", releve_body)):
@@ -291,10 +291,12 @@ for nom, corps in (("fil_bureau", fil_body), ("fil_bureau_releve", releve_body))
         f"{nom} lance la boucle du WM sans passer par vit()")
 vit_body = function_body(fil, "fn vit()")
 req(vit_body, "vit introuvable")
-req("boucle();" in vit_body,
-    "le fil du bureau ne lance pas la boucle du WM")
-req("kernel::bureau::tient()" in vit_body and vit_body.find("kernel::bureau::tient()") < vit_body.find("boucle();"),
-    "le bureau n'est plus d'abord un programme")
+# BOUCHAUD_BUREAU_RING3_V1 : la boucle du bureau tourne dans son programme, jamais
+# dans le noyau ; ce fil le sert.
+req("kernel::bureau::tient()" in vit_body and "boucle();" not in vit_body,
+    "le fil du bureau ne sert plus /bin/bureau, ou tourne la boucle lui-meme")
+programme = read("userland/services/bureau/src/main.rs")
+req("window_manager::boucle();" in programme, "/bin/bureau ne lance pas la boucle du WM")
 req("task::exit_current(0)" in vit_body,
     "le fil du bureau ne termine pas via task::exit_current")
 

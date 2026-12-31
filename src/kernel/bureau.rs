@@ -29,9 +29,13 @@ pub const PROGRAMME: &str = "/bin/bureau";
 const ENTREE_MAX: usize = 80 << 20;
 /// `appel.rs` : reprendre une reponse qui ne tenait pas.
 const REPRENDS: u16 = u16::MAX;
-/// Il tombe plus souvent : le noyau tient le bureau lui-meme.
+/// Il tombe plus souvent : les applications se ferment et les essais s'espacent.
 const CHUTES: usize = 4;
 const EN_MS: u64 = 60_000;
+/// Il appelle le noyau plusieurs fois par seconde, meme au repos : muet, il est bloque.
+const MUET_MS: u64 = 20_000;
+/// Son dernier appel.
+static VU_A: AtomicU64 = AtomicU64::new(0);
 
 static PID: AtomicU32 = AtomicU32::new(0);
 /// Le fil qui a fait le premier appel : le seul qui en fasse.
@@ -60,6 +64,9 @@ pub fn appel(args: [u64; 6]) -> i64 {
     // personne tape pendant qu'elle repond a une question.
     let fil = task::try_current().map_or(0, |t| t as *const _ as usize);
     if pid == 0 || pid != PID.load(Acquire) || FIL.compare_exchange(0, fil, AcqRel, Acquire).is_err_and(|f| f != fil) { return -errno::EPERM; }
+    // La sante du systeme se juge sur le bureau, pas sur le fil qui le sert.
+    task::note_wm_heartbeat();
+    VU_A.store(timer::monotonic_ms(), Release);
     let (numero, longueur, place) = (args[0] as u16, args[2] as usize, args[4] as usize);
     if args[0] > REPRENDS as u64 || longueur > ENTREE_MAX { return -errno::EINVAL; }
     let reponse = if numero == REPRENDS {
@@ -140,44 +147,39 @@ fn direct(n: u16) -> bool {
 
 // --- Le fil « desktop » ----------------------------------------------------------------
 
-pub enum Fin { Quitte, Impossible }
-
-/// Tient le bureau dans son programme. Rend la main quand la personne le quitte, ou
-/// quand il ne tient pas.
-pub fn tient() -> Fin {
-    if crate::fs::ramfs::fs().resolve(PROGRAMME, 0).is_none() { return Fin::Impossible; }
+/// Tient le bureau dans son programme, jusqu'a ce que la personne le quitte. Il n'y en a
+/// pas d'autre : un secours dans le noyau y ramenerait la meme faute.
+pub fn tient() {
     // Le programme et le noyau partagent le tampon arriere : il en faut un.
     crate::drivers::gfx::partage_le_tampon(true);
     crate::gui::framebuffer::enter();
-    if crate::drivers::gfx::tampon_partage().is_none() {
-        crate::drivers::gfx::partage_le_tampon(false);
-        crate::serial_println!("BOUCHAUD_BUREAU_RING3 refus=ecran");
-        return Fin::Impossible;
-    }
     if crate::platform::pc::stage2::legacy_ps2_souris() { crate::drivers::mouse::init(); }
     let _ = super::abi::realtime_ns();
     let _ = crate::fs::dossiers::prepare_session();
     crate::gui::reprise::admis();
     let mut chutes: Vec<u64> = Vec::new();
-    loop {
-        match vie() {
-            Ok(()) => {
-                clients::ferme_tout();
-                return Fin::Quitte;
-            }
-            Err(cause) => {
-                let t = timer::monotonic_ms();
-                chutes.retain(|c| t.saturating_sub(*c) < EN_MS);
-                chutes.push(t);
-                crate::serial_println!("BOUCHAUD_BUREAU_RING3 tombe cause=\"{}\" chutes={} applications={}", cause, chutes.len(), clients::nombre());
-                if chutes.len() >= CHUTES {
-                    clients::ferme_tout();
-                    return Fin::Impossible;
-                }
-                *CAUSE.lock() = cause;
-            }
+    while let Err(cause) = vie() {
+        let t = timer::monotonic_ms();
+        chutes.retain(|c| t.saturating_sub(*c) < EN_MS);
+        chutes.push(t);
+        crate::serial_println!("BOUCHAUD_BUREAU_RING3 tombe cause=\"{}\" chutes={} applications={}", cause, chutes.len(), clients::nombre());
+        if chutes.len() >= CHUTES {
+            // Une application le fait peut-etre tomber : il repart sans elles, et sans se presser.
+            clients::ferme_tout();
+            annonce("Le bureau ne démarre pas. Nouvel essai dans quelques secondes.");
+            task::sleep_ticks(timer::ms_to_ticks(5_000));
         }
+        *CAUSE.lock() = cause;
     }
+    clients::ferme_tout();
+}
+
+fn annonce(texte: &str) {
+    use crate::drivers::gfx;
+    gfx::clear(0);
+    let l = gfx::text_width(texte, 20.0, false);
+    gfx::draw_text_prop(gfx::width().saturating_sub(l) / 2, gfx::height() / 2, texte, 0xE6EDF3, 20.0, false);
+    gfx::present();
 }
 
 /// Le fil « desktop » a panique : son programme part avant que rien d'autre ne lise le
@@ -203,6 +205,7 @@ pub fn releve(garde: bool, cause: &str) -> Option<usize> {
 
 /// Une vie du programme. `Err` : ce qui l'a fait tomber.
 fn vie() -> Result<(), String> {
+    VU_A.store(timer::monotonic_ms(), Release);
     QUITTE.store(false, Release);
     FIL.store(0, Release);
     (*CONFIE.lock(), *RENDU.lock()) = (None, None);
@@ -226,16 +229,21 @@ fn vie() -> Result<(), String> {
     let mut menage = 0;
     let code = loop {
         let billet = DEMANDE.ticket();
-        task::note_wm_heartbeat();
         let confie = CONFIE.lock().take();
         if let Some((numero, entree)) = confie {
             let r = execute(numero, &entree);
+            VU_A.store(timer::monotonic_ms(), Release);
             *RENDU.lock() = Some(r);
             REPONSE.wake_all();
             continue;
         }
         if let Some(code) = task::code_de_sortie(pid) { break code; }
         let t = timer::monotonic_ms();
+        if t.saturating_sub(VU_A.load(Acquire)) > MUET_MS {
+            crate::serial_println!("BOUCHAUD_BUREAU_RING3 muet_ms={}", MUET_MS);
+            task::tue_processus(pid, 137);
+            VU_A.store(t, Release);
+        }
         if t >= menage {
             tour(t);
             menage = t + 20;

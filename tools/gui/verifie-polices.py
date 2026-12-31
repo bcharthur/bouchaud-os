@@ -59,7 +59,13 @@ def fichiers_du_manifeste() -> set[str]:
 
 def fichiers_declares_en_octets() -> set[str]:
     source = MANIFESTE.read_text(encoding="utf-8")
-    inclus = set(re.findall(r'include_bytes!\("\.\./assets/fonts/([^"]+)"\)', source))
+    # `embarquee!` et `comprimee!` valent `include_bytes!` dans le noyau ; le programme
+    # du bureau relit ce que le noyau a depose.
+    for macro in ('embarquee { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }',
+                  'comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }'):
+        if f"#[cfg(not(bureau_ring3))]\nmacro_rules! {macro}" not in source:
+            return set()
+    inclus = set(re.findall(r'embarquee!\("\.\./assets/fonts/([^"]+)"\)', source))
     # `DejaVuSans.ttf` passe par `gui::font::FONT_DATA` plutot que par un
     # `include_bytes!` direct : c'est la meme police, chargee une seule fois
     # pour le rasterizer du bureau.
@@ -69,7 +75,7 @@ def fichiers_declares_en_octets() -> set[str]:
     liste = re.search(r"for nom in \[([^\]]*)\] \{\s*let chemin = format!\(\"src/assets/fonts/", construction)
     compressees = set(re.findall(r'"([^"]+)"', liste.group(1))) if liste else set()
     inclus |= compressees & set(
-        re.findall(r'include_bytes!\(concat!\(env!\("OUT_DIR"\), "/([^"]+)\.deflate"\)\)', source))
+        re.findall(r'comprimee!\("/([^"]+)\.deflate"\)', source))
     if "FONT_DATA" in source:
         police = RACINE / "src" / "gui" / "font.rs"
         for nom in re.findall(

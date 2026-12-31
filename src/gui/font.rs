@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 //
 // Publique : `kernel::sysroot` la depose telle quelle dans `/usr/share/fonts`
 // pour les programmes utilisateur, plutot que de l'embarquer une seconde fois.
+#[cfg(not(bureau_ring3))]
 pub static FONT_DATA: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
 
 // ----------------------------------------------------------------------------
@@ -406,7 +407,11 @@ fn font() -> Option<&'static Font> {
     unsafe {
         if !TRIED {
             TRIED = true;
-            FONT = Font::parse(FONT_DATA);
+            #[cfg(not(bureau_ring3))]
+            let donnees = FONT_DATA;
+            #[cfg(bureau_ring3)]
+            let donnees = alloc::vec::Vec::leak(crate::gui::polices::deposee("DejaVuSans.ttf"));
+            FONT = Font::parse(donnees);
             CACHE = Some(BTreeMap::new());
             if FONT.is_some() {
                 crate::serial_println!("[font_ttf] DejaVuSans charge (upem={})", FONT.as_ref().unwrap().upem as u32);

@@ -1,4 +1,4 @@
-//! Les images et les polices du bureau sont preparees par le `build.rs` du noyau, qui
+//! Les images du bureau sont preparees par le `build.rs` du noyau, qui
 //! construit ce programme : il en donne le dossier.
 use std::{env, fs, path::Path};
 
@@ -19,9 +19,6 @@ fn main() {
 
 fn copie(de: &Path, vers: &Path) {
     println!("cargo:rerun-if-changed={}", de.join("atelier").display());
-    for nom in ["DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"] {
-        fs::copy(de.join(format!("{nom}.deflate")), vers.join(format!("{nom}.deflate"))).expect("police");
-    }
     for d in ["apps", "fichiers", "logo", "symboles"] {
         let (de, vers) = (de.join("atelier").join(d), vers.join("atelier").join(d));
         fs::create_dir_all(&vers).expect("dossier");
