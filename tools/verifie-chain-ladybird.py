@@ -65,6 +65,7 @@ ORDRE = [
     "prepare-etapes.py",
     "prepare-mesures-gardees.py",
     "prepare-images-reduites.py",
+    "prepare-zones-sales.py",
     "prepare-echange-processus.py",
     "prepare-cookie-apres-transfert.py",
     "prepare-telechargement-court.py",

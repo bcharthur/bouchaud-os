@@ -189,7 +189,7 @@ static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,""")
         "skia_image_for_video_sink(VideoSinkResourceId id, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context) const\n",
         "skia_image_for_video_sink(VideoSinkResourceId id, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, Gfx::IntSize montree) const\n"), (
         "    auto cached_image_matches = [&] {\n        if (!cached_image_storage.image)\n            return false;\n        if (cached_image_storage.pool_id",
-        "    auto const moities = moities_possibles(frame->yuv_data(), montree);\n    auto cached_image_matches = [&] {\n        if (!cached_image_storage.image)\n            return false;\n"
+        "    auto const moities = moities_possibles(frame->yuv_data(), montree);\n    static Gfx::IntSize annoncee; // la qualite que le site a choisie\n    if (auto const source = frame->yuv_data().size(); source != annoncee) {\n        annoncee = source;\n        warnln(\"[LB:VIDEO] source={}x{} montree={}x{} moities={}\", source.width(), source.height(), montree.width(), montree.height(), moities);\n    }\n    auto cached_image_matches = [&] {\n        if (!cached_image_storage.image)\n            return false;\n"
         "        if (cached_image_storage.moities > moities)\n            return false;\n        if (cached_image_storage.pool_id"), (
         "    cached_image_storage.skia_backend_context = skia_backend_context;\n    cached_image_storage.image = image;\n",
         "    cached_image_storage.skia_backend_context = skia_backend_context;\n    cached_image_storage.image = image;\n    cached_image_storage.moities = moities;\n"), (
