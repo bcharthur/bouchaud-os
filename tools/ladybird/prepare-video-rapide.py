@@ -49,8 +49,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         EchelleVideo moteur;
         sk_sp<SkData> tampons[3];
         sk_sp<SkImage> derniere;
-        sk_sp<SkImage> bandes[3];
-        int hauts[4] {};
+        sk_sp<SkImage> morceaux[5];
+        SkIPoint coins[5] {};
         u32 source { 0 };
         SkColorType couleurs { kUnknown_SkColorType };
     };
@@ -76,8 +76,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     if (!etat->derniere || etat->source != image.uniqueID() || etat->couleurs != couleurs
         || etat->derniere->width() != place.width() || etat->derniere->height() != place.height()) {
         etat->derniere = nullptr;
-        for (auto& bande : etat->bandes)
-            bande = nullptr;
+        for (auto& morceau : etat->morceaux)
+            morceau = nullptr;
         // `YUVData::to_bitmap` rend un bitmap dit transparent, dont l'alpha vaut
         // toujours 255 : le dire opaque evite un melange pixel par pixel.
         auto infos = pixels.info().makeWH(place.width(), place.height()).makeColorType(couleurs).makeAlphaType(kOpaque_SkAlphaType);
@@ -101,23 +101,35 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         etat->couleurs = couleurs;
         if (!etat->derniere)
             return false;
-        // Des coins arrondis privent toute l'image de la copie directe de Skia : seules
-        // les bandes du haut et du bas, qui les contiennent, la perdent.
-        auto const bord = AK::min(32, place.height() / 3);
-        int const hauts[4] { 0, bord, place.height() - bord, place.height() };
-        for (int i = 0; i < 3; ++i) {
-            etat->hauts[i] = hauts[i];
-            if (hauts[i + 1] == hauts[i])
+        // Des coins arrondis, ou un bord entre deux points, privent toute l'image de la
+        // copie directe de Skia. Les bords, a part, sont seuls a la perdre : 0,24 ms
+        // au lieu de 1,6 pour 732 sur 412.
+        auto const l = place.width();
+        auto const h = place.height();
+        auto const haut = AK::min(16, h / 3);
+        auto const cote = AK::min(2, l / 3);
+        SkIRect const zones[5] {
+            SkIRect::MakeXYWH(0, 0, l, haut),
+            SkIRect::MakeXYWH(0, h - haut, l, haut),
+            SkIRect::MakeXYWH(0, haut, cote, h - 2 * haut),
+            SkIRect::MakeXYWH(l - cote, haut, cote, h - 2 * haut),
+            SkIRect::MakeXYWH(cote, haut, l - 2 * cote, h - 2 * haut),
+        };
+        for (int i = 0; i < 5; ++i) {
+            auto const& zone = zones[i];
+            etat->coins[i] = zone.topLeft();
+            if (zone.isEmpty())
                 continue;
-            SkPixmap bande(infos.makeWH(place.width(), hauts[i + 1] - hauts[i]), static_cast<u8 const*>((*libre)->data()) + infos.minRowBytes() * hauts[i], infos.minRowBytes());
-            etat->bandes[i] = SkImages::RasterFromPixmap(bande, [](void const*, void* tenu) { delete static_cast<sk_sp<SkData>*>(tenu); }, new sk_sp<SkData>(*libre));
+            auto const* debut = static_cast<u8 const*>((*libre)->data()) + infos.minRowBytes() * zone.y() + 4 * static_cast<size_t>(zone.x());
+            SkPixmap morceau(infos.makeWH(zone.width(), zone.height()), debut, infos.minRowBytes());
+            etat->morceaux[i] = SkImages::RasterFromPixmap(morceau, [](void const*, void* tenu) { delete static_cast<sk_sp<SkData>*>(tenu); }, new sk_sp<SkData>(*libre));
         }
     }
     canvas.save();
     canvas.resetMatrix();
-    for (int i = 0; i < 3; ++i) {
-        if (etat->bandes[i])
-            canvas.drawImage(etat->bandes[i].get(), place.x(), place.y() + etat->hauts[i], SkSamplingOptions(SkFilterMode::kNearest));
+    for (int i = 0; i < 5; ++i) {
+        if (etat->morceaux[i])
+            canvas.drawImage(etat->morceaux[i].get(), place.x() + etat->coins[i].x(), place.y() + etat->coins[i].y(), SkSamplingOptions(SkFilterMode::kNearest));
     }
     canvas.restore();
     return true;

@@ -181,7 +181,9 @@ pub fn publie_profil_rip_avec(cede: &mut dyn FnMut()) {
         let image = process_by_pid(fil.pid)
             .map(|p| p.metadata.lock().name.clone())
             .unwrap_or_default();
-        let top = profil_top(&mut fil.seaux, 8);
+        // Un fil au quart d'un coeur ou plus : assez de detail pour repartir son temps
+        // entre fonctions, pas seulement nommer ses boucles les plus serrees.
+        let top = profil_top(&mut fil.seaux, if fil.user >= 300 { 80 } else { 8 });
         let topn = profil_top(&mut fil.seaux_noyau, 4);
         crate::serial_println!(
             "[PERF-RIP] t={} pid={} tid={} image={} user={} noyau={} base={:#x} top={} topn={}",
