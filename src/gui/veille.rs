@@ -9,12 +9,13 @@
 //! heurtee ne doit pas rallumer la piece. L'appui qui reveille n'est transmis a
 //! personne, et une session protegee est redemandee avant de montrer le bureau.
 
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::drivers::{dcn_mode, keyboard};
 use crate::gui::{framebuffer as fb, mouse};
 use crate::kernel::sync::reveil::INTERFACE;
-use crate::kernel::{task, timer};
+use crate::kernel::{sync::SpinLock, task, timer};
 
 static DEMANDE: AtomicBool = AtomicBool::new(false);
 
@@ -41,11 +42,24 @@ fn touche_enfoncee() -> bool {
     appui
 }
 
-/// Dort jusqu'a une touche ou un clic, puis redemande la session si elle est
-/// protegee. `clients` : les applications ouvertes sur le bureau.
-pub fn dort(clients: &[u32]) {
+/// Dort, puis redemande la session si elle est protegee. `clients` : les
+/// applications ouvertes sur le bureau.
+pub fn dort(clients: Vec<u32>) {
+    retient(clients);
+    if sommeille() != "arret" {
+        crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Veille);
+    }
+}
+
+/// Ce que gelera une veille commencee sous l'ecran de verrouillage.
+static CLIENTS: SpinLock<Vec<u32>> = SpinLock::new(Vec::new());
+pub fn retient(clients: Vec<u32>) { *CLIENTS.lock() = clients; }
+
+/// Dort jusqu'a une touche ou un clic. Rend ce qui a reveille.
+pub fn sommeille() -> &'static str {
+    let clients = CLIENTS.lock().clone();
     let debut = timer::monotonic_ms();
-    let geles = task::gele_applications(clients);
+    let geles = task::gele_applications(&clients);
     crate::drivers::ac97::arrete();
     crate::drivers::dcn_curseur::cache();
     image_noire();
@@ -82,7 +96,5 @@ pub fn dort(clients: &[u32]) {
     task::degele_applications();
     crate::serial_println!("BOUCHAUD_VEILLE sortie cause={} duree_ms={} rallumage_ms={} ecran={}",
         cause, reveil - debut, timer::monotonic_ms() - reveil, rallumee.err().unwrap_or("ok"));
-    if cause != "arret" {
-        crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Veille);
-    }
+    cause
 }

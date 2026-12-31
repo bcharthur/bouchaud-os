@@ -941,6 +941,8 @@ fn boucle() {
     // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
     let mut appuis_vus = mouse::appuis_gauche();
     let mut appuis_droit_vus = mouse::appuis_droit();
+    // BOUCHAUD_VEILLE_V1 : le clic qui a reveille l'ecran est encore tenu.
+    let mut reveil_tenu = false;
     // Bouton DROIT : menu contextuel des applications natives (Fichiers).
     let mut drag: Option<Drag> = None;
     // Position du pointeur a l'appui qui a ouvert le glissement en cours.
@@ -1190,7 +1192,10 @@ fn boucle() {
             }
             let delai = crate::users::identifiants::inactivite_s() as u64 * 1000;
             if crate::gui::verrou::rattrape() || crate::users::verrou::doit_verrouiller(maintenant.wrapping_sub(derniere_activite), delai)
-                && crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Inactivite)
+                && {
+                    crate::gui::veille::retient(clients_ouverts(&wins));
+                    crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Inactivite)
+                }
             {
                 degats.tout();
                 sale = true;
@@ -1205,8 +1210,11 @@ fn boucle() {
                 || wins.iter().any(|w| !w.window.min && w.window.plein_ecran());
             let seul = crate::gui::atelier::reglages::choix().doit_dormir(maintenant.wrapping_sub(derniere_activite), occupe);
             if crate::gui::veille::demandee() || seul {
-                let clients: Vec<u32> = wins.iter().filter_map(|w| w.app.client()).map(|c| c.pid).collect();
-                crate::gui::veille::dort(&clients);
+                crate::gui::veille::dort(clients_ouverts(&wins));
+                // Le clic qui reveille n'est pour personne, jusqu'a son relachement.
+                appuis_vus = mouse::appuis_gauche();
+                reveil_tenu = mouse::left_down();
+                prev_left = false;
                 derniere_activite = crate::kernel::timer::monotonic_ms();
                 degats.tout();
                 sale = true;
@@ -1317,6 +1325,7 @@ fn boucle() {
             if evenement.modificateurs.ctrl && evenement.modificateurs.alt
                 && matches!(k, Key::Char(b'l') | Key::Char(b'L'))
             {
+                crate::gui::veille::retient(clients_ouverts(&wins));
                 if crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Verrouillage) {
                     degats.tout();
                     derniere_activite = crate::kernel::timer::monotonic_ms();
@@ -1438,7 +1447,12 @@ fn boucle() {
         let mut wheel = mouse::take_wheel();
         // Lu une seule fois : un bouton relache entre deux lectures serait un
         // clic pour le bureau, et rien pour l'application.
-        let boutons_lus = mouse::buttons() as u32;
+        let mut boutons_lus = mouse::buttons() as u32;
+        if reveil_tenu {
+            reveil_tenu = boutons_lus & 1 != 0;
+            boutons_lus &= !1;
+            appuis_vus = mouse::appuis_gauche();
+        }
         let mut left = boutons_lus & 1 != 0;
         // BOUCHAUD_CLIC_PERDU_V1 : un clic entier tombe entre deux tours (trame
         // longue) ; il est rejoue ici pour un tour, relache au tour suivant.
@@ -2948,6 +2962,9 @@ fn fond_visible(wins: &[Win], panneau: Option<Rect>, zones: &mut [Rect; fond_ani
     }
     *n != 0
 }
+
+/// Les programmes derriere les fenetres ouvertes.
+fn clients_ouverts(wins: &[Win]) -> Vec<u32> { wins.iter().filter_map(|w| w.app.client()).map(|c| c.pid).collect() }
 
 /// Ecrit dans le journal qui consomme le processeur et la memoire.
 ///
