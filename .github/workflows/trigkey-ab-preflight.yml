@@ -32,6 +32,7 @@ on:
       - 'tools/release/assemble_systeme.sh'
       - 'tools/release/build_bo_ota.sh'
       - 'tools/release/build_fichiers.sh'
+      - 'tools/release/build_commande.sh'
       - 'userland/libs/bo/**'
       - 'userland/apps/fichiers/**'
       - 'userland/services/ota/**'

@@ -606,15 +606,25 @@ pub fn draw_text(x: i32, y_top: i32, s: &str, rgb: u32, px: i32, bold: bool) -> 
 }
 
 static mut MONO: Option<Option<Font>> = None;
-static mut MONO_CACHE: BTreeMap<(char, i32), Glyph> = BTreeMap::new();
 
-/// Un caractere a chasse fixe, sommet a `y_top` ; ce que la police n'a pas est
-/// remplace par un point median. Rasteriseur maison : `fontdue` garderait en
-/// memoire toute une seconde police pour les quelques glyphes d'une console.
-pub fn draw_mono(x: i32, y_top: i32, c: char, rgb: u32, px: i32, bold: bool) {
+/// Un caractere a chasse fixe, pour l'atlas des applications : (largeur, hauteur,
+/// gauche, haut, avance, couverture), et `None` si la police ne l'a pas.
+/// Rasteriseur maison : `fontdue` garderait en memoire toute une seconde police.
+pub fn glyphe_mono(c: char, px: i32) -> Option<(usize, usize, i32, i32, i32, Vec<u8>)> {
+    let f = police_mono()?;
+    let gid = match f.glyph_id(c) { 0 => return None, g => g };
+    let g = raster_glyph(f, gid, px);
+    Some((g.w, g.h, g.left, g.top, g.advance, g.cov))
+}
+
+pub fn ascendante_mono(px: i32) -> Option<i32> {
+    police_mono().map(|f| (f.ascent * px as f32 / f.upem + 0.5) as i32)
+}
+
+fn police_mono() -> Option<&'static Font> {
     // SAFETY : fil unique du gestionnaire de fenetres, comme `FD_CACHE`.
-    let (police, cache) = unsafe { (&mut *core::ptr::addr_of_mut!(MONO), &mut *core::ptr::addr_of_mut!(MONO_CACHE)) };
-    let police = police.get_or_insert_with(|| {
+    let police = unsafe { &mut *core::ptr::addr_of_mut!(MONO) };
+    police.get_or_insert_with(|| {
         use crate::gui::polices::{manifeste, Famille, Graisse};
         manifeste().into_iter().find(|p| p.famille == Famille::Mono && p.graisse == Graisse::Normale)
             .and_then(|p| Font::parse(match p.fichier_complet() {
@@ -622,14 +632,7 @@ pub fn draw_mono(x: i32, y_top: i32, c: char, rgb: u32, px: i32, bold: bool) {
                 alloc::borrow::Cow::Borrowed(o) => o,
                 alloc::borrow::Cow::Owned(o) => alloc::boxed::Box::leak(o.into_boxed_slice()),
             }))
-    });
-    let Some(f) = police.as_ref() else { return };
-    let base = y_top + (f.ascent * px as f32 / f.upem + 0.5) as i32;
-    let g = cache.entry((c, px)).or_insert_with(|| {
-        let gid = match f.glyph_id(c) { 0 => f.glyph_id('\u{b7}'), g => g };
-        raster_glyph(f, gid, px)
-    });
-    blit_glyph(g, x + g.left, base - g.top, rgb, bold);
+    }).as_ref()
 }
 
 /// BOUCHAUD_ATLAS_POLICE_V1 -- un glyphe tel que le bureau le dessine, pour

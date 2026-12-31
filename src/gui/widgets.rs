@@ -1304,10 +1304,8 @@ fn draw_window(w: &Win, focused: bool) {
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que
     // `paint_window_shape_spans` : le plan de scene n'a rien a apprendre.
-    // Le terminal reste sombre dans les deux apparences ; ailleurs, le corps a
-    // la couleur du contenu, qui laisse deux pixels tout autour.
-    let corps = if matches!(&w.app, App::Terminal { .. }) { crate::gui::theme::COLOR_SURFACE }
-        else { crate::gui::atelier::reglages::palette().contenu };
+    // Le corps a la couleur du contenu, qui laisse deux pixels tout autour.
+    let corps = crate::gui::atelier::reglages::palette().contenu;
     crate::gui::atelier::matiere::fenetre(geometry.outer, window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT, focused, corps, opaque);
     let coins = CoinsBas::garde(geometry.outer, window::rayon(w), damage);

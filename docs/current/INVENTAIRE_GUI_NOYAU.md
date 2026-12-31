@@ -50,17 +50,16 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 - **Primitive ajoutée :** `Genre::OuvreDocument` (ouvrir un document dans Notes), accepté du seul `/bin/fichiers-gui` au premier plan.
 - **Supprimable :** **supprimé**, avec `FileSystem::deplace`, la copie en fond de `cle_usb` et les icônes de fichiers embarquées dans le noyau.
 
-### `apps/terminal.rs` + aiguillage dans `apps/mod.rs`
+### `apps/terminal.rs`
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Terminal intégré |
-| Dépendances | `shell::run_capture` (shell noyau) |
-| Pourquoi dans le noyau | Le shell est lui-même dans le noyau |
-| Cible | Ring 3 : un émulateur de terminal + un shell ring 3 |
+| Responsabilité | Terminal et son agent |
+| Cible | Ring 3, client BOGU |
+| État | **Fait** (`commande-gui`, `userland/apps/commande`) : la mise en page, l'agent, l'historique, la palette et les programmes lancés (de vrais fils de la fenêtre) sont hors du noyau. |
 
-- **Primitives nécessaires :** pseudo-terminal (pty), shell utilisateur.
-- **Supprimable :** `terminal.rs` et l'aiguillage `App::Terminal`.
+- **Primitive ajoutée :** `Genre::Commande`, une ligne du shell exécutée par le noyau, acceptée du seul `/bin/commande-gui` au premier plan. Le **shell lui-même reste dans le noyau** : c'est la prochaine étape.
+- **Supprimable :** **supprimé**, avec `App::Terminal` et l'aiguillage du clavier et de la molette vers les vues du noyau.
 
 ### `apps/services.rs`, `gui/services.rs` (1 896 lignes)
 

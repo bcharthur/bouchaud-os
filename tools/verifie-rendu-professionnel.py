@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 interfaces = [
     "src/gui/apps/insights.rs",
     "src/gui/apps/services.rs",
-    "src/gui/apps/terminal.rs",
     "src/gui/power_screen.rs",
 ]
 erreurs: list[str] = []
@@ -21,14 +20,19 @@ for relatif in interfaces:
     for ancien in ("fb::draw_text(", "fb::draw_text_rgb("):
         if ancien in texte:
             erreurs.append(f"{relatif}: ancien moteur bitmap encore utilise ({ancien})")
-    # Bouchaud Commande aligne des colonnes : TrueType aussi, a chasse fixe.
-    moteur = "font::draw_mono(" if relatif.endswith("/terminal.rs") else "draw_text_prop"
+    moteur = "draw_text_prop"
     if moteur not in texte:
         erreurs.append(f"{relatif}: aucun rendu TrueType ({moteur})")
 police = (ROOT / "src/gui/font.rs").read_text(encoding="utf-8")
-mono = police[police.index("pub fn draw_mono("):police.index("BOUCHAUD_ATLAS_POLICE_V1")]
+mono = police[police.index("pub fn glyphe_mono("):police.index("BOUCHAUD_ATLAS_POLICE_V1")]
 if "raster_glyph(" not in mono or "Famille::Mono" not in mono:
     erreurs.append("font.rs: la chasse fixe ne vient plus de la police TrueType Mono")
+# Bouchaud Commande (anneau 3) aligne des colonnes : TrueType aussi, a chasse fixe,
+# par l'atlas que le noyau publie.
+if "font::glyphe_mono(c, MONO)" not in (ROOT / "src/gui/atlas_police.rs").read_text(encoding="utf-8"):
+    erreurs.append("atlas_police.rs: la chasse fixe n'est plus publiee aux applications")
+if ".case(" not in (ROOT / "userland/apps/commande/src/dessin.rs").read_text(encoding="utf-8"):
+    erreurs.append("Bouchaud Commande: aucun rendu TrueType a chasse fixe (Toile::case)")
 
 bochs = (ROOT / "src/drivers/display/bochs.rs").read_text(encoding="utf-8")
 debut_prop = bochs.index("pub fn draw_text_prop")

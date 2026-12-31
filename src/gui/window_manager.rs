@@ -995,11 +995,9 @@ fn boucle() {
     // vu au demarrage. Le Terminal ne s'ouvre plus qu'a la demande.
     #[cfg(not(feature = "reference-desktop"))]
     if lancement_explicite {
-        let fenetre = make_app(0, home, &mut spawn_n);
-        if matches!(fenetre.app, App::Terminal { .. }) {
-            crate::serial_println!("BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 repli_terminal_refuse=1");
-        } else {
-            ouvre_fenetre(&mut wins, fenetre, &mut degats);
+        match make_app(window::KIND_COMMANDE, home, &mut spawn_n) {
+            Some(fenetre) => ouvre_fenetre(&mut wins, fenetre, &mut degats),
+            None => crate::serial_println!("BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 repli_terminal_refuse=1"),
         }
     }
     for kind in window::fenetres_demandees_au_demarrage() {
@@ -1369,21 +1367,11 @@ fn boucle() {
             if k == Key::Other && (menu_open || !client_actif) {
                 sale = true;
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                // Une application native peut prendre Echap pour elle (un menu
-                // contextuel ouvert se ferme) : la fenetre ne se ferme pas.
-                let prise = !menu_open && actif.map_or(false, |i| {
-                    !window::est_client(&wins[i]) && apps::app_echap(&mut wins[i])
-                });
                 if menu_open {
                     ferme_menu(&mut menu_open, &mut degats);
                 } else {
                     use crate::gui::atelier::session::{action_echap, EchapSansMenu};
-                    match action_echap(prise, !wins.is_empty()) {
-                        EchapSansMenu::PrisParApplication => {
-                            if let Some(i) = actif {
-                                degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[i]));
-                            }
-                        }
+                    match action_echap(!wins.is_empty()) {
                         EchapSansMenu::FermerFenetre => {
                             if !ferme_fenetre_du_dessus(&mut wins, &mut degats) {
                                 crate::serial_println!("BOUCHAUD_ATELIER_ECHAP_IGNOREE raison=aucune_fenetre_fermable");
@@ -1404,14 +1392,8 @@ fn boucle() {
                     note_entree_bureau(&mut veilleur, maintenant);
                     continue;
                 }
-                // Application du noyau : c'est le bureau qui la dessine, donc
-                // c'est bien lui qui se salit — mais sa fenetre seulement.
-                sale = true;
-                degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
+                // Les vues de diagnostic du noyau ne lisent pas le clavier.
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                if apps::key_to_app(&mut wins[index], k, &evenement, home) {
-                    ferme_fenetre(&mut wins, index, &mut degats);
-                }
             }
         }
 
@@ -2187,14 +2169,6 @@ fn boucle() {
             degats.tout();
         }
 
-        for w in &mut wins {
-            let App::Terminal(t) = &mut w.app else { continue };
-            if t.pompe() && !w.min {
-                sale = true;
-                degats.ajoute(Origine::Fenetre, empreinte_fenetre(w));
-            }
-        }
-
         // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
         // d'ouvrir un logiciel installe par le titre « x11:COMMANDE ». La commande
         // doit etre un fichier de /usr/bin sans espace ni « .. » : le pont X11 la
@@ -2839,8 +2813,7 @@ fn boucle() {
             (a, b) => a.or(b),
         };
         let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns(),
-            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000),
-            crate::gui::apps::terminal::echeance_ns(&wins)].into_iter().flatten().min();
+            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -3811,6 +3784,11 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// texte utilise la police d'Atelier publiee par le noyau
 /// (`gui::atlas_police`).
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
+/// BOUCHAUD_COMMANDE_RING3_V1 : le terminal et son agent
+/// (`userland/apps/commande`). Lui seul demande une commande du shell
+/// (`terminal_exec::demande`).
+pub(crate) const CHEMIN_COMMANDE: &str = "/bin/commande-gui";
+const ZONE_COMMANDE: (i32, i32) = (896, 564);
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
 pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
@@ -4101,6 +4079,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     // Applications ring 3 sans double dans le noyau : si le programme manque a
     // l'image, rien ne s'ouvre et `BOUCHAUD_APP_LAUNCH_ERROR` le dit.
     let ring3 = match kind {
+        window::KIND_COMMANDE => Some((CHEMIN_COMMANDE, window::TITRE_COMMANDE, ZONE_COMMANDE)),
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
         window::KIND_NOTES => Some((CHEMIN_NOTES, "Notes", ZONE_NOTES)),
         window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
@@ -4120,8 +4099,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         lance_application_zone(wins, cwd, degats, chemin, titre, zone);
         return;
     }
-    let fenetre = make_app(kind, cwd, spawn_n);
-    ouvre_fenetre(wins, fenetre, degats);
+    if let Some(fenetre) = make_app(kind, cwd, spawn_n) { ouvre_fenetre(wins, fenetre, degats) }
 }
 
 /// BOUCHAUD_GUI_CLIENT_GENERIQUE_V1 : lance n'importe quel programme ring 3
@@ -4330,17 +4308,13 @@ fn handle_wheel(
                 // fond, la barre et les cadres n'ont pas bouge.
                 return false;
             }
-            // Une application du noyau, pas le navigateur : le cran est bien
-            // consomme, mais pas par la page. C'est une reponse a « ou est
-            // passe mon defilement », pas une panne.
+            // Une vue du noyau : le cran est consomme et ne defile rien. C'est une
+            // reponse a « ou est passe mon defilement », pas une panne.
             crate::serial_println!(
                 "[GUI-WHEEL-APP] fenetre={} screen_x={} screen_y={} dy={}",
                 i, mx, my, delta,
             );
-            apps::wheel_to_app(&mut wins[i], mx, my, delta);
-            // Celle-la, c'est le bureau qui la dessine : sa fenetre se salit.
-            degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[i]));
-            return true;
+            return false;
         }
     }
     crate::serial_println!(

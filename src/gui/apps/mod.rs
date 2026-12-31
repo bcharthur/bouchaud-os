@@ -1,29 +1,14 @@
 //! Applications natives du bureau et aiguillage des événements.
 //!
-//! Ce module connecte le gestionnaire de fenêtres aux applications :
-//! terminal, explorateur de fichiers, calculatrice, moniteur système.
-//!
-//! Le navigateur ne figure plus ici : il vit en ring 3, dans
-//! `tools/userland/navigateur/`, et s'affiche par Qt sur `/dev/fb0`.
+//! Il n'en reste que deux dans le noyau, des vues de diagnostic : Services et
+//! Insights. Tout le reste, Bouchaud Commande comprise, tourne en anneau 3.
 
 pub(crate) mod releve;
 pub mod insights;
 pub mod services;
-pub mod terminal;
 pub(crate) mod terminal_exec;
 
-use crate::gui::event::Key;
 use crate::gui::window::{App, Win, TITLE_H};
-use crate::fs::ramfs;
-
-fn journal_gui_special(cmd: &str, cwd: usize, status: i32, sortie: Option<&str>) {
-    let chemin = ramfs::path_string(&ramfs::fs(), cwd);
-    crate::kernel::blackbox::terminal_commande("gui", &chemin, cmd);
-    if let Some(texte) = sortie {
-        crate::kernel::blackbox::terminal_sortie_texte("gui", texte);
-    }
-    crate::kernel::blackbox::terminal_resultat("gui", status);
-}
 
 // ── Demandes d'ouverture ──────────────────────────────────────────────────────
 //
@@ -51,28 +36,11 @@ pub(crate) fn demande_native(chemin: alloc::string::String) { *DEMANDE_NATIVE.lo
 
 pub(crate) fn prends_demande_native() -> Option<alloc::string::String> { DEMANDE_NATIVE.lock().take() }
 
-// ── Clavier ───────────────────────────────────────────────────────────────────
-
-/// Transmet une touche à l'application de la fenêtre active.
-/// Retourne `true` si l'application demande sa fermeture.
-pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::KeyEvent, _home: usize) -> bool {
-    let ctrl = evenement.modificateurs.ctrl;
-    let new_title: Option<alloc::string::String> = None;
-
-    let close = match &mut w.app {
-        App::Terminal(t) => t.touche(k, evenement),
-
-        _ => false,
-    };
-
-    if let Some(t) = new_title { w.title = t; }
-    close
-}
-
-/// La touche vue par un champ de saisie. Le caractere est celui du clavier,
-/// accents compris, et non son repli ASCII.
+/// La touche vue par un champ de saisie du bureau. Le caractere est celui du
+/// clavier, accents compris, et non son repli ASCII.
 pub(crate) fn geste(e: &crate::gui::event::KeyEvent) -> Option<crate::gui::atelier::saisie::Geste> {
     use crate::gui::atelier::saisie::Geste;
+    use crate::gui::event::Key;
     Some(match e.logique {
         Key::Char(c) => Geste::Caractere(char::from_u32(e.unicode).filter(|_| e.unicode != 0).unwrap_or(c as char)),
         Key::Backspace => Geste::Retour,
@@ -89,29 +57,8 @@ pub(crate) fn geste(e: &crate::gui::event::KeyEvent) -> Option<crate::gui::ateli
 
 pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
     let (x, y) = (mx - w.window.x - 3, my - w.window.y - TITLE_H - 2);
-    let (l, h) = (w.w - 6, w.h - TITLE_H - 4);
     match &mut w.app {
         App::Services => services::click(x, y),
-        App::Terminal(t) => t.clic(x, y, l, h),
-        _ => {}
-    }
-}
-
-/// Echap dans une application native : rend `true` si l'application l'a pris
-/// (un menu contextuel s'est ferme). Sinon le bureau ferme la fenetre, comme
-/// avant.
-pub(crate) fn app_echap(w: &mut Win) -> bool {
-    if let App::Terminal(t) = &mut w.app {
-        t.echap();
-        return true;
-    }
-    false
-}
-
-pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
-    if delta == 0 { return; }
-    match &mut w.app {
-        App::Terminal(t) => t.molette(delta),
         _ => {}
     }
 }
@@ -147,7 +94,6 @@ pub(crate) fn draw_app(w: &Win) {
         return;
     }
     match &w.app {
-        App::Terminal(t) => t.dessine(bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),
         App::Insights                       => insights::draw(bx, by, bw, bh),
         // Le contenu d'un client ring 3 n'est pas dessine : il est *compose*.

@@ -15,7 +15,7 @@ mod jetons;
 mod mouvement;
 #[path = "../../src/gui/atelier/dock.rs"]
 mod dock;
-#[path = "../../src/gui/atelier/console.rs"]
+#[path = "../../userland/apps/commande/src/console.rs"]
 mod console;
 #[path = "../../src/gui/atelier/centre.rs"]
 mod centre;

@@ -174,7 +174,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 24] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    (TITRE_COMMANDE, 0), ("Fichiers", KIND_FICHIERS), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
+    (TITRE_COMMANDE, KIND_COMMANDE), ("Fichiers", KIND_FICHIERS), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
@@ -207,7 +207,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 8] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", KIND_FICHIERS), ("Réglages", KIND_SERVICES),
+    ("Calculatrice", 4), (TITRE_COMMANDE, KIND_COMMANDE), ("Fichiers", KIND_FICHIERS), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
@@ -247,12 +247,13 @@ pub(crate) const KIND_MONITEUR: usize = 3;
 /// distincte du Moniteur systeme. Lancee par `ouvre_app_integree`.
 pub(crate) const KIND_TACHES: usize = 13;
 pub(crate) const KIND_CALCULATRICE: usize = 4;
+/// Bouchaud Commande (ring 3, `/bin/commande-gui`).
+pub(crate) const KIND_COMMANDE: usize = 0;
 /// Fichiers (ring 3, `/bin/fichiers-gui`).
 pub(crate) const KIND_FICHIERS: usize = 1;
 
 pub(crate) enum App {
     Services,
-    Terminal(alloc::boxed::Box<crate::gui::apps::terminal::Terminal>),
     Insights,
     /// Fenetre d'un client ring 3 : le contenu vient de sa surface partagee.
     Navigateur { client: alloc::boxed::Box<crate::gui::client::Client> },
@@ -701,7 +702,7 @@ pub(crate) fn fenetres_demandees_au_demarrage() -> Vec<usize> {
 }
 
 /// Cree une fenetre d'application a partir d'un index de menu.
-pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
+pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Option<Win> {
     let n = *spawn_n;
     *spawn_n += 1;
     let x = 30 + (n % 6) * 22;
@@ -710,8 +711,7 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     // Le WM cree historiquement un terminal comme premiere fenetre. Pour M8 on
     // reutilise exactement ce point de creation afin de tester un vrai client
     // graphique, avec sa Surface partagee et son canal GUI, sans simuler de clic
-    // souris en CI. En cas d'echec on retombe sur le terminal pour garder un
-    // bureau diagnostic visible.
+    // souris en CI. En cas d'echec, aucune fenetre : le bureau reste visible.
     // LE MEME CHEMIN QUE LE CLIC SUR L'ICONE, pas une fenetre a part.
     //
     // La preuve d'acceptation de la vue Services est une CAPTURE : il faut
@@ -740,9 +740,9 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
             Ok(client) => {
                 let (w, h) = fenetre_pour_zone(NAV_LARGEUR, NAV_HAUTEUR);
                 crate::serial_println!("[gui] BO_AUTOSTART_BROWSER=1 -> /bo-navigateur");
-                return Win::new(TITRE_NAVIGATEUR.to_string(), x, y, w, h,
+                return Some(Win::new(TITRE_NAVIGATEUR.to_string(), x, y, w, h,
                     crate::gui::windowing::WindowFlags::STANDARD,
-                    App::Navigateur { client: alloc::boxed::Box::new(client) });
+                    App::Navigateur { client: alloc::boxed::Box::new(client) }));
             }
             Err(error) => {
                 crate::serial_println!("[gui] autostart navigateur impossible: {}", error);
@@ -750,10 +750,9 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
         }
     }
 
-    match kind {
-        0 => Win::new(TITRE_COMMANDE.to_string(), x, y, 900, 600,
-            crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal(alloc::boxed::Box::new(crate::gui::apps::terminal::Terminal::neuf(home)))),
+    Some(match kind {
+        // Bouchaud Commande est en anneau 3 (`ouvre_app_integree`).
+        KIND_COMMANDE => return None,
         // L'ARBRE NE TENAIT PAS. La premiere capture montrait « Navigateur »
         // hors de l'ecran et les colonnes de droite coupees par le bord : une
         // fenetre dimensionnee pour six lignes Ladybird ne montre pas une
@@ -763,5 +762,5 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
         // KIND_INSIGHTS ; un numero inconnu montre aussi cette vue de diagnostic.
         _ => Win::new("Bouchaud Insights".to_string(), x, y, 660, 490,
             crate::gui::windowing::WindowFlags::STANDARD, App::Insights),
-    }
+    })
 }

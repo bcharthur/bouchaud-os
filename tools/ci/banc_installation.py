@@ -37,6 +37,7 @@ class Banc(banc_permissions.Banc):
         for d in (scen / "bin", scen / "tmp", personnel, scen / "persist/.bouchaud"):
             d.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(RACINE / "tools/release/build_fichiers.sh"), str((scen / "bin/fichiers-gui").resolve())], check=True)
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True)
         chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
         cible = (self.sortie / "cible").resolve()
         subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--bin", "outil1", "--bin", "outil2", "--bin", "outil3",
