@@ -87,7 +87,7 @@ appels! {
     client_lu(pid: u32, pixels: Vec<u32>) -> () = clients::avec(pid, |c| c.note_lecture(&pixels));
     clients_ouverts() -> (Vec<Gardee>, String) = clients::ouverts();
     client_ide(pid: u32, etat: [u32; 3]) -> () = clients::ide(pid, etat);
-    ide_demande() -> () = ide::demande();
+    ide_demande() -> () = { let _ = ide::demande(); };
     ide_ouverture() -> bool = ide::ouverture();
     ide_etat(ouvert: bool) -> [u32; 3] = ide::etat(ouvert);
     lance_seul(chemin: String, env: Vec<String>) -> Result<u32, String> = clients::lance_seul(&chemin, &env);
