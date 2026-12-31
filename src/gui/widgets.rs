@@ -595,7 +595,13 @@ fn draw_ilots(wins: &[Win], centre_ouvert: bool, menu_barre: bool, mx: i32, my: 
         droite = droite.saturating_sub(ECART_ELEMENTS + GLYPHE_BARRE);
         crate::gui::atelier::assets::pose_masque(crate::gui::atelier::assets::SYMBOLE_REGLAGES_16,
             droite, glyphe_y, p.encre, 0xff);
-        dessine_reseau(droite.saturating_sub(ECART_GLYPHE), ligne, glyphe_y);
+        droite = droite.saturating_sub(ECART_GLYPHE);
+        dessine_reseau(droite, ligne, glyphe_y);
+        if let Some(t) = texte_batterie() {
+            let x = droite.saturating_sub(largeur_reseau() + largeur_batterie());
+            let faible = crate::kernel::portable::batterie().is_some_and(|b| b.pourcent <= 15 && !b.secteur);
+            fb::draw_text_prop(x, ligne, &t, if faible { p.danger } else { p.encre_douce }, CORPS_BARRE, false);
+        }
     }
 
     let b = window::ilot(Ilot::Pastille);
@@ -674,7 +680,17 @@ const ECART_LIBELLE: usize = 5;
 
 /// Largeur de la grappe d'etat : indicateur reseau, ecart, glyphe du centre.
 fn largeur_grappe() -> usize {
-    largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE + ECART_ELEMENTS + largeur_horloge()
+    largeur_batterie() + largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE + ECART_ELEMENTS + largeur_horloge()
+}
+
+/// La batterie d'un portable, en toutes lettres : la barre de secours n'en a pas
+/// d'autre dessin. Un `+` dit qu'elle se charge.
+fn texte_batterie() -> Option<String> {
+    crate::kernel::portable::batterie().map(|b| format!("{} %{}", b.pourcent, if b.charge { " +" } else { "" }))
+}
+
+fn largeur_batterie() -> usize {
+    texte_batterie().map_or(0, |t| fb::text_width(&t, CORPS_BARRE, false) + ECART_ELEMENTS)
 }
 
 /// BOUCHAUD_ATELIER3_HORLOGE_V1 : date et heure d'affichage, dans l'ilot d'etat.

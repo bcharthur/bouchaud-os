@@ -5,7 +5,7 @@
 //! lui-meme. La memoire reste alimentee et les services du systeme continuent ;
 //! rien n'est ecrit, rien n'est ferme.
 //!
-//! Une touche ou un clic reveille. Bouger la souris ne suffit pas : une table
+//! Une touche ou un clic reveille, et le capot d'un portable quand on l'ouvre. Bouger la souris ne suffit pas : une table
 //! heurtee ne doit pas rallumer la piece. L'appui qui reveille n'est transmis a
 //! personne, et une session protegee est redemandee avant de montrer le bureau.
 
@@ -55,12 +55,17 @@ pub fn dort(clients: &[u32]) {
 
     touche_enfoncee();
     let mut clics = mouse::appuis_gauche();
+    let mut capot = crate::kernel::portable::capot_ferme();
     let cause = loop {
         let billet = INTERFACE.billet();
         task::note_wm_heartbeat();
         // Un arret demande pendant la veille passe devant elle.
         if crate::gui::power_screen::ecran_demande() { break "arret"; }
         if touche_enfoncee() { break "touche"; }
+        // Un portable se reveille quand on l'ouvre.
+        let ferme = crate::kernel::portable::capot_ferme();
+        if capot && !ferme { break "capot"; }
+        capot = ferme;
         if mouse::appuis_gauche() != clics {
             clics = mouse::appuis_gauche();
             break "clic";

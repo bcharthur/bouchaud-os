@@ -77,6 +77,10 @@ name = "bouchaud-agent-core"
 version = "0.1.0"
 
 [[package]]
+name = "bouchaud-aml-core"
+version = "0.1.0"
+
+[[package]]
 name = "bouchaud-os"
 version = "0.1.0"
 dependencies = [
@@ -85,6 +89,7 @@ dependencies = [
  "bootloader",
  "bootloader_api",
  "bouchaud-agent-core",
+ "bouchaud-aml-core",
  "bouchaud-pkg-core",
  "bouchaud-ramdisk-core",
  "bouchaud-update-core",

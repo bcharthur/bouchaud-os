@@ -1,0 +1,11 @@
+[package]
+name = "bouchaud-aml-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Interpreteur AML borne : batterie, capot, pave tactile des portables. no_std, sans unsafe"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
