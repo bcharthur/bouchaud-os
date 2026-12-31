@@ -678,6 +678,7 @@ const PERIODE_POMPE_RX_MS: u64 = 20;
 const RAFALE_RX: usize = 8;
 
 fn pompe_rx() -> ! {
+    crate::kernel::task::si_panique(pompe_rx);
     let mut rafale = false;
     loop {
         crate::kernel::task::sleep_ticks(
@@ -762,6 +763,7 @@ pub fn etat_pompe_rx() -> (bool, u64, u64) {
 /// Le fil ne fabrique aucune configuration : il ne fait que refaire ce que
 /// `demarre()` fait, quand l'etat du materiel a change.
 fn veilleur_de_lien() -> ! {
+    crate::kernel::task::si_panique(veilleur_de_lien);
     let mut lien_precedent = e1000::link_up();
     let mut prochain_dhcp_ms = 0u64;
     let mut attente_dhcp_ms = PERIODE_DHCP_MS;
@@ -772,6 +774,9 @@ fn veilleur_de_lien() -> ! {
         crate::kernel::task::sleep_ticks(
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
+        crate::kernel::releve::essai("net-lien");
+        crate::drivers::iwx::pilote::essai_de_releve();
+        crate::drivers::radio_pilotage::releves_dues();
         crate::drivers::iwx::pilote::entretien();
         crate::drivers::radio_pilotage::surveille_la_liaison();
         bascule::surveille();

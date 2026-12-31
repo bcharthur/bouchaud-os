@@ -110,10 +110,8 @@ fn current_index_raw() -> usize {
     interrupts::without_interrupts(|| CURRENT[local_cpu()].load(Ordering::Acquire))
 }
 
-// BOUCHAUD_BUREAU_RELEVE_V1 : quel fil est le bureau, et combien de verrous
-// dormants il tient. Une lecture d'atomique pour tous les autres fils.
+// BOUCHAUD_BUREAU_RELEVE_V1 : quel fil est le bureau.
 static BUREAU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(NO_TASK);
-static MUTEX_DU_BUREAU: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Le fil appelant devient le bureau.
 pub fn declare_bureau() { BUREAU.store(current_index_raw(), Ordering::Release); }
@@ -122,14 +120,41 @@ pub fn est_le_bureau() -> bool {
     let b = BUREAU.load(Ordering::Acquire);
     b != NO_TASK && b == current_index_raw()
 }
-pub fn note_mutex_du_bureau() -> bool {
-    let oui = est_le_bureau();
-    if oui { MUTEX_DU_BUREAU.fetch_add(1, Ordering::Relaxed); }
-    oui
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : ce que le fil tient et devra rendre. Une panique
+/// n'execute aucun destructeur ; ce compte dit si elle laisse un verrou pris.
+pub struct Dette(Option<&'static Task>);
+
+impl Dette {
+    pub fn prend() -> Self {
+        let t = try_current();
+        if let Some(t) = t { t.dettes.fetch_add(1, Ordering::Relaxed); }
+        Self(t)
+    }
+    /// Le porteur, comme `moi` le rend.
+    pub fn porteur(&self) -> usize { self.0.map_or(0, |t| t as *const Task as usize) }
 }
-pub fn rend_mutex_du_bureau() { MUTEX_DU_BUREAU.fetch_sub(1, Ordering::Relaxed); }
-pub fn mutex_du_bureau() -> u32 { MUTEX_DU_BUREAU.load(Ordering::Relaxed) }
-pub fn oublie_mutex_du_bureau() { MUTEX_DU_BUREAU.store(0, Ordering::Relaxed); }
+
+impl Drop for Dette {
+    fn drop(&mut self) { if let Some(t) = self.0 { t.dettes.fetch_sub(1, Ordering::Relaxed); } }
+}
+
+/// Le fil appelant, pour le comparer a un porteur (0 : aucun).
+pub fn moi() -> usize { try_current().map_or(0, |t| t as *const Task as usize) }
+
+/// Si le fil appelant panique sans rien laisser derriere lui, il reprend a
+/// `suite`, au sommet de sa pile, au lieu d'arreter la machine.
+pub fn si_panique(suite: fn() -> !) {
+    if let Some(t) = try_current() { t.suite_panique.store(suite as usize, Ordering::Release); }
+}
+
+impl Task {
+    pub fn suite_de_panique(&self) -> Option<fn() -> !> {
+        let p = self.suite_panique.load(Ordering::Acquire);
+        // SAFETY : seul `si_panique` l'ecrit, depuis un `fn() -> !`.
+        (p != 0).then(|| unsafe { core::mem::transmute::<usize, fn() -> !>(p) })
+    }
+}
 
 /// Contexte uniquement atomique, lu au moment exact ou un CPU
 /// devient proprietaire. Aucun domaine Process verrouille n'est touche ici.

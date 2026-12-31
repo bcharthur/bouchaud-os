@@ -1116,7 +1116,7 @@ fn boucle() {
         crate::serial_println!("BOUCHAUD_BUREAU_RELEVE_FAITE fenetres={}", wins.len());
     }
     while !quit {
-        crate::gui::reprise::essai();
+        crate::kernel::releve::essai("bureau");
         tours = tours.saturating_add(1);
         if crate::gui::power_screen::ecran_demande() {
             crate::gui::composition::materialise(&wins);

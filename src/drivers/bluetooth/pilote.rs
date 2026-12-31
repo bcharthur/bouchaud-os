@@ -8,7 +8,7 @@
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{Ordering};
 
 use super::hci;
 use super::intel::{self, Mode, Sfi};
@@ -93,16 +93,20 @@ fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
 }
 
 /// Un seul demarrage a la fois (fil du boot et `bluetooth demarre`).
-static DEMARRAGE_EN_COURS: AtomicBool = AtomicBool::new(false);
+static DEMARRAGE_EN_COURS: SleepMutex<()> = SleepMutex::new(());
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous du pilote que tient le fil appelant.
+pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + DEMARRAGE_EN_COURS.est_a_moi() as u32 }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_verrous() { ETAT.rend_abandonne(); DEMARRAGE_EN_COURS.rend_abandonne(); }
 
 pub fn demarre() -> Etape {
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else {
         crate::serial_println!("BOUCHAUD_BT demarrage deja en cours");
         return ETAT.lock().etape;
-    }
-    let e = demarre_exclusif();
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
-    e
+    };
+    demarre_exclusif()
 }
 
 fn demarre_exclusif() -> Etape {
@@ -136,10 +140,9 @@ pub fn pret() -> bool { ETAT.try_lock().is_some_and(|e| e.etape == Etape::Amorce
 
 /// Remet le controleur a zero : plus de recherche, d'annonce ni de liaison.
 pub fn eteint() -> bool {
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return false; }
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else { return false };
     let fait = hci::execute(&mut Usb, hci::OP_RESET, &[], 300).is_ok();
     if fait { etape(Etape::Aucune, "radio eteinte"); }
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
     fait
 }
 

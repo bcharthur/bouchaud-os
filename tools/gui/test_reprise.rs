@@ -1,8 +1,8 @@
-//! BOUCHAUD_BUREAU_RELEVE_V1 : combien de fois le bureau peut-il retomber ?
-#[path = "../../src/gui/reprise.rs"]
+//! BOUCHAUD_NOYAU_RELEVE_V1 : combien de fois un morceau du noyau peut-il retomber ?
+#[path = "../../src/kernel/releve.rs"]
 #[allow(dead_code)]
-mod reprise;
-use reprise::{Decision::*, Essais};
+mod releve;
+use releve::{Decision::*, Essais};
 
 #[test]
 fn la_troisieme_ferme_tout_et_la_quatrieme_arrete() {

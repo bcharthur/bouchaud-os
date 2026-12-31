@@ -1000,6 +1000,7 @@ chevauchement_site={} chevauchement_tid={} rearmes_deja_armes={}",
 static FIL_MESURES_PROCESSUS: AtomicU8 = AtomicU8::new(0);
 
 fn fil_mesures_processus() -> ! {
+    crate::kernel::task::si_panique(fil_mesures_processus);
     loop {
         // BOUCHAUD_POINT_COOPERATIF_V1 : ce fil ne garde pas le coeur d'un
         // seul tenant pendant tout son releve.

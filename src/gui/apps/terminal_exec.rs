@@ -54,26 +54,50 @@ fn lance_vers(ligne: &str, cwd: usize, pour: u32, vers: Vers) -> Result<(), Vers
     Err(DEMANDE.lock().take().map_or(Vers::Bureau(0), |d| d.vers))
 }
 
+/// A qui repondre si la commande panique (BOUCHAUD_NOYAU_RELEVE_V1).
+static A_REPONDRE: SpinLock<Option<(Vers, usize)>> = SpinLock::new(None);
+
 fn fil() -> ! {
-    {
-        let demande = DEMANDE.lock().take();
-        if let Some(d) = demande {
-            let mut cwd = d.cwd;
-            FIL.store(task::current().tid, Ordering::Release);
-            let sortie = crate::shell::run_capture(&d.ligne, &mut cwd);
-            FIL.store(0, Ordering::Release);
-            let code = crate::shell::last_status();
-            match d.vers {
-                Vers::Fenetre(tube) => repond(tube, &sortie, code, cwd),
-                Vers::Bureau(numero) => {
-                    let mut v = RESULTATS.lock();
-                    // Une fenetre fermee ne vient jamais chercher le sien.
-                    if v.len() >= 4 { v.remove(0); }
-                    v.push(Resultat { numero, sortie, code });
-                }
-            }
-        }
+    task::si_panique(tombee);
+    let demande = DEMANDE.lock().take();
+    if let Some(d) = demande {
+        let mut cwd = d.cwd;
+        *A_REPONDRE.lock() = Some((d.vers, cwd));
+        FIL.store(task::current().tid, Ordering::Release);
+        let sortie = crate::shell::run_capture(&d.ligne, &mut cwd);
+        rend(&sortie, crate::shell::last_status(), Some(cwd));
     }
+    finit()
+}
+
+/// Sa sortie capturee revient avec l'erreur.
+fn tombee() -> ! {
+    let mut sortie = String::new();
+    while crate::drivers::vga::capture_en_cours() {
+        let Some(c) = crate::drivers::vga::capture_take() else { break };
+        sortie.insert_str(0, &String::from_utf8_lossy(&c));
+    }
+    sortie.push_str("Cette commande a fait tomber une partie du syst\u{e8}me, qui est repartie sans elle.\n");
+    rend(&sortie, 134, None);
+    finit()
+}
+
+fn rend(sortie: &str, code: i32, cwd: Option<usize>) {
+    FIL.store(0, Ordering::Release);
+    let pour = A_REPONDRE.lock().take();
+    match pour {
+        Some((Vers::Fenetre(tube), avant)) => repond(tube, sortie, code, cwd.unwrap_or(avant)),
+        Some((Vers::Bureau(numero), _)) => {
+            let mut v = RESULTATS.lock();
+            // Une fenetre fermee ne vient jamais chercher le sien.
+            if v.len() >= 4 { v.remove(0); }
+            v.push(Resultat { numero, sortie: sortie.into(), code });
+        }
+        None => {}
+    }
+}
+
+fn finit() -> ! {
     SERVIE.store(0, Ordering::Release);
     OCCUPE.store(false, Ordering::Release);
     crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);

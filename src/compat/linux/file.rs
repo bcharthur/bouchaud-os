@@ -4063,6 +4063,7 @@ fn plus_proche(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 
 /// `poll` / `ppoll` : `struct pollfd { int fd; short events; short revents; }`.
 pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
+    crate::kernel::releve::essai_du_processus();
     // Comme Linux : pas plus d'entrees que de descripteurs possibles. Sans
     // borne, un balayage d'un million d'entrees tenait un coeur sans fin.
     if count > crate::kernel::fd::LIMITE_FD {

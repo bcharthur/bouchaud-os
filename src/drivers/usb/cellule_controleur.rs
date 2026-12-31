@@ -47,6 +47,12 @@ impl<T> Cellule<T> {
             .map(|_| Garde { cellule: self })
     }
 
+    /// Reconstitue la garde d'un fil tombe : la laisser tomber rend la cellule.
+    ///
+    /// # Safety
+    /// Cette garde existe, et ses cadres ont ete abandonnes (BOUCHAUD_NOYAU_RELEVE_V1).
+    pub unsafe fn garde_abandonnee(&self) -> Garde<'_, T> { Garde { cellule: self } }
+
     /// Indication seulement (peut changer aussitot lue).
     pub fn occupee(&self) -> bool {
         self.occupe.load(Ordering::Relaxed)

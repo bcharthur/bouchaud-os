@@ -205,5 +205,9 @@ pub struct Task {
     /// BOUCHAUD_PREUVE_HOTE_V1 : comptes cumules du fil (`/proc/self/fil`).
     pub comptes_fil: crate::kernel::attribution_reveil::ComptesFil,
     entree_noyau: Option<fn() -> !>,
+    /// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous dormants tenus (`Dette`), et ou
+    /// ce fil reprend s'il panique (0 : nulle part).
+    pub dettes: core::sync::atomic::AtomicU32,
+    suite_panique: core::sync::atomic::AtomicUsize,
 }
 

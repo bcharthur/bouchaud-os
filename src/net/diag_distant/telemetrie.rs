@@ -477,6 +477,7 @@ fn emet_heartbeat_si_du() {
 }
 
 fn fil_telemetrie() -> ! {
+    crate::kernel::task::si_panique(fil_telemetrie);
     loop {
         tour();
         emet_heartbeat_si_du();
