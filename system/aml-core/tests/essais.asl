@@ -130,5 +130,15 @@ DefinitionBlock ("", "DSDT", 2, "BOUCH", "ESSAIS", 1)
     }
     Method (TEXT) { Store (0x1F, Local0) Return (Concatenate ("a", Concatenate ("b", ToHexString (Local0)))) }
     Method (PAQN, 0, Serialized) { Name (LOCN, 7) Store (0x42, A008) Return (Package () { LOCN, A008, \_SB.EC0, FACT }) }
+    // Trois choses lues sur de vrais portables : une variable designee par
+    // reference, un champ aussi grand que sa zone, une condition sur un nom absent.
+    Method (REMP, 1) { Store (0x42, Arg0) }
+    Method (REFL) { Store (1, Local0) REMP (RefOf (Local0)) Store (Local0, Local1) Store (9, Local0) Return (Add (Multiply (Local0, 0x100), Local1)) }
+    OperationRegion (GRND, SystemMemory, 0x100000, 0x40000)
+    Field (GRND, ByteAcc, NoLock, Preserve) { TOUT, 0x200000 }
+    Method (LTOU) { Return (TOUT) }
+    External (\ABSO, IntObj)
+    If (LEqual (\ABSO, 1)) { Name (JAMA, 1) } Else { Name (JAMB, 1) }
+    Name (APRE, 7)
     Method (AVIS) { Notify (\_SB.BAT0, 0x80) Return (Zero) }
 }

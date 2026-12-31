@@ -87,6 +87,8 @@ pub struct Machine<M> {
     masque: u64,
     pas: u32,
     profondeur: u8,
+    /// Le dernier nom cherche en vain : ce qu'il faut lire quand une methode rend `Absent`.
+    pub manque: String,
 }
 
 /// Assez pour la pire methode de batterie connue, pas pour figer un fil.
@@ -103,7 +105,7 @@ impl<M: Materiel> Machine<M> {
         noms.insert(Chemin::lis("\\_GL"), Objet::Autre);
         noms.insert(Chemin::lis("\\_REV"), Objet::Valeur(Valeur::Entier(2)));
         noms.insert(Chemin::lis("\\_OS"), Objet::Valeur(Valeur::texte("Microsoft Windows NT")));
-        Machine { materiel, tables: Vec::new(), noms, masque: u64::MAX, pas: 0, profondeur: 0 }
+        Machine { materiel, tables: Vec::new(), noms, masque: u64::MAX, pas: 0, profondeur: 0, manque: String::new() }
     }
 
     /// Ajoute une DSDT ou une SSDT entiere, en-tete compris. Ce qui a ete compris
@@ -123,6 +125,7 @@ impl<M: Materiel> Machine<M> {
     pub fn evalue(&mut self, chemin: &Chemin, args: &[Valeur]) -> Res<Valeur> {
         self.pas = 0;
         self.profondeur = 0;
+        self.manque.clear();
         let v = self.valeur_de(chemin, args.to_vec())?;
         self.suit(v)
     }
