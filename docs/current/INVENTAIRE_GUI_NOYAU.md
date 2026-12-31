@@ -58,7 +58,7 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 | Cible | Ring 3, client BOGU |
 | État | **Fait** (`commande-gui`, `userland/apps/commande`) : la mise en page, l'agent, l'historique, la palette et les programmes lancés (de vrais fils de la fenêtre) sont hors du noyau. |
 
-- **Primitive ajoutée :** `Genre::Commande`, une ligne du shell exécutée par le noyau, acceptée du seul `/bin/commande-gui` au premier plan. Le **shell lui-même reste dans le noyau** : c'est la prochaine étape.
+- **Primitive ajoutée :** `Genre::Commande`, une ligne du shell exécutée par le noyau, acceptée du seul `/bin/commande-gui` au premier plan. Le **shell lui-même reste dans le noyau**, mais plus ses commandes de fichiers : `ls`, `cat`, `cp`, `grep` et quatorze autres sont `/bin/outils` (`userland/apps/outils`), construit avec le noyau pour exister même sans disque. Reste : l'administration, le réseau et les diagnostics.
 - **Supprimable :** **supprimé**, avec `App::Terminal` et l'aiguillage du clavier et de la molette vers les vues du noyau.
 
 ### `apps/services.rs`, `apps/insights.rs`, `apps/journal.rs`, `apps/system_info.rs`

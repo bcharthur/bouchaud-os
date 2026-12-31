@@ -157,11 +157,16 @@ fn absolute_at(dirfd: i32, path: &str, fin: bool) -> Result<String, i64> {
 /// `fstat`, refusait de vider un dossier ou l'y croyait absent. Un chemin
 /// absolu ou relatif a `AT_FDCWD` garde la resolution de `stat`.
 fn chemin_at(dirfd: i32, path: String, fin: bool) -> Result<String, i64> {
-    if dirfd == AT_FDCWD || path.starts_with('/') {
+    let chemin = if dirfd == AT_FDCWD || path.starts_with('/') {
         absolute(path, fin)
     } else {
         absolute_at(dirfd, &path, fin)
+    }?;
+    // BOUCHAUD_TRAVERSEE_V1 : `stat` ne dit rien de ce que contient un dossier ferme.
+    if !crate::kernel::security::filesystem::atteint(crate::kernel::security::policy::current(), &chemin) {
+        return Err(-errno::EACCES);
     }
+    Ok(chemin)
 }
 
 /// Recheck the RESOLVED backend target, not only the raw syscall arguments.
@@ -909,7 +914,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             let ecrits = match attends_place(
                 || {
                     let mut state = shared.lock();
-                    if state.readers == 0 {
+                    if state.readers == 0 || state.recueil_plein() {
                         return Capacite::Rompu;
                     }
                     let n = crate::kernel::fd::octets_admis(state.place(), data.len());
@@ -2111,7 +2116,7 @@ fn stat_gpu_render() -> [u8; 144] {
 
 pub fn sys_stat_path(path_addr: u64, out: u64, no_follow: bool) -> i64 {
     let Some(path) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
-    match absolute(path, !no_follow) {
+    match chemin_at(AT_FDCWD, path, !no_follow) {
         Ok(path) => stat_chemin(path, out),
         Err(code) => code,
     }

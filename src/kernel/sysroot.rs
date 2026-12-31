@@ -142,6 +142,7 @@ pub fn install() {
     install_proc();
     install_sys();
     install_etc();
+    install_outils();
 
     crate::kernel::dmesg::log("sysroot: fonts, fixtures, /proc, /sys et /etc installes");
 }
@@ -155,6 +156,18 @@ pub fn rafraichit_processeurs() {
     install_proc();
     install_sys();
     crate::serial_println!("BOUCHAUD_TOPOLOGIE_PUBLIEE processeurs={}", processeurs_annonces());
+}
+
+/// BOUCHAUD_OUTILS_RING3_V1 : les commandes de fichiers du shell, construites avec
+/// le noyau (`build.rs`) : elles existent meme sans disque.
+pub const OUTILS: &str = "/bin/outils";
+
+fn install_outils() {
+    static PROGRAMME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outils.deflate"));
+    match crate::net::encoding::inflate::inflate(PROGRAMME, 4 << 20) {
+        Ok(o) => write_binary(mkdir_path("/bin"), "outils", &o, 0o755),
+        Err(_) => crate::serial_println!("BOUCHAUD_OUTILS_ILLISIBLE"),
+    }
 }
 
 /// Depose les polices DejaVu dans `/usr/share/fonts`.

@@ -103,9 +103,10 @@ fn collecte_sous_garde(
                 // BOUCHAUD_PERSIST_META_V1 : le dossier lui-meme est retenu,
                 // AVANT son contenu -- un dossier vide survit, et le montage
                 // le recree avant d'y deposer quoi que ce soit.
-                if chemin.len() < CHEMIN_MAX {
-                    entrees.push(Entree { chemin: chemin.clone(), noeud: index, longueur: 0, meta, groupe });
-                }
+                // Au-dela, rien de ce qu'il contient ne tiendrait non plus : ne pas y
+                // descendre borne aussi la recursion.
+                if chemin.len() >= CHEMIN_MAX { continue; }
+                entrees.push(Entree { chemin: chemin.clone(), noeud: index, longueur: 0, meta, groupe });
                 collecte_sous_garde(systeme, index, &chemin, groupe, groupes, entrees);
             }
             NodeKind::Prise => {}

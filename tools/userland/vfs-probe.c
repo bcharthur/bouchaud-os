@@ -137,6 +137,53 @@ static int dossiers_montes(void)
     return 0;
 }
 
+/* BOUCHAUD_TRAVERSEE_V1 : un fichier lisible a tous, dans un dossier ferme.
+ * Un bit par refus. */
+static int refuse_dans_un_dossier_ferme(void)
+{
+    struct stat s;
+    int refus = 0;
+    refus |= (open("/tmp/ferme/dit", O_RDONLY) < 0 && errno == EACCES) << 0;
+    refus |= (open("/tmp/ferme/dit", O_WRONLY) < 0 && errno == EACCES) << 1;
+    refus |= (stat("/tmp/ferme/dit", &s) < 0 && errno == EACCES) << 2;
+    refus |= (unlink("/tmp/ferme/ouvert/dit") < 0 && errno == EACCES) << 3;
+    refus |= (rename("/tmp/ferme/ouvert/dit", "/tmp/pris") < 0 && errno == EACCES) << 4;
+    refus |= (open("/tmp/lien-ferme", O_RDONLY) < 0 && errno == EACCES) << 5;
+    refus |= (!opendir("/tmp/ferme")) << 6;
+    return refus;
+}
+
+static int traversee(void)
+{
+    if (mkdir("/tmp/ferme", 0700) || mkdir("/tmp/ferme/ouvert", 0777) || chmod("/tmp/ferme/ouvert", 0777)) return echec("ferme", errno);
+    for (int i = 0; i < 2; i++) {
+        int fd = open(i ? "/tmp/ferme/ouvert/dit" : "/tmp/ferme/dit", O_CREAT | O_WRONLY, 0666);
+        if (fd < 0 || write(fd, "prive\n", 6) != 6 || fchmod(fd, 0666)) return echec("ferme_fichier", errno);
+        close(fd);
+    }
+    if (symlink("/tmp/ferme/dit", "/tmp/lien-ferme")) return echec("ferme_lien", errno);
+    int etat = 0;
+    pid_t fils = fork();
+    if (!fils) _exit(setgid(1000) || setuid(1000) ? 100 : refuse_dans_un_dossier_ferme());
+    if (waitpid(fils, &etat, 0) != fils || !WIFEXITED(etat) || WEXITSTATUS(etat) != 0x7f) return echec("traversee", WEXITSTATUS(etat));
+    /* La commande `cat` du shell, lancee par ce compte. */
+    fils = fork();
+    if (!fils) {
+        int nul = open("/dev/null", O_WRONLY);
+        if (setgid(1000) || setuid(1000) || dup2(nul, 1) != 1) _exit(100);
+        execl("/bin/outils", "outils", "cat", "/tmp/ferme/dit", (char *)0);
+        _exit(101);
+    }
+    if (waitpid(fils, &etat, 0) != fils || !WIFEXITED(etat) || WEXITSTATUS(etat) != 1) return echec("traversee_outils", WEXITSTATUS(etat));
+    /* Le compte du systeme passe, et un dossier ouvert aussi. */
+    if (lit("/tmp/ferme/ouvert/dit") <= 0 || chmod("/tmp/ferme", 0711)) return echec("ferme_root", errno);
+    fils = fork();
+    if (!fils) _exit(setgid(1000) || setuid(1000) || open("/tmp/ferme/ouvert/dit", O_RDONLY) < 0);
+    if (waitpid(fils, &etat, 0) != fils || etat) return echec("traversee_ouverte", etat);
+    printf("VFS_PROBE_ETAPE traversee=ok\n");
+    return 0;
+}
+
 static int trace_noyau(void)
 {
     if (lit("/proc/bouchaud/journal") <= 0) return echec("trace_root", errno);
@@ -375,6 +422,7 @@ int main(int argc, char **argv)
     if (nettoyage_cache()) return 1;
     if (liens()) return 1;
     if (trace_noyau()) return 1;
+    if (traversee()) return 1;
     printf("VFS_PROBE_OK\n");
     return 0;
 }

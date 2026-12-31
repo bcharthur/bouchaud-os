@@ -15,7 +15,7 @@ pub fn qui(image: &str) -> Option<String> {
     Some(match nom {
         "fichiers-gui" => "Fichiers",
         "notes-gui" => "Notes",
-        "commande" | "commande-gui" | "sh" | "bash" => "Le Terminal",
+        "commande" | "commande-gui" | "outils" | "sh" | "bash" => "Le Terminal",
         "desktop" => "Le bureau",
         "bo-ota" => "Les mises à jour",
         "bo-ia" | "assistant-gui" => "L'Assistant",

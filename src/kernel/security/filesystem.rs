@@ -46,6 +46,8 @@ pub enum FsDeny {
     Natif,
     /// BOUCHAUD_AVANT_V1 : un etat d'avant se lit, il ne se modifie pas.
     Fige,
+    /// BOUCHAUD_TRAVERSEE_V1 : un dossier du chemin est ferme a ce compte.
+    Traversal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::Permission => 11,
         FsDeny::Natif => 12,
         FsDeny::Fige => 13,
+        FsDeny::Traversal => 14,
     }
 }
 
@@ -93,6 +96,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::Permission => "permission-not-granted",
         FsDeny::Natif => "native-application",
         FsDeny::Fige => "past-state-read-only",
+        FsDeny::Traversal => "closed-directory",
     }
 }
 
@@ -305,7 +309,7 @@ pub fn existence_visible(security: Snapshot, dirfd: i32, raw_path: &str) -> bool
     if !sandbox_path_allowed(security, canonical.as_str(), false) {
         return false;
     }
-    ramfs::fs().resolve(canonical.as_str(), 0).is_some()
+    atteint(security, canonical.as_str()) && ramfs::fs().resolve(canonical.as_str(), 0).is_some()
 }
 
 pub fn node_access_allowed(
@@ -326,6 +330,27 @@ pub fn node_access_allowed(
         wanted,
         item.kind == NodeKind::Dir,
     )
+}
+
+/// BOUCHAUD_TRAVERSEE_V1 : chaque dossier du chemin se laisse-t-il traverser ?
+/// Un fichier lisible a tous dans un dossier ferme (`/home/x`, 0700) ne l'est pas.
+/// Le shell du noyau le verifiait (`resolve_checked`), les appels systeme non.
+fn traversee_permise(fs: &ramfs::FileSystem, security: Snapshot, canonical: &str) -> Result<(), FsDeny> {
+    if security.credentials.euid == 0 { return Ok(()); }
+    let mut dossier = 0;
+    for nom in canonical.split('/').filter(|n| !n.is_empty()) {
+        let d = &fs.nodes[dossier];
+        if d.kind != NodeKind::Dir { return Ok(()); } // ENOTDIR est a l'appel systeme
+        if !access::mode_allows(security.credentials, d.uid as u32, d.gid as u32, d.mode as u32, AccessMask::EXECUTE, true) {
+            return Err(FsDeny::Traversal);
+        }
+        match fs.find_child(dossier, nom) { Some(n) => dossier = n, None => return Ok(()) }
+    }
+    Ok(())
+}
+
+pub fn atteint(security: Snapshot, canonical: &str) -> bool {
+    traversee_permise(&ramfs::fs(), security, canonical).is_ok()
 }
 
 fn parent_mutation_allowed(
@@ -420,6 +445,7 @@ pub fn open_allowed_canonique(
     }
 
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     match fs.resolve(canonical.as_str(), 0) {
         Some(node) if node < fs.nodes.len() && fs.nodes[node].used => {
             let item = &fs.nodes[node];
@@ -488,6 +514,7 @@ pub fn mutation_allowed_canonique(
     }
 
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     match kind {
         Mutation::Create | Mutation::RenameTarget | Mutation::LinkTarget
         | Mutation::SymlinkTarget => {
@@ -582,6 +609,7 @@ pub fn reference_allowed(
     secrets_proteges(security, canonical.as_str(), false)?;
     permission_accordee(security, canonical.as_str())?;
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     let Some(node) = fs.resolve(canonical.as_str(), 0) else {
         return Ok(());
     };

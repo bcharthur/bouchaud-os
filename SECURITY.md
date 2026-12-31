@@ -67,3 +67,4 @@ Hors périmètre : les services de GitHub, les logiciels tiers non modifiés (La
 | Date | Objet | Trouvé et corrigé |
 |---|---|---|
 | 31/12/2026 | Lecteurs radio, face à un appareil qui suit le protocole puis ment | un clavier Bluetooth pouvait faire durer la découverte sans fin en remplissant la mémoire ; une enceinte pouvait empiler 65 538 réponses ; de fausses balises Wi‑Fi remplissaient la liste sans limite |
+| 31/12/2026 | Fichiers, vus par un programme ordinaire | environ 1 500 dossiers emboîtés débordaient la pile du noyau et corrompaient la mémoire voisine ; un compte sans privilège lisait un fichier ouvert à tous rangé dans un dossier fermé (`0700`) |

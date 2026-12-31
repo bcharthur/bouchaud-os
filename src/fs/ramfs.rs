@@ -1,7 +1,6 @@
 //! RAMFS : inodes stables alloues par tranches, contenus dynamiques.
 //! L'indice 0 est la racine et termine les listes d'enfants et d'inodes libres.
 
-use crate::drivers::vga::{self, COLOR_CYAN, COLOR_DEFAULT};
 use crate::users;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1049,19 +1048,6 @@ impl FileSystem {
     }
 }
 
-/// BOUCHAUD_FIND_PARCOURS_V1 : le RAMFS vu par le parcours pur, sous le verrou
-/// que l'appelant tient deja (jamais repris ici).
-impl crate::fs::parcours::Arbre for FileSystem {
-    fn taille(&self) -> usize { self.nodes.len() }
-    fn utilise(&self, i: usize) -> bool { self.nodes[i].used }
-    fn parent(&self, i: usize) -> usize { self.nodes[i].parent }
-    fn dossier(&self, i: usize) -> bool { self.nodes[i].kind == NodeKind::Dir }
-    fn nom(&self, i: usize) -> &str { self.nodes[i].name_str() }
-    /// Lister un repertoire exige la lecture ET la traversee, comme `ls`.
-    fn lisible(&self, i: usize) -> bool { self.can(i, PERM_R | PERM_X) }
-}
-
-/// Affiche le chemin absolu d'un inode.
 impl super::liens::Vue for FileSystem {
     fn enfant(&self, parent: usize, nom: &str) -> Option<usize> { self.find_child(parent, nom) }
     fn cible(&self, noeud: usize) -> Option<&str> {
@@ -1070,70 +1056,22 @@ impl super::liens::Vue for FileSystem {
     }
 }
 
-pub fn print_path(fs: &FileSystem, idx: usize) {
-    if idx == 0 {
-        print!("/");
-        return;
-    }
-    print_path_rec(fs, idx);
-}
-
-fn print_path_rec(fs: &FileSystem, idx: usize) {
-    if idx == 0 {
-        return;
-    }
-    let parent = fs.nodes[idx].parent;
-    print_path_rec(fs, parent);
-    print!("/{}", fs.nodes[idx].name_str());
-}
-
-/// Construit le chemin absolu d'un inode sous forme de chaine.
+/// Le chemin absolu d'un inode. Sans recursion : un programme cree des dossiers
+/// aussi profonds qu'il veut, et la pile du noyau fait 64 Kio.
 pub fn path_string(fs: &FileSystem, idx: usize) -> String {
-    let mut s = String::new();
-    build_path(fs, idx, &mut s);
-    if s.is_empty() {
+    let mut noms = Vec::new();
+    let mut i = idx;
+    while i != 0 && noms.len() <= fs.nodes.len() {
+        noms.push(fs.nodes[i].name_str());
+        // Un nœud sans nom (memfd, fichier supprime) est son propre parent.
+        if fs.nodes[i].parent == i { break; }
+        i = fs.nodes[i].parent;
+    }
+    if noms.is_empty() { return String::from("/"); }
+    let mut s = String::with_capacity(noms.iter().map(|n| n.len() + 1).sum());
+    for n in noms.iter().rev() {
         s.push('/');
+        s.push_str(n);
     }
     s
-}
-
-fn build_path(fs: &FileSystem, idx: usize, s: &mut String) {
-    if idx == 0 {
-        return;
-    }
-    // Un nœud sans nom (memfd, fichier supprime) est son propre parent.
-    if fs.nodes[idx].parent != idx {
-        build_path(fs, fs.nodes[idx].parent, s);
-    }
-    s.push('/');
-    s.push_str(fs.nodes[idx].name_str());
-}
-
-/// Affiche les droits de style `ls -l` (ex. `drwxr-xr-x`).
-pub fn print_mode(kind: NodeKind, mode: u16) {
-    print!("{}", if kind == NodeKind::Dir { 'd' } else { '-' });
-    let bits = [
-        0o400, 0o200, 0o100, 0o040, 0o020, 0o010, 0o004, 0o002, 0o001,
-    ];
-    let chars = ['r', 'w', 'x', 'r', 'w', 'x', 'r', 'w', 'x'];
-    for i in 0..9 {
-        print!("{}", if mode & bits[i] != 0 { chars[i] } else { '-' });
-    }
-}
-
-/// Affiche une entree de repertoire (utilise par `ls`).
-pub fn print_node_line(fs: &FileSystem, idx: usize, long: bool) {
-    let node = &fs.nodes[idx];
-    if long {
-        print_mode(node.kind, node.mode);
-        let taille = crate::fs::backing::disk_len(idx).unwrap_or(node.content.len());
-        print!(" {}:{} {:>4} ", node.uid, node.gid, taille);
-    }
-    if node.kind == NodeKind::Dir {
-        vga::set_color(COLOR_CYAN);
-        crate::println!("{}/", node.name_str());
-        vga::set_color(COLOR_DEFAULT);
-    } else {
-        crate::println!("{}", node.name_str());
-    }
 }

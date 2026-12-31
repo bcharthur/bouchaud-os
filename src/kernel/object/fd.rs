@@ -119,23 +119,66 @@ pub struct PipeState {
     pub readers: usize,
     /// Descripteurs ouverts sur le cote ecriture.
     pub writers: usize,
+    /// Un recueil n'est lu qu'a la fin du programme : plein, il se ferme.
+    recueil: Option<usize>,
 }
 
 impl PipeState {
     fn new() -> Self {
         // Un `pipe()` cree exactement une extremite de chaque cote.
-        PipeState { buffer: Vec::new(), readers: 1, writers: 1 }
+        PipeState { buffer: Vec::new(), readers: 1, writers: 1, recueil: None }
     }
 
     /// Place restante avant saturation.
     pub fn place(&self) -> usize {
-        CAPACITE_CANAL.saturating_sub(self.buffer.len())
+        self.recueil.unwrap_or(CAPACITE_CANAL).saturating_sub(self.buffer.len())
     }
+
+    pub fn recueil_plein(&self) -> bool { self.recueil.is_some() && self.place() < PIPE_BUF }
 }
 
 /// Cree l'etat partage d'un nouveau tube.
 pub fn new_pipe() -> Arc<SpinLock<PipeState>> {
     Arc::new(SpinLock::new(PipeState::new()))
+}
+
+/// L'entree standard de `p` devient `octets`, puis la fin.
+pub fn pose_entree(p: &crate::kernel::task::Process, octets: &[u8]) {
+    let tube = new_pipe();
+    tube.lock().buffer.extend_from_slice(octets);
+    // Son bout d'ecriture se ferme aussitot : le programme lit, puis la fin.
+    drop(FileDesc::new(FdKind::Pipe(tube.clone(), false)));
+    pose(p, 0, FileDesc::new(FdKind::Pipe(tube, true)));
+}
+
+fn pose(p: &crate::kernel::task::Process, numero: usize, d: FileDesc) {
+    let ancien = p.files.lock().set(numero, d);
+    ferme_hors_verrou(ancien);
+}
+
+/// Ce qu'un programme ecrit, garde jusqu'a sa fin par qui l'attend.
+pub struct Recueil { tube: Arc<SpinLock<PipeState>>, _lecteur: FileDesc }
+
+impl Recueil {
+    pub fn neuf(max: usize) -> Self {
+        let tube = new_pipe();
+        tube.lock().recueil = Some(max);
+        // Le bout d'ecriture compte des la creation : le premier `recoit` le prend.
+        Recueil { _lecteur: FileDesc::new(FdKind::Pipe(tube.clone(), true)), tube }
+    }
+    /// Les sorties `numeros` de `p` y vont, dans l'ordre ou il les ecrit.
+    pub fn recoit(&self, p: &crate::kernel::task::Process, numeros: &[usize]) {
+        let mut d = FileDesc::new(FdKind::Pipe(self.tube.clone(), false));
+        d.flags = 1; // O_WRONLY
+        for n in numeros { pose(p, *n, d.clone()); }
+    }
+    /// `None` : le programme ecrivait encore quand la place a manque.
+    pub fn prend(&self) -> Option<Vec<u8>> {
+        let mut etat = self.tube.lock();
+        let plein = etat.recueil_plein();
+        let octets = core::mem::take(&mut etat.buffer);
+        (!plein).then_some(octets)
+    }
 }
 
 /// Etat d'un `eventfd`.

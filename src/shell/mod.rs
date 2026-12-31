@@ -39,8 +39,8 @@ fn set_stdin(data: Option<Vec<u8>>) {
 }
 /// Recupere (et consomme) l'entree standard fournie par un pipe.
 pub fn take_stdin_octets() -> Option<Vec<u8>> { STDIN.lock().take() }
-/// La meme, pour une commande qui traite du texte.
-pub fn take_stdin() -> Option<String> { take_stdin_octets().map(|o| String::from_utf8_lossy(&o).into_owned()) }
+pub(crate) fn a_une_entree() -> bool { STDIN.lock().is_some() }
+pub(crate) fn sans_entree() { set_stdin(Some(Vec::new())) }
 
 /// Une sortie trop longue pour un tube ou un fichier : ce qui en manque ne se
 /// verrait pas, alors rien n'est transmis.
@@ -419,7 +419,8 @@ fn print_prompt(cwd: usize) {
     vga::set_color(COLOR_GREEN);
     print!("{}@bouchaud-os:", users::session().username());
     vga::set_color(COLOR_CYAN);
-    ramfs::print_path(&ramfs::fs(), cwd);
+    let ici = ramfs::path_string(&ramfs::fs(), cwd);
+    print!("{}", ici);
     vga::set_color(COLOR_GREEN);
     print!("$ ");
     vga::set_color(COLOR_DEFAULT);
@@ -1759,7 +1760,8 @@ fn type_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         // Comme `dispatch` : un nom sans `/` qui a un motif interne est TOUJOURS
         // la commande interne, meme si un fichier du meme nom est dans PATH.
         let reponse = if !nom.contains('/') && INTERNES.contains(nom) {
-            alloc::format!("{} : commande interne du shell (noyau, sans fichier)", nom)
+            if commands::est_un_outil(nom) { alloc::format!("{} : {}", nom, crate::kernel::sysroot::OUTILS) }
+            else { alloc::format!("{} : commande interne du shell (noyau, sans fichier)", nom) }
         } else {
             // La MEME resolution que l'execution (revue #302) : le premier
             // fichier trouve dans PATH, puis le bit d'execution -- un fichier
@@ -1857,35 +1859,6 @@ fn contains(hay: &str, needle: &str) -> bool {
         if &h[w..w + n.len()] == n { return true; }
     }
     false
-}
-
-type CommandeFichier = fn(usize, &[&str; 12], usize) -> i32;
-
-/// BOUCHAUD_CHAQUE_NOM_V1 : `rm a b c` agit sur chaque nom. Seul le premier
-/// l'etait, et la commande annoncait un succes. Un nom refuse n'arrete pas les
-/// suivants, mais la ligne echoue.
-fn chacun(line: &str, argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
-    if argc <= 2 { return commande(argc, argv, cwd); }
-    let noms = &mots_de(line)[1..];
-    if let Some(option) = noms.iter().find(|n| n.len() > 1 && n.starts_with('-')) {
-        println!("{}: option inconnue : {}", argv[0], option);
-        return 1;
-    }
-    let mut statut = 0;
-    for nom in noms {
-        let mut un = [""; 12];
-        un[0] = argv[0];
-        un[1] = nom;
-        statut = commande(2, &un, cwd).max(statut);
-    }
-    statut
-}
-
-/// Une source, une destination : un nom de trop se dit, il ne s'ignore pas.
-fn deux_noms(argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
-    if argc <= 3 { return commande(argc, argv, cwd); }
-    println!("{}: une source et une destination, rien de plus", argv[0]);
-    1
 }
 
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.
@@ -2194,22 +2167,10 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "type" | "which" => type_cmd(argc, &argv, *cwd),
         // Une seule ecriture : en deux, une ligne du noyau s'y glissait.
         "pwd" => { let chemin = ramfs::path_string(&ramfs::fs(), *cwd); println!("{}", chemin); 0 }
-        "ls" => c::ls(&mots_de(line), *cwd),
-        "tree" => c::tree(argc, &argv, *cwd),
+        "ls" | "tree" | "find" | "stat" | "cat" | "head" | "tail" | "grep" | "wc" | "mkdir" | "touch" | "write" | "append" | "rm" | "rmdir" | "cp" | "mv" | "chmod" => c::outils(line, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
-        "mkdir" => chacun(line, argc, &argv, *cwd, c::mkdir),
-        "touch" => chacun(line, argc, &argv, *cwd, c::touch),
-        "cat" => chacun(line, argc, &argv, *cwd, c::cat),
-        "write" => { c::write(line, argc, &argv, *cwd); 0 }
-        "append" => { c::append(line, argc, &argv, *cwd); 0 }
         "nano" => { c::nano(argc, &argv, *cwd); 0 }
         "edit" => { if argc >= 2 { editor::edit(argv[1], *cwd); } else { println!("usage: edit <fichier>"); } 0 }
-        "rm" => chacun(line, argc, &argv, *cwd, c::rm),
-        "rmdir" => chacun(line, argc, &argv, *cwd, c::rmdir),
-        "cp" => deux_noms(argc, &argv, *cwd, c::cp),
-        "mv" => deux_noms(argc, &argv, *cwd, c::mv),
-        "stat" => c::stat(argc, &argv, *cwd),
-        "chmod" => c::chmod(argc, &argv, *cwd),
         "chown" => c::chown(argc, &argv, *cwd),
         "echo" => { println!("{}", mots::texte(line, 1)); 0 }
         "date" => { c::date(); 0 }
@@ -2218,11 +2179,6 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "wifi" => c::wifi(argc, &argv),
         "bluetooth" => c::bluetooth(argc, &argv),
         "nice" => c::nice(argc, &argv),
-        "grep" => c::grep(argc, &argv, *cwd),
-        "wc" => c::wc(argc, &argv, *cwd),
-        "head" => c::head(argc, &argv, *cwd),
-        "tail" => c::tail(argc, &argv, *cwd),
-        "find" => c::find(argc, &argv, *cwd),
         "lspci" => { crate::arch::x86_64::pci::print_devices(); 0 }
         // L'arbre USB, concentrateurs compris. « Le clavier ne marche pas »
         // commence par « a-t-il ete vu ? » -- deux enquetes differentes selon

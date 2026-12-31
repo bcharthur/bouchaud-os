@@ -110,6 +110,7 @@ fn main() {
     }
 
     images_embarquees(&output);
+    commandes_de_fichiers(&output);
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -162,6 +163,26 @@ fn images_embarquees(sortie: &std::path::Path) {
             fs::write(sortie.join(chemin.file_stem().unwrap()).with_extension("img"), octets).expect("ecrire une image");
         }
     }
+}
+
+/// BOUCHAUD_OUTILS_RING3_V1 : les commandes de fichiers du shell, un programme
+/// de l'anneau 3 range dans le noyau et pose dans `/bin` au demarrage.
+fn commandes_de_fichiers(output: &std::path::Path) {
+    let source = "userland/apps/outils/outils.rs";
+    println!("cargo:rerun-if-changed=userland/apps/outils");
+    let programme = output.join("outils");
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    // Rien de cette machine dans le programme : deux constructions sont identiques.
+    let etat = std::process::Command::new(rustc)
+        .args(["--edition=2021", "--crate-name=outils", "--target=x86_64-unknown-linux-musl", "-Copt-level=s", "-Clto=fat",
+            "-Ccodegen-units=1", "-Cpanic=abort", "-Cstrip=symbols", "-Clinker=rust-lld", "-Dwarnings"])
+        .arg(format!("--remap-path-prefix={}=.", env::current_dir().expect("depot").display()))
+        .arg("-o").arg(&programme).arg(source)
+        .env_remove("RUSTC_WRAPPER").env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .status().expect("lancer rustc");
+    assert!(etat.success(), "{source} ne se construit pas : rustup target add x86_64-unknown-linux-musl");
+    let octets = fs::read(&programme).expect("lire outils");
+    fs::write(output.join("outils.deflate"), miniz_oxide::deflate::compress_to_vec(&octets, 10)).expect("ecrire outils");
 }
 
 /// Le commit court, lu depuis git au moment de la construction.

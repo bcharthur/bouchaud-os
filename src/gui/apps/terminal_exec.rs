@@ -225,7 +225,8 @@ pub(crate) fn ligne_interrompue() -> bool { ARRET.load(Ordering::Acquire) && sur
 /// Un programme au milieu d'une ligne (`cd x ; make`, `ls | sort`) : sa sortie
 /// rejoint celle de la ligne, `entree` est ce que l'etage d'avant a ecrit.
 pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<Vec<u8>>) -> Result<i32, String> {
-    if crate::users::session().uid() != 0 {
+    // Les commandes de fichiers gardent les droits de la session.
+    if crate::users::session().uid() != 0 && args.first().map(String::as_str) != Some(crate::kernel::sysroot::OUTILS) {
         return Err(String::from("seul root lance un programme depuis cette fenêtre"));
     }
     let mut c = Commande::lance(args, cwd, entree.is_some(), crate::shell::erreurs_a_part())?;
