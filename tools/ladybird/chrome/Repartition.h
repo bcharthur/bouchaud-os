@@ -16,8 +16,8 @@
 
 class Repartition {
 public:
-    /// Ce qu'un coeur peut prendre : il reste de quoi tenir cent images par seconde.
-    static constexpr int64_t SEUL_MAX_US = 7'000;
+    /// Ce qu'un coeur peut prendre : juste de quoi tenir cent images par seconde.
+    static constexpr int64_t SEUL_MAX_US = 9'000;
     static constexpr int ATTENTE_MIN = 30;
     static constexpr int ATTENTE_MAX = 960;
 

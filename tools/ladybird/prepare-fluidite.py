@@ -489,7 +489,7 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
          "    Optional<Coupe> coupe_avant_flou(Gfx::IntRect zone, bool sans_calque_de_page) const;\n"
          "    bool calque_de_page_inutile(Gfx::IntRect zone) const;\n"
          "    void releve_les_couts(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface const&, Gfx::IntRect zone, CompositedContextResolver const*) const;\n"
-         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
+         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, Optional<u32> fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
          "    void paint_current_display_list("),
         ("    void invalidate_wheel_event_listener_state(u64 generation);\n",
          "    void invalidate_wheel_event_listener_state(u64 generation);\n"
@@ -802,7 +802,7 @@ void ContextState::releve_les_couts(Web::Painting::DisplayListPlayerSkia& lecteu
 
 // Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
 // comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
-bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
+bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, Optional<u32> fond, Function<void(Gfx::PaintingSurface&)> const& page) const
 {
     static DessinParallele moteur;
     static Repartition repartition;
@@ -814,7 +814,8 @@ bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecte
         auto& toile = surface.canvas();
         auto const etat = toile.save();
         toile.clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()));
-        toile.clear(fond);
+        if (fond.has_value())
+            toile.clear(*fond);
         page(surface);
         toile.restoreToCount(etat);
         repartition.note((MonotonicTime::now() - depart).to_microseconds());
@@ -829,7 +830,7 @@ bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecte
     auto const image = enregistreur.finishRecordingAsPicture();
     if (lecteur.mesure_flou().nombre != relectures)
         return false;
-    if (!moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond))
+    if (!moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond.has_value() ? std::optional<SkColor> { *fond } : std::nullopt))
         return false;
     lecteur.compte_bandes();
     return true;
@@ -850,7 +851,8 @@ void ContextState::paint_current_display_list("""),
             display_list_player.execute(*m_display_list, visual_context_tree_for_compositing(), m_display_list_resource_storage,
                 m_scroll_state_snapshot, toile, &m_canvas_surface_registry, composited_context_resolver);
         };
-        if (dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) {
+        // Sans calque : la page commence par couvrir la zone d'une couleur opaque.
+        if (dessine_en_bandes(display_list_player, surface, *damage_rect, sans_calque ? Optional<u32> {} : surface_clear_color, [&](Gfx::PaintingSurface& toile) {
                 if (entiere)
                     paint_display_list(toile);
                 else
