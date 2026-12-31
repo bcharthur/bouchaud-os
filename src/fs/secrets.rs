@@ -11,7 +11,7 @@
 //! son reseau apres le mot de passe, pas avant.
 
 use alloc::vec::Vec;
-use super::{atelier, chiffrement, persistance, ramfs};
+use super::{atelier, chiffrement, navigateur, persistance, ramfs};
 
 /// Ceux que `/persist` a pu porter.
 pub const NOMS: [&str; 2] = ["wifi", "bluetooth"];
@@ -87,12 +87,16 @@ pub fn attend(nom: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Le volume est chiffre : les secrets y passent, et `/persist` les oublie avec
+/// Le volume est chiffre : les secrets et le profil du navigateur y passent, et `/persist` les oublie avec
 /// l'empreinte du mot de passe. Rend combien d'empreintes ; `None` : a refaire.
 /// Sans rien a faire, ne lit pas le disque, sauf si `toujours`.
 pub fn protege(toujours: bool) -> Option<usize> {
     let restants: Vec<&str> = NOMS.into_iter().filter(|n| dans_persist(n)).collect();
-    if !toujours && restants.is_empty() && contenu(true, A_PURGER).is_none() { return Some(0); }
+    let profil = navigateur::en_clair();
+    if !toujours && restants.is_empty() && !profil && contenu(true, A_PURGER).is_none() {
+        navigateur::installe();
+        return Some(0);
+    }
     for nom in &restants {
         // Celui du volume est le plus recent : on n'ecrit plus dans `/persist`.
         if contenu(true, nom).is_none() {
@@ -100,10 +104,15 @@ pub fn protege(toujours: bool) -> Option<usize> {
         }
     }
     pose(true, A_PURGER, b"1")?;
-    atelier::synchronise().ok()?;
+    navigateur::commence();
+    if atelier::synchronise().is_err() {
+        navigateur::renonce();
+        return None;
+    }
+    navigateur::installe();
     for nom in &restants { retire(false, nom); }
     let empreintes = persistance::oublie_le_mot_de_passe()?;
     retire(true, A_PURGER);
-    crate::serial_println!("BOUCHAUD_SECRETS demenages={} purge=1", restants.len());
+    crate::serial_println!("BOUCHAUD_SECRETS demenages={} profil={} purge=1", restants.len(), profil as u8);
     Some(empreintes)
 }

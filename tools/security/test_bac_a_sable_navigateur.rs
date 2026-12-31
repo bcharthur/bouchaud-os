@@ -627,7 +627,9 @@ fn le_profil_persistant_n_ouvre_rien_d_autre() {
 /// BOUCHAUD_SECRETS_V1 : les chemins fermes a une application installee.
 #[test]
 fn les_identifiants_et_le_systeme_sont_nommes() {
-    for path in ["/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
+    for path in ["/home/atelier/.secrets/wifi", "/home/atelier/.pourquoi", "/avant/2026-12-30 23h40/.secrets/bluetooth", "/avant/2026-12-30 23h40/.pourquoi",
+        "/avant/2026-12-30 23h40/.navigateur-bouchaud/ladybird/data/cookies", "/persist/.bouchaud/wifi",
+        "/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
         "/home/atelier/.config/gh/hosts.yml", "/home/atelier/x/gh/hosts.yml", "/persist/home/root/.git-credentials",
         "/persist/.bouchaud/wifi", "/home/atelier/.donnees/Carnet.bo/lignes", "/persist/.donnees/Autre/a", "/persist/.donnees",
         "/home/atelier/.avant", "/home/atelier/.avant/Carnet.bo/donnees/lignes", "/persist/.avant/Carnet.bo/programme", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",

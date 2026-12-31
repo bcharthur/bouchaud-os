@@ -560,9 +560,13 @@ impl FileSystem {
         if persist == usize::MAX && atelier == usize::MAX {
             return None;
         }
+        let mut enfant = idx;
         for _ in 0..64 {
             if idx == persist {
-                return Some(Durable::Persist);
+                // Le profil du navigateur garde son chemin, pas son disque.
+                let au_volume = enfant != idx && crate::fs::navigateur::au_volume()
+                    && crate::fs::navigateur::NOMS.contains(&self.nodes[enfant].name_str());
+                return if !au_volume { Some(Durable::Persist) } else { (atelier != usize::MAX).then_some(Durable::Atelier) };
             }
             if idx == atelier {
                 return Some(Durable::Atelier);
@@ -570,6 +574,7 @@ impl FileSystem {
             if idx == 0 || idx >= self.nodes.len() {
                 return None;
             }
+            enfant = idx;
             idx = self.nodes[idx].parent;
         }
         None

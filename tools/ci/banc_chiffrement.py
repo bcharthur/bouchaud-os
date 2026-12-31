@@ -11,7 +11,8 @@
   5. la cle de secours ouvre aussi ;
   6. un superbloc chiffre est illisible, et intact, pour un noyau d'avant ;
   7. la cle du Wi-Fi et celle d'une enceinte passent dans le volume chiffre, et
-     `/persist` n'en garde rien (BOUCHAUD_SECRETS_CHIFFRES_V1).
+     `/persist` n'en garde rien (BOUCHAUD_SECRETS_CHIFFRES_V1). Le profil du
+     navigateur non plus (BOUCHAUD_PROFIL_CHIFFRE_V1).
 
 Le juge est EXTERIEUR : les octets des documents sont cherches dans l'image du
 disque, avant et apres. La cle de secours, que rien n'ecrit, est lue dans la
@@ -39,6 +40,7 @@ PERSIST = 128 << 20
 # « Chiffrer… », seconde ligne du groupe Protection de `page_donnees`.
 CHIFFRER = (722, 341)
 RADIO = b"CLE-DE-LA-RADIO-0123456789abcdef"
+PROFIL = b"COOKIE-DU-NAVIGATEUR-0123456789"
 MOT, FAUX = "bon tour du bleu", "bon tour du robot"
 AZERTY = {" ": "spc", "a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon"}
 
@@ -91,11 +93,11 @@ class Banc(eff.Banc):
             octets = f.read(PERSIST)
         return len([h for h in re.findall(rb"root 0 /\S* ([0-9a-f]{106})", octets) if h.strip(b"0")])
 
-    def radios(self) -> int:
-        """Combien de cles de radio sont encore lisibles dans `/persist`."""
+    def en_clair(self, quoi) -> int:
+        """Combien de fois `quoi` est encore lisible dans `/persist`."""
         with self.nvme.open("rb") as f:
             f.seek(self.persist())
-            return f.read(PERSIST).count(RADIO)
+            return f.read(PERSIST).count(quoi)
 
     def secrets(self, quoi=eff.SECRET) -> int:
         """Combien de fois un document est lisible dans le grand volume, journal compris."""
@@ -126,9 +128,12 @@ class Banc(eff.Banc):
         image = self.sortie / "memoire.bin"
         image.unlink(missing_ok=True)
         self.mon.cmd(f'pmemsave 0 0xb0000000 "{image}"')
-        time.sleep(1)
+        fin = time.time() + 60
+        while not (image.exists() and image.stat().st_size == 0xb0000000) and time.time() < fin:
+            time.sleep(0.2)
         with image.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            cles = set(re.findall(rb"(?<![0-9A-Z-])[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}(?![0-9A-Z-])", m))
+            # Dans le tas, ses voisins sont des octets quelconques, une lettre une fois sur sept.
+            cles = set(re.findall(rb"[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}", m))
         image.unlink()
         return cles
 
@@ -156,6 +161,12 @@ class Banc(eff.Banc):
             self.exige(m is not None and m.group(1) == m.group(2), f"tous les documents se relisent ({m and m.group(0)})")
         return int(m.group(3)) if m else 0
 
+    def profil_relu(self):
+        """Chaque passage de ce demarrage a relu le profil entier, puis l'a reecrit."""
+        self.attend(r"TEMOIN_PROFIL ", 60)
+        vus = set(re.findall(r"TEMOIN_PROFIL relu=(\d) ecrit=(\d)", self.texte()))
+        self.exige(vus == {("3", "3")}, f"le navigateur retrouve son profil, a la meme place ({sorted(vus)})")
+
     def joue(self):
         self.exige(self.attend(r"TEMOIN_COFFRE_ECRIT 1", 240) is not None, "une personne a laisse des documents")
         self.exige(self.attend(r"FENETRE_GEOMETRIE .*titre=R\S+glages", 60) is not None, "les Reglages s'ouvrent")
@@ -163,8 +174,10 @@ class Banc(eff.Banc):
         avant = self.secrets()
         n = self.empreintes()
         self.exige(n == 2, f"deux anciennes empreintes trainent sur le disque ({n})")
-        cles_radio = self.radios()
+        cles_radio = self.en_clair(RADIO)
         self.exige(cles_radio >= 4, f"les cles des radios sont lisibles dans les deux etats de `/persist` ({cles_radio})")
+        cookies = self.en_clair(PROFIL)
+        self.exige(cookies > 10_000, f"le profil du navigateur aussi ({cookies})")
         self.exige(avant > 200_000, f"ses documents sont lisibles dans l'image du disque ({avant})")
         self.capture("01-page")
         g = re.findall(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=\d+ h=\d+ .*titre=R\S+glages", self.texte())[-1]
@@ -190,8 +203,10 @@ class Banc(eff.Banc):
         self.tue()
         reste = self.empreintes()
         self.exige(reste == 0, f"aucune empreinte de ce mot de passe ne reste sur le disque ({reste})")
-        reste = self.radios()
+        reste = self.en_clair(RADIO)
         self.exige(reste == 0, f"ni aucune cle de radio dans `/persist` ({reste})")
+        reste = self.en_clair(PROFIL)
+        self.exige(reste == 0, f"ni rien du profil du navigateur ({reste})")
 
         for i in range(2):
             self.ouvre(MOT, "le mot de passe ouvre un volume a moitie chiffre")
@@ -216,12 +231,15 @@ class Banc(eff.Banc):
         dernier = self.relu(2)
         m = self.attend(r"TEMOIN_RADIOS chiffrees=(\d) claires=(\d)", 60)
         self.exige(m is not None and m.groups() == ("2", "0"), f"les cles des radios vivent dans le volume chiffre ({m and m.group(0)})")
+        self.profil_relu()
         self.capture("06-chiffre")
         self.tue()
         reste = self.secrets()
         self.exige(reste == 0, f"plus aucun document n'est lisible dans le volume, efface compris ({reste})")
-        reste = self.secrets(RADIO) + self.radios()
+        reste = self.secrets(RADIO) + self.en_clair(RADIO)
         self.exige(reste == 0, f"ni aucune cle de radio, nulle part ({reste})")
+        reste = self.secrets(PROFIL) + self.en_clair(PROFIL)
+        self.exige(reste == 0, f"ni rien du profil du navigateur, nulle part ({reste})")
         with self.nvme.open("rb") as f:
             f.seek(self.zone())
             superbloc = f.read(512)
@@ -236,7 +254,9 @@ class Banc(eff.Banc):
             m = self.attend(r"TEMOIN_COFFRE_TOUR (-?\d+)", 60)
             self.exige(m is not None and int(m.group(1)) >= dernier, f"la derniere ecriture est la ({m and m.group(1)} >= {dernier})")
             self.relu()
+            self.profil_relu()
             self.tue()
+            self.exige(self.en_clair(PROFIL) == 0, "un demarrage de plus ne remet pas le profil dans `/persist`")
 
     def bilan(self) -> int:
         print(f"BANC_CHIFFREMENT controles_ok={self.oks} echecs={len(self.echecs)}")

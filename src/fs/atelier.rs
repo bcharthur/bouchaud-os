@@ -15,7 +15,7 @@
 //! complete.
 
 use super::atelier_format::{self as format, Avant, Entree, Etendue, Superbloc, SECTEUR};
-use super::chiffrement;
+use super::{chiffrement, navigateur};
 use super::durabilite::{Echec, Verdict};
 use super::ramfs::{fs, FileSystem, NodeKind};
 use crate::drivers::bloc::{self, Volume};
@@ -294,6 +294,16 @@ fn octets_arbre(systeme: &FileSystem, dossier: usize) -> u64 {
 fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     let mut r = Releve { entrees: Vec::new(), fichiers: Vec::new(), ignores: 0 };
     let mut pile = vec![(racine, String::new())];
+    // BOUCHAUD_PROFIL_CHIFFRE_V1. Ecrit meme vide : sa presence dit que `/persist` n'en repond plus.
+    if navigateur::au_volume() {
+        let dossier = |chemin: String, mode, mtime, mtime_ns| Entree { chemin, dossier: true, mode, uid: 0, gid: 0, mtime, mtime_ns, contenu: Etendue::default() };
+        r.entrees.push(dossier(navigateur::DANS_LE_VOLUME.into(), 0o700, 0, 0));
+        for (i, nom) in navigateur::dossiers(systeme) {
+            let (n, chemin) = (&systeme.nodes[i], alloc::format!("{}/{nom}", navigateur::DANS_LE_VOLUME));
+            r.entrees.push(Entree { uid: n.uid, gid: n.gid, ..dossier(chemin.clone(), n.mode, n.mtime, n.mtime_ns) });
+            pile.push((i, chemin));
+        }
+    }
     let mut caches_gardes = 0u64;
     let (_, _, trames) = crate::kernel::vmm::frame_stats();
     let budget = super::cache_jetable::budget_caches_atelier(trames as u64 * 4096);
@@ -318,7 +328,8 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
             // courant. Relu plus tard, ce PID est celui d'un autre processus
             // vivant, et l'IDE refuse de s'ouvrir.
             let verrou = nom == ".lock" && prefixe.starts_with(".config/JetBrains/");
-            if jetable || verrou || n.kind == NodeKind::Prise || nom.len() + prefixe.len() > 4000 || super::backing::est_systeme(i) {
+            let reserve = prefixe.is_empty() && nom == navigateur::DANS_LE_VOLUME;
+            if jetable || verrou || reserve || n.kind == NodeKind::Prise || nom.len() + prefixe.len() > 4000 || super::backing::est_systeme(i) {
                 r.ignores += 1;
                 continue;
             }
@@ -937,6 +948,10 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
     let mut dossiers: BTreeMap<&str, usize> = BTreeMap::new();
     let mut octets = 0;
     for e in &entrees {
+        if e.chemin == navigateur::DANS_LE_VOLUME {
+            dossiers.insert(&e.chemin, navigateur::reprend(&mut fs()).ok_or("profil")?);
+            continue;
+        }
         let taille = e.contenu.octets as usize;
         let mut gros = None;
         let a_la_demande = taille >= SEUIL_A_LA_DEMANDE && !super::liens::est_lien(e.mode);
@@ -1002,7 +1017,7 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
     // Les dates en dernier : chaque creation a touche son dossier.
     {
         let mut systeme = fs();
-        for e in &entrees {
+        for e in entrees.iter().filter(|e| e.chemin != navigateur::DANS_LE_VOLUME) {
             let i = if e.dossier { dossiers.get(e.chemin.as_str()).copied() } else {
                 let (p, nom) = e.chemin.rsplit_once('/').map_or((Some(racine), e.chemin.as_str()),
                     |(p, nom)| (dossiers.get(p).copied(), nom));

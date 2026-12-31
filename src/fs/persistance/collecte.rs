@@ -70,6 +70,10 @@ fn collecte_sous_garde(
 
     for index in enfants {
         let nom = systeme.nodes[index].name_str();
+        // BOUCHAUD_PROFIL_CHIFFRE_V1 : le grand volume l'ecrit, chiffre.
+        if prefixe.is_empty() && crate::fs::navigateur::quitte_persist() && crate::fs::navigateur::NOMS.contains(&nom) {
+            continue;
+        }
         let chemin = if prefixe.is_empty() {
             String::from(nom)
         } else {

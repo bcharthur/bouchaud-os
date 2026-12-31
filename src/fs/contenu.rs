@@ -239,12 +239,13 @@ pub fn ecrit(node: usize, offset: usize, count: usize, prend: &dyn Fn(usize, usi
 /// une racine durable. `Disque` : la barriere a echoue.
 pub fn synchronise(idx: usize) -> Result<(), Refus> {
     let refus = |e| if e == super::durabilite::Echec::Plein { Refus::Place } else { Refus::Disque };
-    if persistance::sous_racine(idx) {
-        partage::coherence_avant_lecture(idx);
-        persistance::synchronise().map(drop).map_err(refus)
-    } else if atelier::sous_racine(idx) {
+    // Le grand volume d'abord : il porte aussi le profil du navigateur, sous `/persist`.
+    if atelier::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
         atelier::synchronise().map(drop).map_err(refus)
+    } else if persistance::sous_racine(idx) {
+        partage::coherence_avant_lecture(idx);
+        persistance::synchronise().map(drop).map_err(refus)
     } else if super::cle_usb::sous_racine(idx) {
         partage::coherence_avant_lecture(idx);
         if super::cle_usb::synchronise(idx) { Ok(()) } else { Err(Refus::Disque) }

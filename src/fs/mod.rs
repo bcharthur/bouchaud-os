@@ -27,6 +27,7 @@ pub mod fat32;
 pub mod cache_jetable;
 pub mod contenu;
 pub mod inotify;
+pub mod navigateur;
 pub mod inotify_core;
 pub mod dossiers;
 pub mod durabilite;

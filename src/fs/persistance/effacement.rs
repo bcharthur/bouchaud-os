@@ -127,7 +127,8 @@ pub fn oublie_le_mot_de_passe() -> Option<usize> {
             let chemin = &e[..CHEMIN_MAX];
             let chemin = &chemin[..chemin.iter().position(|&o| o == 0).unwrap_or(CHEMIN_MAX)];
             let relatif = chemin.strip_prefix(b"/persist").unwrap_or(chemin).strip_prefix(b"/").unwrap_or(chemin);
-            if partis.iter().any(|n| relatif.strip_prefix(crate::fs::secrets::EN_CLAIR.as_bytes()).and_then(|r| r.strip_prefix(b"/")) == Some(n.as_bytes())) {
+            if partis.iter().any(|n| relatif.strip_prefix(crate::fs::secrets::EN_CLAIR.as_bytes()).and_then(|r| r.strip_prefix(b"/")) == Some(n.as_bytes()))
+                || crate::fs::navigateur::quitte_persist() && crate::fs::navigateur::NOMS.iter().any(|n| relatif.split(|&o| o == b'/').next() == Some(n.as_bytes())) {
                 remet_a_zero(ou, secteurs)?;
             }
             if relatif == b".bouchaud/identifiants" {

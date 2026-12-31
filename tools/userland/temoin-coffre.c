@@ -57,6 +57,26 @@ static int radios(const char *dossier, int ecrit)
     return n;
 }
 
+/* Le profil du navigateur : un petit fichier, un gros, un second dossier. */
+static const char *PROFIL[] = { "/persist/ladybird/data/cookies", "/persist/ladybird/data/base", "/persist/ladybird-chrome/historique" };
+static const char COOKIE[] = "COOKIE-DU-NAVIGATEUR-0123456789\n";
+
+static int profil(int ecrit)
+{
+    static char voulu[200000], lu[sizeof voulu + 1];
+    int n = 0, l = sizeof COOKIE - 1;
+    if (ecrit) { mkdir("/persist/ladybird", 0700); mkdir("/persist/ladybird/data", 0700); mkdir("/persist/ladybird-chrome", 0700); }
+    for (size_t i = 0; i < sizeof voulu; i++) voulu[i] = COOKIE[i % l];
+    for (int i = 0; i < 3; i++) {
+        ssize_t taille = i == 1 ? sizeof voulu : l;
+        int d = open(PROFIL[i], ecrit ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, 0600);
+        if (d < 0) continue;
+        n += ecrit ? write(d, voulu, taille) == taille && fsync(d) == 0 : read(d, lu, sizeof lu) == taille && !memcmp(lu, voulu, taille);
+        close(d);
+    }
+    return n;
+}
+
 int main(void)
 {
     struct stat s;
@@ -72,7 +92,7 @@ int main(void)
         ok &= gros(99, 1);
         unlink("/home/atelier/gros-99");
         /* Deux ecritures : les deux etats de /persist les portent. */
-        for (int i = 0; i < 2; i++) { ok &= radios("/persist/.bouchaud", 1) == 2; sync(); dors(300); }
+        for (int i = 0; i < 2; i++) { ok &= radios("/persist/.bouchaud", 1) == 2 && profil(1) == 3; sync(); dors(300); }
         fprintf(stderr, "TEMOIN_COFFRE_ECRIT %d\n", ok);
     } else fprintf(stderr, "TEMOIN_COFFRE_TOUR %ld\n", tour);
     for (int n = 0;; n++) {
@@ -84,6 +104,9 @@ int main(void)
             int k = snprintf(l, sizeof l, "%ld SECRET-DE-LA-PERSONNE\n", ++tour);
             if (d < 0 || write(d, l, k) != k || fsync(d) || close(d) || rename("/home/atelier/tour.neuf", "/home/atelier/tour")) fprintf(stderr, "TEMOIN_ECRITURE_REFUSEE\n");
         }
+        int relus = profil(0);
+        /* Le navigateur continue d'ecrire, avant, pendant et apres. */
+        fprintf(stderr, "TEMOIN_PROFIL relu=%d ecrit=%d\n", relus, relus == 3 ? profil(1) : 0);
         fprintf(stderr, "TEMOIN_RADIOS chiffrees=%d claires=%d\n", radios("/home/atelier/.secrets", 0), radios("/persist/.bouchaud", 0));
         fprintf(stderr, "TEMOIN_COFFRE_RELU %d/%d tour=%ld passage=%d\n", bons, FICHIERS, tour, n);
         dors(300);
