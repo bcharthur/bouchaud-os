@@ -96,6 +96,8 @@ typedef unsigned long      bo_usize;
 #define BO_NR_SERVICE_ADRESSE     (BO_NATIVE_BASE + 0xc4)
 #define BO_NR_SON_JOUE            (BO_NATIVE_BASE + 0xc5)
 #define BO_NR_SON_RESTE           (BO_NATIVE_BASE + 0xc6)
+/* Reserve a /bin/bureau : le noyau refuse les autres programmes. */
+#define BO_NR_BUREAU             (BO_NATIVE_BASE + 0xc7)
 
 /* Errors are returned as negative values: -BO_E_xxx. */
 #define BO_E_INVALID_CALL      1
