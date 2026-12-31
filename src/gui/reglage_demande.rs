@@ -56,7 +56,11 @@ pub fn lit_retour(retour: &str) -> Option<Reglage> {
     }
 }
 
-pub fn prends_reglages() -> Vec<(Reglage, &'static str)> { core::mem::take(&mut *DEMANDES.lock()) }
+pub fn prends_reglages() -> Vec<(Reglage, &'static str)> {
+    #[cfg(bureau_ring3)]
+    DEMANDES.lock().extend(crate::relais::reglages());
+    core::mem::take(&mut *DEMANDES.lock())
+}
 
 /// « perso:cle=valeur », envoye par l'application Personnalisation, et par elle
 /// seule.

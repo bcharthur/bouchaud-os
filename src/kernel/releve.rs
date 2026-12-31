@@ -98,7 +98,7 @@ mod noyau {
         let bureau = task::est_le_bureau();
         let reprend: fn() -> ! = if bureau {
             if !crate::gui::reprise::permise() { return; }
-            crate::gui::window_manager::fil_bureau_releve
+            crate::gui::fil_noyau::fil_bureau_releve
         } else if t.noyau {
             let Some(suite) = t.suite_de_panique() else { return };
             suite

@@ -17,7 +17,12 @@ static VISE: AtomicU64 = AtomicU64::new(0);
 
 pub fn active() -> bool { ZOOM.load(Ordering::Relaxed) > 100 }
 pub fn regle(niveau: u8) { ZOOM.store(NIVEAUX[(niveau as usize).min(NIVEAUX.len() - 1)], Ordering::Relaxed) }
-pub fn vise(x: usize, y: usize) { VISE.store((x as u64) << 32 | y as u32 as u64, Ordering::Relaxed) }
+pub fn vise(x: usize, y: usize) {
+    VISE.store((x as u64) << 32 | y as u32 as u64, Ordering::Relaxed);
+    // Le noyau agrandit ce qu'il montre : il doit savoir ou, avant que la loupe s'ouvre.
+    #[cfg(bureau_ring3)]
+    crate::appel::loupe_vise(x, y);
+}
 
 /// Ou commence l'image montree, et de combien on y avance par pixel d'ecran
 /// (16.16).

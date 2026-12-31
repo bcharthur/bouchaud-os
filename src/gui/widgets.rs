@@ -2305,9 +2305,9 @@ static VERSION: crate::kernel::sync::SpinLock<CacheVersion> =
     crate::kernel::sync::SpinLock::new(CacheVersion { releve_ms: 0, releve: None, invalide: true });
 
 fn lit_texte(chemin: &str) -> String {
-    let fs = ramfs::fs();
-    fs.resolve(chemin, 0)
-        .map(|i| String::from_utf8_lossy(&fs.nodes[i].content).into_owned())
+    let noeud = ramfs::fs().resolve(chemin, 0);
+    noeud.and_then(crate::fs::backing::contenu)
+        .map(|o| String::from_utf8_lossy(&o).into_owned())
         .unwrap_or_default()
 }
 

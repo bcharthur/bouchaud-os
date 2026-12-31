@@ -6,6 +6,13 @@ pub struct WaitSourceTicket {
     generation: u64,
 }
 
+impl WaitSourceTicket {
+    /// Pour `/bin/bureau`, qui prend son billet avant de travailler et dort ensuite.
+    pub fn brut(self) -> (u64, u64) { (self.queue.brut(), self.generation) }
+    /// Un billet invente ne fait que reveiller trop tot, ou a l'echeance.
+    pub fn de_brut((queue, generation): (u64, u64)) -> Self { Self { queue: WaitTicket::de_brut(queue), generation } }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitSourceWake {
     AlreadyChanged,

@@ -55,8 +55,15 @@ pub fn demande_application(nom: &str) -> bool {
     true
 }
 
+pub fn prends_rang() -> Option<usize> {
+    Some(DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel)).filter(|r| *r != usize::MAX)
+}
+
 pub fn prends_demande() -> Option<Entree> {
-    let rang = DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel);
+    #[cfg(bureau_ring3)]
+    let rang = crate::relais::application_par_nom()?;
+    #[cfg(not(bureau_ring3))]
+    let rang = prends_rang()?;
     crate::gui::window::MENU.get(rang).map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
 }
 
@@ -68,7 +75,12 @@ pub fn demande_fermeture(nom: &str) {
     crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
 }
 
-pub fn prends_fermeture() -> Option<String> { A_FERMER.lock().take() }
+pub fn prends_fermeture() -> Option<String> {
+    #[cfg(bureau_ring3)]
+    return crate::relais::fermeture();
+    #[cfg(not(bureau_ring3))]
+    A_FERMER.lock().take()
+}
 
 /// Prepare l'index a l'ouverture : il decrit les fichiers de cet instant.
 pub fn ouvre() {

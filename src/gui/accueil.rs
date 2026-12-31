@@ -14,7 +14,7 @@ use super::atelier::{animations::Mode, matiere, mouvement::{applique, Courbe, PL
 use super::framebuffer as fb;
 use super::windowing::Rect;
 use crate::kernel::timer::monotonic_ms;
-use crate::platform::pc::ecran_faute::{fond_a, place_jauge, place_marque, COTE_MARQUE};
+use crate::platform::pc::decor::{fond_a, place_jauge, place_marque, COTE_MARQUE};
 
 /// Avancement de 0 a `PLEIN` d'un mouvement lance a `debut`.
 fn avance(maintenant: u64, debut: u64, duree: u64, courbe: Courbe) -> u32 {

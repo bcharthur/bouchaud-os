@@ -2,5 +2,5 @@
 
 /// Lance le bureau graphique (delegue au gestionnaire de fenetres).
 pub fn run() {
-    crate::gui::window_manager::run();
+    crate::gui::fil_noyau::run();
 }

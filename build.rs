@@ -21,6 +21,7 @@ mod net {
 mod png;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(bureau_ring3)");
     println!("cargo:rustc-check-cfg=cfg(volume_rr)");
     println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
     println!("cargo:rustc-check-cfg=cfg(volume_rr_rust)");
@@ -111,7 +112,7 @@ fn main() {
 
     images_embarquees(&output);
     commandes_de_fichiers(&output);
-    for nom in ["bluetoothd", "wifid"] { service(nom, &output); }
+    for nom in ["bluetoothd", "wifid", "bureau"] { service(nom, &output); }
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -200,6 +201,10 @@ fn service(nom: &str, output: &std::path::Path) {
         if nom.starts_with("CARGO_") && nom != "CARGO_HOME" && nom != "CARGO_NET_OFFLINE" || nom.starts_with("RUSTC") || nom == "RUSTFLAGS" { cargo.env_remove(nom); }
     }
     if let Some(rustc) = env::var_os("RUSTC") { cargo.env("RUSTC", rustc); }
+    // Le bureau est fait des sources du noyau, avec ses images et ses variantes.
+    cargo.env("BOUCHAUD_BUREAU_IMAGES", output);
+    let options: Vec<&str> = [("BO_RR_INDEX", "volume_rr"), ("BO_RR_RUST_INDEX", "volume_rr_rust")].into_iter().filter(|(v, _)| env::var_os(v).is_some()).map(|(_, c)| c).collect();
+    cargo.env("BOUCHAUD_BUREAU_CFG", options.join(","));
     let etat = cargo.current_dir("/").args(["build", "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
         .arg(projet.join("Cargo.toml")).arg("--target-dir").arg(&cible)
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")

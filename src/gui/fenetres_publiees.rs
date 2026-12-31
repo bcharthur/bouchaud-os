@@ -54,8 +54,19 @@ pub(crate) fn publie(wins: &[Win]) {
     let texte = formate(wins.iter().map(|w| {
         (w.window.id.get(), w.app.client().map(|c| c.pid), w.min, w.window.title.as_str())
     }));
-    *INSTANTANE.lock() = texte.into_bytes();
+    #[cfg(bureau_ring3)]
+    crate::appel::bureau_vu(crate::relais::vu());
+    #[cfg(bureau_ring3)]
+    crate::appel::fenetres(texte, wins.iter().filter_map(|w| Some((w.app.client()?.pid, crate::appel::Place {
+        titre: w.window.title.clone(), x: w.window.x, y: w.window.y, l: w.window.w, h: w.window.h, reduite: w.min,
+    }))).collect());
+    #[cfg(not(bureau_ring3))]
+    recoit(texte);
 }
+
+/// L'instantane, du bureau quel qu'il soit.
+#[cfg(not(bureau_ring3))]
+pub(crate) fn recoit(texte: String) { *INSTANTANE.lock() = texte.into_bytes(); }
 
 /// Le titre de la fenetre qui recoit le clavier, a une demi-seconde pres : la
 /// plus haute qui ne soit pas reduite. Le banc le verifie avant de taper.

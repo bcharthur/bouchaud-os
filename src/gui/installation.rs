@@ -37,6 +37,10 @@ impl Proposition {
     pub fn editeur(&self) -> String { self.editeur.montre() }
 }
 
+/// Ce que devient la demande d'ouvrir une application native : la decision est au noyau,
+/// la fenetre au bureau.
+pub use crate::kernel::bureau::Ouverture;
+
 pub enum Suite { Propose(Proposition), Ouvre(String) }
 
 /// Deja la ou les applications vivent : rien a installer.
@@ -204,4 +208,40 @@ pub(super) fn remplace(copie: usize, parent: usize, fichier: &str) -> Result<(),
         fs.touche(parent);
     }
     Ok(())
+}
+
+pub fn ouverture(chemin: &str) -> Ouverture {
+    let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
+    let lue = noeud.map(|n| crate::kernel::exec::manifeste(n).and_then(|m| {
+        match &m {
+            Some(m) if !installee(chemin) => return examine(chemin, n, m).map(Err),
+            Some(_) => crate::kernel::security::autorisations::reconnait(chemin, n)?,
+            None => {}
+        }
+        Ok(Ok::<_, Suite>(m))
+    }));
+    match lue {
+        Some(Ok(Err(Suite::Propose(p)))) => { crate::gui::question::propose(p); Ouverture::Demandee }
+        Some(Ok(Err(Suite::Ouvre(c)))) => Ouverture::Ailleurs(c),
+        Some(Ok(Ok(Some(_)))) => {
+            // Un fichier telecharge n'a pas le bit d'execution de POSIX. La personne
+            // vient de l'ouvrir et son manifeste le confine : c'est l'accord.
+            if let Some(n) = noeud {
+                let mut fs = crate::fs::ramfs::fs();
+                if fs.nodes[n].mode & 0o100 == 0 { fs.nodes[n].mode |= 0o100; fs.note_durable(n); }
+            }
+            Ouverture::Lance
+        }
+        Some(Ok(Ok(None))) => Ouverture::Refusee(String::from("Ce fichier n'est pas une application Bouchaud.")),
+        Some(Err(raison)) => Ouverture::Refusee(raison),
+        None => Ouverture::Refusee(String::from("Le fichier n'est plus là.")),
+    }
+}
+
+/// Elle ne s'ouvre pas : la version d'avant revient, ou la personne apprend pourquoi.
+pub fn ouverture_ratee(chemin: &str, raison: &str) {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    let nom = crate::gui::bibliotheque::nom_natif(chemin);
+    if crate::gui::epreuve::revient(chemin, nom) { return; }
+    pose(Icone::Alerte, &alloc::format!("{nom} ne s'ouvre pas"), raison, Cible::Aucune);
 }

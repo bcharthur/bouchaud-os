@@ -803,6 +803,16 @@ impl Client {
         self.tampons.nombre() >= 2
     }
 
+    /// Ce que la carte graphique compose de cette fenetre.
+    pub fn couche<'a>(&'a self, sale: crate::drivers::composition_gpu::R, origine: (i32, i32),
+        visibles: &'a [crate::drivers::composition_gpu::R]) -> crate::drivers::virtio_gpu::CoucheGpu<'a> {
+        let s = &self.surface;
+        crate::drivers::virtio_gpu::CoucheGpu {
+            noeud: s.node, frames: s.frames(), largeur: s.largeur as u32, hauteur: s.hauteur as u32, pas: s.pas as u32,
+            octets: s.octets() as u32, tampons: s.tampons as u32, face: self.face() as u32, sale, origine, visibles,
+        }
+    }
+
     /// Le tampon que le compositeur lit.
     pub fn face(&self) -> usize {
         self.tampons.face()

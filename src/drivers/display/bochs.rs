@@ -11,8 +11,8 @@
 //! vraies couleurs. `leave()` restaure le mode texte VGA 80x25 pour le shell.
 
 use crate::gui::atelier::loupe;
-use alloc::vec;
-use alloc::vec::Vec;
+use crate::kernel::native::{object::Object, shm::SharedRegion};
+use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use crate::arch::x86_64::ports::{inb, outb};
 use crate::arch::x86_64::pci;
@@ -56,7 +56,7 @@ fn set_canvas_size(width: usize, height: usize) {
 }
 
 
-static mut BACK: Option<Vec<u32>> = None;
+static mut BACK: Option<TamponArriere> = None;
 
 // BOUCHAUD_GFX_TAMPON_DECALE_V1
 //
@@ -87,8 +87,28 @@ static mut BACK: Option<Vec<u32>> = None;
 const DECALAGE_BACK: usize = (37 * 4096 + 2048) / 4;
 
 /// Un tampon arriere de `n` pixels, decale (voir `DECALAGE_BACK`).
-fn tampon_arriere(n: usize) -> Vec<u32> {
-    vec![0u32; n + DECALAGE_BACK]
+/// Une region partagee (BOUCHAUD_BUREAU_RING3_V1) : `/bin/bureau` y dessine, le noyau
+/// la montre. Elle vit tant que l'un des deux la tient.
+struct TamponArriere { objet: Arc<Object>, debut: *mut u32, pixels: usize }
+
+fn tampon_arriere(n: usize) -> TamponArriere {
+    let region = SharedRegion::new((n + DECALAGE_BACK) * 4).expect("memoire de l'ecran");
+    let debut = region.avec_octets_mut(|o| { o.fill(0); o.as_mut_ptr().cast::<u32>() });
+    TamponArriere { objet: Arc::new(Object::SharedRegion(region)), debut, pixels: n }
+}
+
+impl TamponArriere {
+    fn image(&mut self) -> &'static mut [u32] {
+        // SAFETY : la region fait `DECALAGE_BACK + pixels` points, ne bouge pas et vit
+        // autant que `BACK`. Les fils de peinture s'y partagent des lignes.
+        unsafe { core::slice::from_raw_parts_mut(self.debut.add(DECALAGE_BACK), self.pixels) }
+    }
+}
+
+/// La region de l'ecran, et ou commence l'image. `None` : le bureau compose ailleurs.
+pub fn tampon_partage() -> Option<(Arc<Object>, usize)> {
+    // SAFETY : lue par le fil qui l'a posee (`enter`), ou apres lui.
+    unsafe { (*core::ptr::addr_of!(BACK)).as_ref().map(|t| (Arc::clone(&t.objet), DECALAGE_BACK * 4)) }
 }
 static mut LFB: *mut u32 = core::ptr::null_mut();
 // BOUCHAUD_VIRTIO_GPU_TAMPONS_V1 (P10+.2b) : composer DIRECTEMENT dans la
@@ -1304,9 +1324,7 @@ fn back() -> &'static mut [u32] {
         return unsafe { core::slice::from_raw_parts_mut(lfb, width() * height()) };
     }
     unsafe {
-        BACK.as_mut()
-            .and_then(|v| v.get_mut(DECALAGE_BACK..))
-            .unwrap_or(&mut [])
+        BACK.as_mut().map_or(&mut [], TamponArriere::image)
     }
 }
 
@@ -1337,7 +1355,7 @@ fn quitte_memoire_scanout() {
         if TAMPON_DIRECT.swap(false, Ordering::AcqRel) && !LFB.is_null() {
             let n = width() * height();
             let mut v = tampon_arriere(n);
-            core::ptr::copy_nonoverlapping(LFB, v.as_mut_ptr().add(DECALAGE_BACK), n);
+            core::ptr::copy_nonoverlapping(LFB, v.image().as_mut_ptr(), n);
             BACK = Some(v);
         }
         LFB = core::ptr::null_mut();
