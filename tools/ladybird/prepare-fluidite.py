@@ -55,13 +55,17 @@ MODIFICATIONS = {
          "        u64 nombre { 0 };\n"
          "        u64 exacts { 0 };\n"
          "        u64 bandes { 0 }; // images dessinees sur plusieurs coeurs\n"
+         "        u64 calques { 0 }; // calques d'effet ouverts, dont `entiers` sans limite connue\n"
+         "        u64 calques_entiers { 0 };\n"
+         "        u64 calques_pixels { 0 };\n"
          "        i64 duree_us { 0 };\n"
          "    };\n"
          "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n"
          "    void compte_bandes() { ++m_mesure_flou.bandes; }\n"
          "    // Le prochain SaveLayer, celui qui entoure la page, ne sera qu'un Save.\n"
          "    void sans_calque_de_page(bool oui) { m_sans_calque_de_page = oui; }\n\n"
-         "    void flush(Gfx::PaintingSurface&) override;\n"),
+         "    void flush(Gfx::PaintingSurface&) override;\n"
+         "    Optional<Gfx::FloatRect> zone_du_filtre(Gfx::Filter const&, Gfx::FloatMatrix4x4 const&, Gfx::FloatRect const&) const override;\n"),
         ("    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n",
          "    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n"
          "    MesureFlou m_mesure_flou;\n    bool m_sans_calque_de_page { false };\n"),
@@ -70,7 +74,9 @@ MODIFICATIONS = {
         ("    virtual void flush(Gfx::PaintingSurface&) = 0;\n",
          "    // " + MARQUE + " : le prochain execute() ne joue que ces commandes, un morceau de sa liste.\n"
          "    void joue_seulement(ReadonlyBytes partie) { m_partie = partie; }\n"
-         "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"),
+         "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"
+         "    // Ce qu'un filtre dessine a partir de `rect`, en pixels de la surface. Vide : inconnu.\n"
+         "    virtual Optional<Gfx::FloatRect> zone_du_filtre(Gfx::Filter const&, Gfx::FloatMatrix4x4 const&, Gfx::FloatRect const&) const { return {}; }\n"),
         ("    ReadonlyBytes m_current_command_payload;\n",
          "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n"),
         ("    struct ReplayPaletteStorage {\n",
@@ -94,6 +100,7 @@ MODIFICATIONS = {
         Gfx::FloatRect rect;
         bool sous_effet { false };
         bool inconnue { false };
+        bool dessine_sans_contenu { false };
     };
     Vector<LimiteCalque> limites;
     bool a_des_effets = false;
@@ -115,7 +122,8 @@ MODIFICATIONS = {
             if (header.bounding_rect.is_empty())
                 return;
             // Les lettres depassent un peu de leur ligne : une demi-hauteur de marge.
-            auto const marge = header.bounding_rect.height() + 32;
+            bool const lettres = first_is_one_of(header.type, DisplayListCommandType::DrawGlyphRun, DisplayListCommandType::PaintTextShadow);
+            auto const marge = 32 + (lettres ? header.bounding_rect.height() : 0);
             auto const r = header.bounding_rect.inflated(marge, marge).to_type<float>();
             auto const& m = transform_palette[header.context_index.value()];
             float x0 = NumericLimits<float>::max(), y0 = x0, x1 = -x0, y1 = -x0;
@@ -140,11 +148,18 @@ MODIFICATIONS = {
             auto const& limite = limites[i];
             auto& parent = limites[nodes[i].parent_index.value()];
             parent.inconnue |= limite.inconnue;
-            // Un filtre deborde de son contenu, et ce debord n'est pas calcule ici.
-            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && effets->gfx_filter.has_value())
-                parent.inconnue = true;
-            if (!limite.rect.is_empty())
-                parent.rect = parent.rect.is_empty() ? limite.rect : parent.rect.united(limite.rect);
+            auto rect = limite.rect;
+            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && !limite.inconnue) {
+                // Un filtre deborde de son contenu : Skia dit de combien.
+                if (effets->gfx_filter.has_value()) {
+                    if (auto zone = zone_du_filtre(*effets->gfx_filter, transform_palette[i], rect); zone.has_value())
+                        rect = *zone;
+                    else
+                        parent.inconnue = limites[i].dessine_sans_contenu = true;
+                }
+            }
+            if (!rect.is_empty())
+                parent.rect = parent.rect.is_empty() ? rect : parent.rect.united(rect);
         }
     }
 
@@ -152,8 +167,15 @@ MODIFICATIONS = {
 """),
         ("                ensure_ctm_space(frame_node_index);\n                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n",
          "                ensure_ctm_space(frame_node_index);\n"
-         "                if (auto const& limite = limites[frame_node_index.value()]; !limite.inconnue && !limite.rect.is_empty()\n"
-         "                    && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal)\n"
+         "                auto const& limite = limites[frame_node_index.value()];\n"
+         "                bool const bornee = !limite.inconnue && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal;\n"
+         "                if (bornee && limite.rect.is_empty() && !limite.dessine_sans_contenu) {\n"
+         "                    // Rien ne s'y dessine : la toile suffit.\n"
+         "                    play_command(Save {});\n"
+         "                    applied_frames.append(frame_node_index);\n"
+         "                    continue;\n"
+         "                }\n"
+         "                if (bornee && !limite.rect.is_empty())\n"
          "                    m_limite_calque = limite.rect;\n"
          "                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n"),
         ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
@@ -169,7 +191,18 @@ MODIFICATIONS = {
          "    bool const bornee = limite.has_value() && canvas.getTotalMatrix().invert(&inverse) && !inverse.hasPerspective();\n"
          "    if (bornee)\n"
          "        locale = inverse.mapRect(to_skia_rect(*limite));\n"
-         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n"),
+         "    ++m_mesure_flou.calques;\n"
+         "    m_mesure_flou.calques_entiers += !bornee;\n"
+         "    auto const etendue = bornee ? limite->intersected(surface().rect().to_type<float>()) : surface().rect().to_type<float>();\n"
+         "    m_mesure_flou.calques_pixels += static_cast<u64>(etendue.width() * etendue.height());\n"
+         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n\n"
+         "Optional<Gfx::FloatRect> DisplayListPlayerSkia::zone_du_filtre(Gfx::Filter const& filter, Gfx::FloatMatrix4x4 const& matrice, Gfx::FloatRect const& rect) const\n{\n"
+         "    auto const filtre = to_skia_image_filter(filter);\n"
+         "    auto const m = to_skia_matrix4x4(matrice).asM33();\n"
+         "    if (!filtre || !filtre->canComputeFastBounds() || m.hasPerspective())\n        return {};\n"
+         "    if (rect.is_empty())\n        return rect;\n"
+         "    auto const zone = SkRect::Make(filtre->filterBounds(to_skia_rect(rect).roundOut(), m, SkImageFilter::kForward_MapDirection));\n"
+         "    return Gfx::FloatRect { zone.x(), zone.y(), zone.width(), zone.height() };\n}\n"),
         ("    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &blur_paint, nullptr, 0));\n",
          "    // " + MARQUE + " : sans limite, quelques lettres floutaient toute la zone affichee.\n"
          "    auto const ombre = command.bounding_rect();\n"
@@ -614,6 +647,9 @@ void ContextState::paint_current_display_list("""),
         u64 flous { 0 };
         u64 flous_exacts { 0 };
         u64 bandes { 0 };
+        u64 calques { 0 };
+        u64 calques_entiers { 0 };
+        u64 calques_pixels { 0 };
         i64 flou_us { 0 };
     };
     Cadence m_cadence;
@@ -746,16 +782,20 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} bandes={} molette_page={} zone={} butee={} attente={}",
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} bandes={} calques={}/{} calques_kpx={} molette_page={} zone={} butee={} attente={}",
         context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
         c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us, flou.bandes - c.bandes,
+        (flou.calques - c.calques) / c.images, (flou.calques_entiers - c.calques_entiers) / c.images, (flou.calques_pixels - c.calques_pixels) / c.images / 1000,
         c.molette.page, c.molette.zone, c.molette.butee, c.molette.attente);
     Cadence suivante;
     suivante.derniere = c.derniere;
     suivante.flous = flou.nombre;
     suivante.flous_exacts = flou.exacts;
     suivante.bandes = flou.bandes;
+    suivante.calques = flou.calques;
+    suivante.calques_entiers = flou.calques_entiers;
+    suivante.calques_pixels = flou.calques_pixels;
     suivante.flou_us = flou.duree_us;
     c = suivante;
 }
