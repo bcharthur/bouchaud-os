@@ -818,30 +818,14 @@ impl Client {
         self.tampons.face()
     }
 
+    pub fn mesure(&self) -> bool { self.mesure }
+
     /// Instrument du banc : la composition vient de lire `pixels` de la face.
     pub fn note_lecture(&self, pixels: &[u32]) {
         if !self.mesure || pixels.is_empty() {
             return;
         }
-        let (mut vu, mut reference, mut mixte) = self.dechirure.get();
-        if !vu {
-            vu = true;
-            reference = pixels[0];
-        }
-        if !mixte {
-            let mut i = 0;
-            while i < pixels.len() {
-                if pixels[i] != reference {
-                    mixte = true;
-                    break;
-                }
-                i += 4;
-            }
-            if pixels[pixels.len() - 1] != reference {
-                mixte = true;
-            }
-        }
-        self.dechirure.set((vu, reference, mixte));
+        self.dechirure.set(super::surface_tampons::releve(self.dechirure.get(), pixels));
     }
 
     fn clot_composition(&mut self) {

@@ -107,8 +107,8 @@ impl Touche {
 }
 
 /// Un client lance. `prise` : sa surface, en lecture seule, a projeter puis fermer.
-pub struct Fiche { pub pid: u32, pub noeud: usize, pub prise: i32, pub largeur: usize, pub hauteur: usize, pub pas: usize, pub tampons: usize }
-champs!(Fiche { pid, noeud, prise, largeur, hauteur, pas, tampons });
+pub struct Fiche { pub pid: u32, pub noeud: usize, pub prise: i32, pub largeur: usize, pub hauteur: usize, pub pas: usize, pub tampons: usize, pub mesure: bool }
+champs!(Fiche { pid, noeud, prise, largeur, hauteur, pas, tampons, mesure });
 
 /// Ou etait la fenetre d'une application.
 #[derive(Clone)]

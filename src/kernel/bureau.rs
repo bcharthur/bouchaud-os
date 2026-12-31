@@ -521,7 +521,7 @@ mod clients {
     fn fiche(c: &Client) -> Result<Fiche, String> {
         let bureau = task::process_by_pid(PID.load(Acquire)).ok_or_else(|| String::from("bureau parti"))?;
         let s = &c.surface;
-        Ok(Fiche { pid: c.pid, noeud: s.node, prise: s.descripteur_lecture(&bureau), largeur: s.largeur, hauteur: s.hauteur, pas: s.pas, tampons: s.tampons })
+        Ok(Fiche { pid: c.pid, noeud: s.node, prise: s.descripteur_lecture(&bureau), largeur: s.largeur, hauteur: s.hauteur, pas: s.pas, tampons: s.tampons, mesure: c.mesure() })
     }
 
     pub fn lance_seul(chemin: &str, env: &[String]) -> Result<u32, String> {

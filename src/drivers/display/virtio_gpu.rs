@@ -529,6 +529,7 @@ fn initialise(dev: &PciDevice) -> Result<(), &'static str> {
                     ecran: (largeur0, hauteur0),
                     autotest_ok,
                     scanout: None,
+                    pretee: None,
                     mire,
                     p10_virgl,
                     capset,
@@ -1279,6 +1280,8 @@ struct Peripherique {
     autotest_ok: bool,
     /// Le scanout du bureau, s'il est actif : (largeur, hauteur, memoire).
     scanout: Option<ScanoutBureau>,
+    /// La memoire du scanout, quand elle est celle du bureau : tenue tant qu'attachee.
+    pretee: Option<Pretee>,
     /// La mire de l'autotest, a l'ecran tant que le bureau ne l'a pas pris.
     mire: Option<MireTenue>,
     p10_virgl: Option<gpu3d::CapsetInfo>,
@@ -1302,6 +1305,11 @@ struct Peripherique {
     /// BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : le curseur materiel, s'il est disponible.
     curseur: Option<FileCurseur>,
 }
+
+/// Le tampon du bureau, prete au peripherique (BOUCHAUD_BUREAU_RING3_V1) : `/bin/bureau`
+/// y dessine, l'hote y lit pendant un transfert et n'y ecrit jamais. Les presentations
+/// sont des appels synchrones du fil qui compose : il n'y dessine pas pendant ce temps.
+pub type Pretee = alloc::sync::Arc<crate::kernel::native::object::Object>;
 
 #[derive(Clone, Copy)]
 struct ScanoutBureau {
@@ -1794,7 +1802,10 @@ pub fn actif() -> bool {
 /// (un bloc DMA contigu, rendu a l'appelant comme framebuffer lineaire), et
 /// SET_SCANOUT sur l'ecran 0. `None` -- et une ligne qui dit pourquoi -- si
 /// le peripherique est absent, n'a pas passe l'autotest, ou refuse.
-pub fn active_scanout(largeur: usize, hauteur: usize) -> Option<(*mut u32, u64)> {
+///
+/// `pretee` : la memoire du bureau (region, image, adresse physique, d'un seul tenant),
+/// attachee a la place d'un bloc neuf.
+pub fn active_scanout(largeur: usize, hauteur: usize, pretee: Option<(Pretee, *mut u32, u64)>) -> Option<(*mut u32, u64)> {
     let Some(mut garde) = verrou() else {
         crate::serial_println!("VIRTIO_GPU_SCANOUT refuse raison=verrou-indisponible-sans-bloquer");
         return None;
@@ -1819,7 +1830,7 @@ pub fn active_scanout(largeur: usize, hauteur: usize) -> Option<(*mut u32, u64)>
     // etat).
     if let Some(s) = p.scanout {
         let tout = Rect { x: 0, y: 0, largeur: l, hauteur: h };
-        if s.largeur == l && s.hauteur == h {
+        if s.largeur == l && s.hauteur == h && p.pretee.is_none() && pretee.is_none() {
             let repris = exige("bureau-repris", unsafe { scanout(&mut p.file, 0, RESSOURCE_BUREAU, tout) }, RESP_OK_NODATA);
             if let Err(e) = repris {
                 crate::serial_println!("VIRTIO_GPU_SCANOUT refuse raison={}", e);
@@ -1835,7 +1846,11 @@ pub fn active_scanout(largeur: usize, hauteur: usize) -> Option<(*mut u32, u64)>
         unsafe { rend_scanout(p, s) };
     }
     let octets = largeur * hauteur * 4;
-    let Some((phys, virt)) = memory::alloc_dma(octets) else {
+    let (objet, bloc) = match pretee {
+        Some((objet, image, phys)) => (Some(objet), Some((phys, image.cast::<u8>()))),
+        None => (None, memory::alloc_dma(octets)),
+    };
+    let Some((phys, virt)) = bloc else {
         crate::serial_println!("VIRTIO_GPU_SCANOUT refuse raison=dma octets={}", octets);
         return None;
     };
@@ -1858,10 +1873,11 @@ pub fn active_scanout(largeur: usize, hauteur: usize) -> Option<(*mut u32, u64)>
     };
     if let Err(e) = etapes {
         crate::serial_println!("VIRTIO_GPU_SCANOUT refuse raison={}", e);
-        unsafe { rend_si_sur(&mut p.file, RESSOURCE_BUREAU, phys, octets, &mut memoire, "bureau") };
+        unsafe { rend_memoire_bureau(&mut p.file, objet, phys, octets, &mut memoire, "bureau") };
         return None;
     }
     p.scanout = Some(ScanoutBureau { largeur: l, hauteur: h, physique: phys, virt: virt as *mut u32, octets });
+    p.pretee = objet;
     if let Some(m) = p.mire.take() {
         unsafe { libere_mire(&mut p.file, m) };
     }
@@ -1938,12 +1954,27 @@ pub fn desactive_scanout() {
 /// Rend le scanout du bureau : ecran eteint (SET_SCANOUT ressource 0),
 /// DETACH, UNREF ; la memoire n'est rendue que si le peripherique ne peut
 /// plus la tenir (`virtio_gpu_dma`).
+/// La memoire du bureau, detachee puis rendue a qui elle est : au bureau si elle etait
+/// pretee, au DMA sinon. Dans le doute (sans reponse), elle n'est jamais rendue.
+unsafe fn rend_memoire_bureau(f: &mut FileControle, pretee: Option<Pretee>, phys: u64, octets: usize, m: &mut Memoire, quoi: &str) {
+    let Some(objet) = pretee else {
+        rend_si_sur(f, RESSOURCE_BUREAU, phys, octets, m, quoi);
+        return;
+    };
+    detache_et_libere(f, RESSOURCE_BUREAU, m);
+    if !dma::peut_rendre(*m) {
+        crate::serial_println!("VIRTIO_GPU_DMA memoire_conservee quoi={} octets={} etat={:?} (le peripherique peut encore la tenir)", quoi, octets, *m);
+        core::mem::forget(objet);
+    }
+}
+
 unsafe fn rend_scanout(p: &mut Peripherique, s: ScanoutBureau) {
     ACTIF.store(false, Ordering::Release);
     let eteint = scanout(&mut p.file, 0, 0, Rect { x: 0, y: 0, largeur: 0, hauteur: 0 });
     let mut memoire = Memoire::Attachee;
     memoire = dma::apres_autre(memoire, dma::issue(eteint));
-    rend_si_sur(&mut p.file, RESSOURCE_BUREAU, s.physique, s.octets, &mut memoire, "bureau-precedent");
+    let pretee = p.pretee.take();
+    rend_memoire_bureau(&mut p.file, pretee, s.physique, s.octets, &mut memoire, "bureau-precedent");
     p.scanout = None;
     crate::serial_println!(
         "VIRTIO_GPU_SCANOUT_RENDU {}x{} ressource={} memoire={:?}",
