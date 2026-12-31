@@ -155,6 +155,7 @@ En attendant que la boucle du bureau quitte le noyau, sa panique n'arrête plus 
 
 - **Seulement si rien n'est resté derrière** : aucun verrou tournant, aucune lecture du registre, aucune interruption en cours (les compteurs de la préemption), et comme verrous dormants les seules images de la barre et des widgets, que l'on sait rendre. Sinon la machine s'arrête, comme avant.
 - **Une session protégée revient verrouillée.** Avant que le mot de passe du démarrage ait été demandé, il n'y a pas de relève.
+- **Une mise à jour en essai n'en profite pas** : tant que le système n'est pas jugé sain, sa panique l'arrête, et la version d'avant revient.
 - **Elle n'insiste pas** : la troisième panique en une minute ferme les fenêtres, la quatrième arrête la machine.
 - Ce que le bureau avait réservé en mémoire au moment de tomber n'est pas rendu.
 

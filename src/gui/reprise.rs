@@ -76,6 +76,9 @@ mod noyau {
     pub fn tente(info: &PanicInfo, ouvertes: bool) {
         if !ADMIS.load(Acquire) && !crate::gui::verrou::en_cours() { return; }
         if !crate::kernel::scheduler::preempt::abandon_sur(ouvertes) || !task::est_le_bureau() { return; }
+        // Un systeme pas encore juge sain doit echouer : c'est ce qui ramene la
+        // version d'avant.
+        if crate::kernel::update::passage().is_some() && !crate::kernel::update::sante_confirmee() { return; }
         // Les seuls verrous dormants que l'on sait rendre : les images peintes.
         let (tenus, images) = (task::mutex_du_bureau(), crate::gui::smooth::image_tenue() as u32 + crate::gui::visuels_widgets::images_tenues());
         if tenus != 0 && tenus != images { return; }
