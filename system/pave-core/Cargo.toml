@@ -1,0 +1,9 @@
+[package]
+name = "bouchaud-pave-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pave tactile d'un portable : bus I2C, HID, contacts, gestes. no_std, sans unsafe"
+
+[lib]
+path = "src/lib.rs"

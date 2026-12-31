@@ -205,6 +205,7 @@ bouchaud-agent-core = { path = "system/agent-core" }
 bouchaud-pkg-core = { path = "system/pkg-core" }
 # BOUCHAUD_PORTABLE_V1 : batterie, capot, embarque des portables.
 bouchaud-aml-core = { path = "system/aml-core" }
+bouchaud-pave-core = { path = "system/pave-core" }
 bouchaud-ramdisk-core = { path = "system/ramdisk-core" }
 # Allocateur de tas pour activer `alloc` (Vec/String/BTreeMap).
 linked_list_allocator = "0.10"

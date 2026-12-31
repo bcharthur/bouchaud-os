@@ -1,6 +1,7 @@
 //! Un programme compile par le compilateur de reference (`iasl`), execute ici sur
 //! une fausse machine.
 use bouchaud_aml_core::{identifiant_eisa, Chemin, Erreur, Espace, Machine, Materiel, Valeur};
+use bouchaud_aml_core::ressources::{lis, Ressource};
 use std::collections::HashMap;
 
 const DSDT: &[u8] = include_bytes!("essais.aml");
@@ -66,6 +67,7 @@ fn un_pave_tactile_dit_son_adresse() {
     let crs = m.evalue(&p.plus("_CRS"), &[]).unwrap().brut().unwrap();
     assert_eq!((crs[0], crs[crs.len() - 2]), (0x8E, 0x79), "bus serie, puis une seule fin");
     assert!(crs.windows(9).any(|f| f == b"\\_SB.PCI0"));
+    assert_eq!(lis(&crs), [Ressource::I2c { adresse: 0x15, vitesse: 400_000, maitre: "\\_SB.PCI0".into() }]);
     let guide = [0xF7, 0xF6, 0xDF, 0x3C, 0x67, 0x42, 0x55, 0x45, 0xAD, 5, 0xB3, 0x0A, 0x3D, 0x89, 0x38, 0xDE];
     let a = [Valeur::tampon(&guide), Valeur::Entier(1), Valeur::Entier(1), Valeur::paquet(vec![])];
     assert_eq!(m.evalue(&p.plus("_DSM"), &a).unwrap().entier(), Some(0x20));
@@ -129,6 +131,15 @@ fn une_table_abimee_ne_casse_rien() {
     let l = (d.len() as u32).to_le_bytes();
     d[4..8].copy_from_slice(&l);
     assert_eq!(Machine::neuve(Faux::default()).charge(&d), Err(Erreur::Trop));
+}
+
+#[test]
+fn les_ressources_se_lisent() {
+    // Ceux d'un controleur embarque, puis la memoire d'un controleur I2C.
+    let r = [0x47, 1, 0x62, 0, 0x62, 0, 0, 1, 0x47, 1, 0x66, 0, 0x66, 0, 0, 1, 0x86, 9, 0, 1, 0, 0x20, 0xDC, 0xFE, 0, 0x10, 0, 0, 0x79, 0, 0x47, 1];
+    assert_eq!(lis(&r), [Ressource::Port(0x62), Ressource::Port(0x66), Ressource::Memoire { base: 0xFEDC_2000, octets: 0x1000 }]);
+    for n in 0..r.len() { lis(&r[..n]); }
+    assert_eq!(lis(&[0x8E, 3, 0, 2, 0, 1]), [], "tronquee");
 }
 
 #[test]

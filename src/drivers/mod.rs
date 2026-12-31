@@ -148,6 +148,8 @@ pub mod gfx;
 pub mod amdgpu_sonde;
 #[path = "api/gpu.rs"]
 pub mod gpu;
+#[path = "input/pave_i2c.rs"]
+pub mod pave_i2c;
 #[path = "input/ps2_keyboard.rs"]
 pub mod keyboard;
 #[path = "input/sysrq.rs"]
