@@ -244,8 +244,8 @@ static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,""")
         "#include <LibWeb/MimeSniff/MimeType.h>\n#include <LibWeb/Page/Page.h>\n"), (
         "    auto codecs_iter = mime_type->parameters().find(\"codecs\"sv);\n",
         """    // BOUCHAUD_VIDEO_TENUE_V1 : un site qui precise la taille demande si elle sert.
-    auto const nombre = [&](StringView nom) {
-        auto const trouve = mime_type->parameters().find(nom);
+    auto const nombre = [&](StringView nom) -> double {
+        auto trouve = mime_type->parameters().find(nom);
         return trouve == mime_type->parameters().end() ? 0.0 : trouve->value.bytes_as_string_view().to_number<double>().value_or(0.0);
     };
     if (MediaSource::depasse_l_ecran(nombre("width"sv), nombre("height"sv)))
@@ -255,7 +255,7 @@ static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,""")
 """), (
         "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv))\n",
         "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv)\n"
-        "                && !niveau_depasse_l_ecran(AK::StringUtils::convert_to_uint_from_hex<u32>(nom.substring_view(9, 2)).value_or(0), 42))\n"), (
+        "                && !niveau_depasse_l_ecran(AK::parse_hexadecimal_number<u32>(nom.substring_view(9, 2)).value_or(0), 42))\n"), (
         "        if (!codec.starts_with(\"vp9\"sv) && !codec.starts_with(\"vp09\"sv) && !codec.starts_with(\"opus\"sv)) {\n",
         """        // vp09.<profil>.<niveau>.<bits>
         if (auto const nom = codec.trim_whitespace(); nom.starts_with("vp09."sv) && nom.length() >= 10
@@ -283,7 +283,7 @@ bool MediaSource::depasse_l_ecran(double largeur, double hauteur)
 {
     double grand = 1920;
     double petit = 1088;
-    if (auto* window = as_if<HTML::Window>(HTML::current_principal_global_object())) {
+    if (auto* window = as_if<HTML::Window>(HTML::current_global_object())) {
         auto const ecran = window->page().client().screen_rect();
         double const l = ecran.width().value();
         double const h = ecran.height().value();
