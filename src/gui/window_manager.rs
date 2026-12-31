@@ -939,6 +939,7 @@ fn boucle() {
     let mut prev_left = false;
     // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
     let mut appuis_vus = mouse::appuis_gauche();
+    let mut appuis_droit_vus = mouse::appuis_droit();
     // Bouton DROIT : menu contextuel des applications natives (Fichiers).
     let mut drag: Option<Drag> = None;
     // Position du pointeur a l'appui qui a ouvert le glissement en cours.
@@ -1431,6 +1432,13 @@ fn boucle() {
             appuis_vus = appuis;
         }
         left |= appui_rejoue;
+        let droit = boutons_lus & 2 != 0;
+        let droit_avant = derniers_boutons & 2 != 0;
+        let appuis_droit = mouse::appuis_droit();
+        let droit_rejoue = politique::appui_a_rejouer(appuis_droit, appuis_droit_vus, droit, droit_avant);
+        if droit_rejoue || (droit && !droit_avant) {
+            appuis_droit_vus = appuis_droit;
+        }
         // BOUCHAUD_RENDU_VERIF_V1 : le banc de composition conduit le pointeur.
         if let Some((x, y, appui)) = banc_rendu.as_mut().and_then(|b| b.etape(&wins)) {
             (mxu, myu, left) = (x, y, appui);
@@ -1480,7 +1488,7 @@ fn boucle() {
         // l'appui et le relachement, aucun message ne portait le relachement, et
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
-        let boutons = boutons_lus | appui_rejoue as u32;
+        let boutons = boutons_lus | appui_rejoue as u32 | (droit_rejoue as u32) << 1;
         let flux = crate::net::diag_distant::VUE.active();
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons || flux != flux_brdp {
             // Une vue qui s'ouvre sur un bureau immobile attend aussi les
