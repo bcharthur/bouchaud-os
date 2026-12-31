@@ -47,20 +47,29 @@ class Banc(banc_reseau_sur.Banc):
         cle.with_suffix(".pq.pem").unlink(missing_ok=True)
         python = lambda *a: subprocess.run([sys.executable, *map(str, a)], check=True, capture_output=True).stdout  # noqa: E731
         python(OUTILS / "signe_application.py", "--neuve", cle)
-        (self.sortie / "cle.rs").write_bytes(python(OUTILS / "publie_catalogue.py", "--cle-rs", cle))
+        sys.path.insert(0, str(OUTILS))
+        from cryptography.hazmat.primitives import serialization as s
+        import publie_catalogue
+        from signe_application import cle_pq, publique, signe
+        privee, pq = s.load_pem_private_key(cle.read_bytes(), None), cle_pq(cle) if cle_pq(cle).exists() else None
+        if pq:
+            (self.sortie / "cle.rs").write_bytes(python(OUTILS / "publie_catalogue.py", "--cle-rs", cle))
+        else:
+            print("  NOT_RUN la seconde signature, post-quantique : elle demande OpenSSL 3.5")
+            (self.sortie / "cle.rs").write_text(f"pub fn cle() -> Signataire {{ Signataire::Cle({list(publique(privee))}) }}\n")
         # La liste d'aujourd'hui, celle de demain (1.1), et la meme sans signature.
         depot = self.sortie / "depot"
         shutil.rmtree(depot, ignore_errors=True)
         depot.mkdir()
         for f in ("applications.txt", "convertisseur.bo"):
             shutil.copy(RACINE / "catalogue" / f, depot)
-        python(OUTILS / "publie_catalogue.py", "--cle", cle, "--dossier", depot)
+        if pq:
+            python(OUTILS / "publie_catalogue.py", "--cle", cle, "--dossier", depot)
+        else:
+            (depot / "catalogue.txt").write_bytes(signe(publie_catalogue.compose(depot), privee))
         self.premiere = (depot / "catalogue.txt").read_bytes()
         texte = re.sub(rb"^version 1\.0$", b"version 1.1", self.premiere[:self.premiere.index(b"sha512 ") + 136], flags=re.M).replace(b"numero 1\n", b"numero 2\n")
-        sys.path.insert(0, str(OUTILS))
-        from cryptography.hazmat.primitives import serialization as s
-        from signe_application import cle_pq, signe
-        self.seconde = signe(texte, s.load_pem_private_key(cle.read_bytes(), None), cle_pq(cle))
+        self.seconde = signe(texte, privee, pq)
         self.bo = (depot / "convertisseur.bo").read_bytes()
         self.serveur.fichiers = {"/catalogue.txt": self.premiere, "/convertisseur.bo": self.bo}
         subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--features", "banc",

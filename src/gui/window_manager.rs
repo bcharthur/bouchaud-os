@@ -1238,6 +1238,7 @@ fn boucle() {
         // « la page se recharge » : ni navigation, ni requete HTTP, ni capture
         // LibWeb supplementaire, seulement le bureau redessine par-dessus.
         while let Some(evenement) = keyboard::try_key_event() {
+            profil_trames::note_touche();
             note_activite();
             // BOUCHAUD_CHOIX_V1 : un fichier se choisit aussi au clavier.
             if let Some(repeindre) = crate::gui::question::touche(&evenement, maintenant) {
@@ -5043,12 +5044,15 @@ mod profil_trames {
     /// hote ne mesure que son propre geste (appui tenu, scrutation du journal).
     static OUVERTURE_BOUTON_NS: AtomicU64 = AtomicU64::new(0);
     static OUVERTURE_NS: AtomicU64 = AtomicU64::new(0);
+    static TOUCHE_NS: AtomicU64 = AtomicU64::new(0);
+    pub fn note_touche() { TOUCHE_NS.store(crate::kernel::timer::monotonic_ns(), Relaxed); }
     pub fn note_ouverture() {
         let bouton = crate::drivers::mouse::dernier_bouton_ns();
         let maintenant = crate::kernel::timer::monotonic_ns();
-        // Une ouverture au clavier n'a pas de clic : un bouton vieux de plus
-        // d'une seconde n'en est pas la cause, rien n'est publie.
-        if bouton == 0 || maintenant.saturating_sub(bouton) > 1_000_000_000 {
+        // Une ouverture au clavier n'a pas de clic : la derniere touche dit
+        // laquelle des deux entrees l'a causee. Un premier chargement peut
+        // durer plus d'une seconde, et c'est justement lui qu'il faut mesurer.
+        if bouton == 0 || bouton < TOUCHE_NS.load(Relaxed) || maintenant.saturating_sub(bouton) > 20_000_000_000 {
             return;
         }
         OUVERTURE_BOUTON_NS.store(bouton, Relaxed);

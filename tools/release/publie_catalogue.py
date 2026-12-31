@@ -68,6 +68,10 @@ def numero(fichier: Path) -> int:
     return int(m.group(1)) if m else 0
 
 
+def compose(dossier: Path) -> bytes:
+    return "\n".join(["bouchaud-catalogue 1", f"numero {numero(dossier / 'catalogue.txt') + 1}", *fiches(dossier), ""]).encode()
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--cle", type=Path)
@@ -84,7 +88,7 @@ def main() -> int:
               f"pub fn cle() -> Signataire {{\n    Signataire::Double(\n        {list(publique(cle))},\n        {list(pq)},\n    )\n}}")
         return 0
     cible = o.dossier / "catalogue.txt"
-    texte = "\n".join(["bouchaud-catalogue 1", f"numero {numero(cible) + 1}", *fiches(o.dossier), ""]).encode()
+    texte = compose(o.dossier)
     cible.write_bytes(signe(texte, cle, cle_pq(chemin)))
     print(f"CATALOGUE_OK numero={numero(cible)} octets={cible.stat().st_size} applications={texte.count(b'nom ')}")
     return 0
