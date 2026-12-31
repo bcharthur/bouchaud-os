@@ -600,6 +600,14 @@ pub fn prepare(image: &mut [u32]) {
 pub type Zone = (i32, i32, i32, i32);
 pub const ZONES_MAX: usize = 24;
 
+/// Entre deux images de la scene, qui se calcule toujours entiere. Derriere une
+/// fenetre agrandie il n'en reste que la barre et le Dock, vus a travers le verre :
+/// 25 images par seconde suffisent, la carte sert a la fenetre.
+pub fn ecart_ms(morceaux: &[Zone], ecran: i64) -> u64 {
+    let vus: i64 = morceaux.iter().map(|z| (z.2 - z.0) as i64 * (z.3 - z.1) as i64).sum();
+    if vus * 100 <= ecran * 15 { 40 } else { 0 }
+}
+
 /// Les morceaux du fond encore visibles quand `caches` les recouvrent.
 /// `None` : trop morcele, le fond attend.
 pub fn visibles(zone: Zone, caches: impl Iterator<Item = Zone>) -> Option<([Zone; ZONES_MAX], usize)> {

@@ -478,3 +478,17 @@ fn le_verre_de_la_soie_ressemble_au_flou_de_la_trame() {
         assert!(somme < n && pire < 16, "graine {g} : moyen={:.2} pire={pire}", somme as f64 / n as f64);
     }
 }
+
+/// Une fenetre agrandie ne laisse que la barre et le Dock : la scene ralentit.
+/// Des qu'une vraie part du fond se voit, elle garde sa cadence.
+#[test]
+fn la_scene_cachee_ralentit() {
+    let ecart = |caches: &[Zone]| {
+        let (m, n) = visibles((0, 0, 1920, 1080), caches.iter().copied()).unwrap();
+        ecart_ms(&m[..n], 1920 * 1080)
+    };
+    assert_eq!(ecart(&[]), 0);
+    assert_eq!(ecart(&[(400, 200, 1500, 900)]), 0);
+    assert_eq!(ecart(&[(0, 0, 960, 1080)]), 0);
+    assert_eq!(ecart(&[(0, 34, 1920, 990)]), 40);
+}

@@ -163,7 +163,9 @@ fn peint_soie(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: O
 pub fn prochaine_anime_ns() -> u64 {
     // L'arrivee d'une image reveille le bureau ; sinon, un tour de garde.
     if super::fond_frame::active() || image_gardee() {
-        return if super::fond_frame::prete() { 0 } else { crate::kernel::timer::monotonic_ns() + 100_000_000 };
+        if super::fond_frame::prete() { return 0; }
+        let garde = crate::kernel::timer::monotonic_ns() + 100_000_000;
+        return super::fond_frame::prochaine_demande_ms().map_or(garde, |d| garde.min(d * 1_000_000));
     }
     // SAFETY : voir `anime`.
     unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().map_or(0, |c| c.prochaine_ns()) }
