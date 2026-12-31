@@ -170,6 +170,7 @@ fn copie_tout(a_faire: &[AFaire], racine: &Path, jour: &str, registre: &mut Hash
             b.a_jour += 1;
             continue;
         }
+        degage(racine, jour, &f.chemin)?;
         if let Some(d) = cible.parent() { fs::create_dir_all(d)?; }
         let provisoire = PathBuf::from(format!("{}{PARTIEL}", cible.display()));
         let copie = copie(&f.source, &provisoire, suivi);
@@ -209,10 +210,28 @@ fn confirme(racine: &Path) -> io::Result<()> {
     File::open(racine)?.sync_all().map_err(|_| io::Error::other("la clé n'a pas tout enregistré (pleine, protégée ou retirée)"))
 }
 
+/// Un fichier devenu dossier depuis : l'ancien cede la place a ce dossier.
+fn degage(racine: &Path, jour: &str, chemin: &str) -> io::Result<()> {
+    for (i, _) in chemin.match_indices('/') {
+        let ou = racine.join(&chemin[..i]);
+        if fs::symlink_metadata(&ou).is_ok_and(|m| !m.is_dir()) { range(racine, jour, &chemin[..i], &ou)?; }
+    }
+    Ok(())
+}
+
 /// La version qu'on remplace, sous le jour de son remplacement.
 fn range(racine: &Path, jour: &str, chemin: &str, cible: &Path) -> io::Result<PathBuf> {
-    let base = racine.join(REMPLACES).join(jour).join(chemin);
-    if let Some(d) = base.parent() { fs::create_dir_all(d)?; }
+    // Le meme jour, un fichier y porte peut-etre le nom d'un de ces dossiers.
+    let mut suite = 1;
+    let base = loop {
+        let jour = if suite == 1 { jour.to_string() } else { format!("{jour} ({suite})") };
+        let base = racine.join(REMPLACES).join(jour).join(chemin);
+        match base.parent().map_or(Ok(()), fs::create_dir_all) {
+            Ok(()) => break base,
+            Err(e) if suite < 100 && matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotADirectory) => suite += 1,
+            Err(e) => return Err(e),
+        }
+    };
     let mut vers = base.clone();
     let mut n = 2;
     while fs::symlink_metadata(&vers).is_ok() {
@@ -257,7 +276,11 @@ mod tests {
             std::os::unix::fs::symlink(d.join("vrai"), d.join("Documents")).unwrap();
             Essai(d)
         }
-        fn ecrit(&self, chemin: &str, contenu: &str) { fs::write(self.0.join(chemin), contenu).unwrap(); }
+        fn ecrit(&self, chemin: &str, contenu: &str) {
+            let ou = self.0.join(chemin);
+            fs::create_dir_all(ou.parent().unwrap()).unwrap();
+            fs::write(ou, contenu).unwrap();
+        }
         fn lit(&self, chemin: &str) -> String { fs::read_to_string(self.0.join("cle").join(DOSSIER).join(chemin)).unwrap_or_else(|e| format!("{e:?}")) }
         fn lance(&self, jour: &str) -> io::Result<Bilan> {
             let (sources, cle, jour) = ([("Documents", self.0.join("Documents")), ("Images", self.0.join("Images"))], self.0.join("cle"), jour.to_string());
@@ -291,6 +314,25 @@ mod tests {
         fs::remove_file(e.0.join("cle").join(DOSSIER).join("Documents/Projet/plan.txt")).unwrap();
         assert_eq!(e.lance("2027-01-02").unwrap().copies, 1);
         assert_eq!(e.lit("Documents/Projet/plan.txt"), "plan");
+    }
+
+    #[test]
+    fn un_fichier_devenu_dossier_et_l_inverse() {
+        let e = Essai::neuf("change");
+        e.ecrit("vrai/truc", "fichier");
+        e.lance("2026-12-31").unwrap();
+        fs::remove_file(e.0.join("vrai/truc")).unwrap();
+        e.ecrit("vrai/truc/dedans.txt", "un");
+        assert_eq!(e.lance("2026-12-31").unwrap().copies, 1);
+        assert_eq!((e.lit("Documents/truc/dedans.txt"), e.lit("Remplacés/2026-12-31/Documents/truc")), ("un".into(), "fichier".into()));
+        // Le meme jour, la suite trouve un fichier la ou il lui faut un dossier.
+        e.ecrit("vrai/truc/dedans.txt", "deux, plus long");
+        assert_eq!(e.lance("2026-12-31").unwrap().copies, 1);
+        assert_eq!(e.lit("Remplacés/2026-12-31 (2)/Documents/truc/dedans.txt"), "un");
+        fs::remove_dir_all(e.0.join("vrai/truc")).unwrap();
+        e.ecrit("vrai/truc", "de nouveau fichier");
+        assert_eq!(e.lance("2027-01-01").unwrap().copies, 1);
+        assert_eq!((e.lit("Documents/truc"), e.lit("Remplacés/2027-01-01/Documents/truc/dedans.txt")), ("de nouveau fichier".into(), "deux, plus long".into()));
     }
 
     #[test]
