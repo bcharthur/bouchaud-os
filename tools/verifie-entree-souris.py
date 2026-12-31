@@ -36,6 +36,8 @@ interface VENDEUR est relue comme une souris.
 5. Le bureau ne prend pas un front montant pendant un glissement pour un clic.
 6. Le pointeur que `/bin/bureau` deplace au clavier ne vaut jamais un appui de la
    personne : une question du noyau n'accepte que ceux d'une vraie souris.
+7. Une touche ou un geste rapporte par un service passe par `mouse::note_douteuse` :
+   il n'accorde rien sans le code que montre l'ecran.
 """
 
 import sys
@@ -119,6 +121,16 @@ def main():
     if "if personne { note_appui(" not in paquet or paquet.count("note_appui(") != 3:
         fautes.append("paquet.rs : `note_appui` ne suit plus les seules vraies souris.")
     bureau = sans_commentaires((RACINE / "src/kernel/bureau.rs").read_text(encoding="utf-8"))
+    for service in (RACINE / "src/drivers/bluetooth/entree.rs", RACINE / "src/drivers/usb/service.rs"):
+        code = sans_commentaires(service.read_text(encoding="utf-8")) if service.exists() else ""
+        if "inject_usb_report(" in code or "pousse_hid(" in code:
+            fautes.append("%s : ce qu'un service rapporte passe pour vu par le noyau. "
+                          "`inject_d_un_service` et `pousse_d_un_service` seulement." % service.name)
+    for nom in ("inject_d_un_service", "note_douteuse"):
+        if "pub fn %s(" % nom not in paquet:
+            fautes.append("paquet.rs : `%s` a disparu." % nom)
+    if "note_douteuse()" not in paquet.split("fn inject_d_un_service(", 1)[-1].split("\n}", 1)[0]:
+        fautes.append("paquet.rs : le geste d'un service n'est plus compte comme douteux.")
     if "inject_usb_report" in bureau or "mouse::appui_de_la_personne()" not in bureau:
         fautes.append("bureau.rs : le bureau peut repondre a une question a la place de la personne.")
 

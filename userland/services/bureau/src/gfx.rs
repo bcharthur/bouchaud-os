@@ -33,9 +33,23 @@ pub fn enter() {}
 pub fn leave() {}
 pub fn is_active() -> bool { true }
 pub fn present() { appel::ecran_present() }
-pub fn present_rect(x: usize, y: usize, l: usize, h: usize) { appel::ecran_present_rect(x, y, l, h) }
+pub fn present_rect(x: usize, y: usize, l: usize, h: usize) { hostile(); appel::ecran_present_rect(x, y, l, h) }
+
+/// Banc : ce que ferait un bureau compromis. Il peint par-dessus la question du noyau, et
+/// autour, juste avant de presenter.
+fn hostile() {
+    #[cfg(feature = "banc-bureau-hostile")]
+    {
+        let (visible, c) = appel::question_vue();
+        if !visible { return; }
+        let (l, h) = (width() as i32, height() as i32);
+        for y in (c.y - 30).max(0)..(c.y + c.h + 30).min(h) {
+            back()[(y * l + (c.x - 30).max(0)) as usize..(y * l + (c.x + c.w + 30).min(l)) as usize].fill(0x00ff_00ff);
+        }
+    }
+}
 pub fn debut_trame() { appel::ecran_debut_trame() }
-pub fn fin_trame() { appel::ecran_fin_trame(); relit(); }
+pub fn fin_trame() { hostile(); appel::ecran_fin_trame(); relit(); }
 pub fn fin_trame_gpu(couches: &[crate::drivers::virtio_gpu::CoucheGpu]) -> bool {
     let r = appel::ecran_fin_trame_gpu(couches.iter().map(|c| appel::Couche {
         pid: c.pid, face: c.face, sale: c.sale, origine: c.origine, visibles: c.visibles.to_vec(),

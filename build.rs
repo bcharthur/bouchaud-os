@@ -209,7 +209,7 @@ fn service(nom: &str, output: &std::path::Path) {
     // Il lit les descripteurs avec les memes sources que le noyau.
     if nom == "usbd" { println!("cargo:rerun-if-changed=src/drivers/usb"); }
     if nom == "bureau" {
-        let variantes: Vec<&str> = [("REFERENCE_DESKTOP", "reference-desktop"), ("INSTALLATEUR", "installateur"), ("BANC_GPU_PERTE_SCANOUT", "banc-gpu-perte-scanout")]
+        let variantes: Vec<&str> = [("REFERENCE_DESKTOP", "reference-desktop"), ("INSTALLATEUR", "installateur"), ("BANC_GPU_PERTE_SCANOUT", "banc-gpu-perte-scanout"), ("BANC_BUREAU_HOSTILE", "banc-bureau-hostile")]
             .into_iter().filter(|(v, _)| env::var_os(format!("CARGO_FEATURE_{v}")).is_some()).map(|(_, f)| f).collect();
         variantes_du_noyau = variantes.join(",");
         for sources in ["src", "assets"] { println!("cargo:rerun-if-changed={sources}"); }

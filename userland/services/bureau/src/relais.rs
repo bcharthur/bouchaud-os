@@ -70,7 +70,7 @@ pub mod question {
     pub fn zone() -> Cadre { VUE.lit(4, appel::question_vue).1 }
     pub fn avance(_: u64) -> (bool, Option<u64>) { VUE.oublie(); appel::question_avance() }
     /// Le noyau sait ou, et quand.
-    pub fn clic(_: i32, _: i32, _: u64) -> bool { VUE.oublie(); appel::question_clic() }
+    pub fn clic_de_la_personne() -> bool { VUE.oublie(); appel::question_clic() }
     pub fn souris(x: i32, y: i32, crans: i32) -> (bool, bool) { appel::question_souris(x, y, crans) }
     pub fn touche(e: &crate::drivers::keyboard::KeyEvent, _: u64) -> Option<bool> { VUE.oublie(); appel::question_touche(Touche::de(*e)) }
     pub fn dessine() { appel::question_dessine(clip()) }

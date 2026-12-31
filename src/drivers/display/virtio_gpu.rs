@@ -1976,6 +1976,8 @@ unsafe fn rend_scanout(p: &mut Peripherique, s: ScanoutBureau) {
     let pretee = p.pretee.take();
     rend_memoire_bureau(&mut p.file, pretee, s.physique, s.octets, &mut memoire, "bureau-precedent");
     p.scanout = None;
+    // La prochaine ressource sera neuve : le contexte 3D ne la connait pas.
+    p.bureau_attache = false;
     crate::serial_println!(
         "VIRTIO_GPU_SCANOUT_RENDU {}x{} ressource={} memoire={:?}",
         s.largeur, s.hauteur, RESSOURCE_BUREAU, memoire
@@ -2264,6 +2266,8 @@ pub fn composition_gpu_etalonnee() -> bool {
 /// Le compositeur GPU peut-il servir cette trame ? VIRGL negocie, scanout
 /// virtio actif, politique voulue, aucun echec anterieur.
 pub fn composition_gpu_disponible() -> bool {
+    // Un panneau scelle : le processeur compose, dans la memoire du noyau.
+    if crate::drivers::gfx::sceau::actif() { return false; }
     if COMPOSITION_INVALIDE.load(Ordering::Acquire) && !reprise_due() {
         return false;
     }

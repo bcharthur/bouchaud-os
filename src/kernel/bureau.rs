@@ -29,6 +29,8 @@ pub const PROGRAMME: &str = "/bin/bureau";
 const ENTREE_MAX: usize = 80 << 20;
 /// `appel.rs` : reprendre une reponse qui ne tenait pas.
 const REPRENDS: u16 = u16::MAX;
+/// Du noyau a lui-meme : redessiner le panneau scelle (`question::scelle`).
+const SCELLE: u16 = u16::MAX - 1;
 /// Il tombe plus souvent : les applications se ferment et les essais s'espacent.
 const CHUTES: usize = 4;
 const EN_MS: u64 = 60_000;
@@ -68,7 +70,7 @@ pub fn appel(args: [u64; 6]) -> i64 {
     task::note_wm_heartbeat();
     VU_A.store(timer::monotonic_ms(), Release);
     let (numero, longueur, place) = (args[0] as u16, args[2] as usize, args[4] as usize);
-    if args[0] > REPRENDS as u64 || longueur > ENTREE_MAX { return -errno::EINVAL; }
+    if args[0] > REPRENDS as u64 || numero == SCELLE || longueur > ENTREE_MAX { return -errno::EINVAL; }
     let reponse = if numero == REPRENDS {
         core::mem::take(&mut *TROP_LONGUE.lock())
     } else {
@@ -76,6 +78,8 @@ pub fn appel(args: [u64; 6]) -> i64 {
             match super::abi::user_read(args[1], longueur) { Some(e) => e, None => return -errno::EFAULT }
         };
         let faite = if direct(numero) { execute(numero, &entree) } else { confie(numero, entree) };
+        // La question a change : elle est a l'ecran avant que le bureau reprenne la main.
+        if crate::gui::question::a_sceller() { let _ = confie(SCELLE, Vec::new()); }
         match faite {
             Some(r) => r,
             None => {
@@ -129,6 +133,11 @@ macro_rules! appels {
     };
 }
 include!("../../userland/services/commun/bureau_table.rs");
+
+fn prend_l_ecran(n: u16) -> bool {
+    use Numero::*;
+    [verrouille, protege, veille_dort, arret_cede, arret_commence, arret_bureau_peint, eteint, redemarre].iter().any(|d| *d as u16 == n)
+}
 
 /// Ce qui s'execute dans l'appel : ni lancement, ni question, ni ecriture durable.
 fn direct(n: u16) -> bool {
@@ -231,7 +240,9 @@ fn vie() -> Result<(), String> {
         let billet = DEMANDE.ticket();
         let confie = CONFIE.lock().take();
         if let Some((numero, entree)) = confie {
-            let r = execute(numero, &entree);
+            // Le verrou, la veille et l'arret prennent tout l'ecran.
+            if prend_l_ecran(numero) { crate::drivers::gfx::sceau::leve(); }
+            let r = if numero == SCELLE { crate::gui::question::scelle(); Some(Vec::new()) } else { execute(numero, &entree) };
             VU_A.store(timer::monotonic_ms(), Release);
             *RENDU.lock() = Some(r);
             REPONSE.wake_all();
@@ -251,6 +262,7 @@ fn vie() -> Result<(), String> {
         DEMANDE.wait_until_noyau(billet, timer::monotonic_ns() + 20_000_000);
     };
     PID.store(0, Release);
+    crate::drivers::gfx::sceau::leve();
     task::collect_child(pid);
     if QUITTE.load(Acquire) && code == 0 { return Ok(()); }
     Err(match code { 3 => String::from("l'écran lui est refusé"), 4 => String::from("un appel refusé"), c => format!("code {c}") })
@@ -428,6 +440,16 @@ mod ecran {
         (amd::bureau::image_voulue(), amd::bureau::en_service(), amd::bureau::vitre(), zones, n)
     }
 
+    pub fn pose_curseur(x: usize, y: usize) -> bool {
+        gfx::sceau::place_le_curseur(x, y, |x, y| crate::drivers::virtio_gpu::curseur_materiel_pose(x, y) || crate::drivers::dcn_curseur::pose(x, y))
+    }
+
+    /// Le bureau ne detourne pas la loupe pendant une question.
+    pub fn vise(x: usize, y: usize) {
+        let (x, y) = if gfx::sceau::actif() { crate::drivers::mouse::pos() } else { (x, y) };
+        crate::gui::atelier::loupe::vise(x, y);
+    }
+
     /// Le noyau dessine ses propres panneaux, dans la decoupe du bureau.
     pub fn avec_clip(c: Clip, dessine: impl FnOnce()) {
         let (l, h) = (gfx::width(), gfx::height());
@@ -462,9 +484,14 @@ mod gestes {
     /// Un appui de la personne depuis la derniere reponse : ou, et QUAND il a eu lieu.
     /// Anterieur a la question, ou trop proche, il tombe dans son delai de garde ;
     /// transmis en retard, il vaut toujours a l'endroit ou elle a appuye.
-    pub fn appui() -> Option<(i32, i32, u64)> {
+    pub fn appui() -> Option<crate::drivers::mouse::Appui> {
         let a = crate::drivers::mouse::appui_de_la_personne();
-        (APPUIS.swap(a.numero, AcqRel) != a.numero).then_some((a.x, a.y, a.ms))
+        (APPUIS.swap(a.numero, AcqRel) != a.numero).then_some(a)
+    }
+
+    pub fn change(oui: bool) -> bool {
+        if oui { crate::gui::question::note_change(); }
+        oui
     }
 
     /// Le pointeur au clavier. Pendant une question il ne bouge ni ne clique : le

@@ -10,6 +10,7 @@ publish = false
 reference-desktop = []
 installateur = []
 banc-gpu-perte-scanout = []
+banc-bureau-hostile = []
 
 [dependencies]
 bouchaud-agent-core = { path = "../../../system/agent-core" }
