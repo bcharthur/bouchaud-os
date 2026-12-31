@@ -220,7 +220,7 @@ static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,""")
 
     "Libraries/LibWeb/Painting/DisplayListResourceStorage.h": [(
         "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&) const;",
-        "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntSize montree = {}) const;")],
+        "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntSize montree = {}) const; // BOUCHAUD_VIDEO_TENUE_V1")],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [(
         "    auto image = resource_storage().skia_image_for_video_sink(command.video_sink_id, m_skia_backend_context);\n",
         """    // BOUCHAUD_VIDEO_TENUE_V1 : la taille a l'ecran, inconnue si l'image est tournee.
