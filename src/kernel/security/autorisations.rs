@@ -370,8 +370,8 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
 pub fn action(charge_utile: &[u8]) -> bool {
     let [a, b, p, permise @ (0 | 1)] = charge_utile else { return false };
     let application = u16::from_le_bytes([*a, *b]);
-    if (*p, *permise) == (SES_DONNEES, 0) { return retire(application, false); }
-    if (*p, *permise) == (ELLE_MEME, 0) { return retire(application, true); }
+    if (*p, *permise) == (SES_DONNEES, 0) { return demande_retrait(application, false); }
+    if (*p, *permise) == (ELLE_MEME, 0) { return demande_retrait(application, true); }
     if *p == SES_AVIS { return avis(application, *permise == 1); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
@@ -379,6 +379,7 @@ pub fn action(charge_utile: &[u8]) -> bool {
     // BOUCHAUD_QUESTION_SCELLEE_V1 : le clic est passe par le bureau. Retirer un acces ne
     // demande rien ; en donner un se confirme sur le panneau du noyau.
     if accordee(application, permission) { return true; }
+    if !crate::gui::question::sollicite() { return false; }
     if !REGISTRE.lock().propose(application, permission, "Votre choix dans Permissions", monotonic_ms()) { return false; }
     change();
     true
@@ -445,18 +446,28 @@ fn retirables(fs: &crate::fs::ramfs::FileSystem, nom: &str) -> Vec<usize> {
         .filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).collect()
 }
 
+/// Rien n'est supprime avant l'accord donne sur le panneau du noyau.
+fn demande_retrait(application: u16, entiere: bool) -> bool {
+    use crate::gui::question;
+    nom_installee(application).is_some()
+        && (encore_ouverte(application, entiere) || question::efface(question::Effacement::Application(application, nom_montre(application), entiere)))
+}
+
+/// Ouverte, elle reecrirait ses donnees aussitot.
+fn encore_ouverte(application: u16, entiere: bool) -> bool {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    if !tourne(application) { return false; }
+    pose(Icone::Alerte, &alloc::format!("Fermez d'abord {}", nom_montre(application)), if entiere { "Puis d\u{e9}sinstallez-la." } else { "Puis effacez ses donn\u{e9}es." }, Cible::Aucune);
+    true
+}
+
 /// La personne supprime les donnees d'une application, et d'elle seule, ou la
 /// desinstalle (`entiere`). Sur le fil du bureau, le seul qui lance des
 /// applications : aucune ne demarre pendant.
-fn retire(application: u16, entiere: bool) -> bool {
-    use crate::gui::notifications::{pose, Cible, Icone};
+pub(crate) fn retire(application: u16, entiere: bool) -> bool {
     let Some(nom) = nom_installee(application) else { return false };
+    if encore_ouverte(application, entiere) { return true; }
     let montre = nom_montre(application);
-    // Ouverte, elle les reecrirait aussitot.
-    if tourne(application) {
-        pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), if entiere { "Puis d\u{e9}sinstallez-la." } else { "Puis effacez ses donn\u{e9}es." }, Cible::Aucune);
-        return true;
-    }
     {
         let mut fs = crate::fs::ramfs::fs();
         if entiere {

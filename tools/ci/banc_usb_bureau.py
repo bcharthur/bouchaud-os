@@ -34,6 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from banc_bureau_ring3_entrees import FATAL, Moniteur  # noqa: E402
 from banc_bureau_utilisable import Banc as BancUtilisable  # noqa: E402
+import banc_permissions  # noqa: E402
 
 RACINE = Path(__file__).resolve().parents[2]
 PARTITION = "@@1048576"
@@ -165,6 +166,15 @@ class Banc(BancUtilisable):
             time.sleep(0.25)
         self.capture("04-confirmation")
         self.bouton("confirmer", avant)
+        self.exige(self.attend(r"BOUCHAUD_EFFACEMENT demande quoi=Cle\(\d+, .VACANCES., .BANC.\)", 10, avant) is not None,
+                   "le noyau pose la question")
+        time.sleep(1.5)
+        self.exige("BOUCHAUD_CLE_FORMATEE" not in self.texte()[avant:], "rien n'est efface avant l'accord")
+        self.capture("04-question")
+        self.largeur = int((self.sortie / "04-question.ppm").read_bytes()[:20].split()[1])
+        self.haut = banc_permissions.constante("src/gui/window.rs", r"const BAR_H: usize = (\d+)")
+        self.garde = banc_permissions.constante("src/gui/atelier/question.rs", r"GARDE_MS: u64 = (\d+)") / 1000
+        banc_permissions.Banc.repond(self, True)
         m = self.attend(r"BOUCHAUD_CLE_FORMATEE numero=\d+ resultat=(.*)", 60, avant)
         self.exige(m is not None and m.group(1).strip() == "ok", f"la cle est formatee ({m.group(1).strip() if m else 'rien'})")
 

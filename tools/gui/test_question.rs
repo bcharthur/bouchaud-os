@@ -86,3 +86,19 @@ fn le_pave_tient_dans_le_cadre() {
     assert_eq!([0x02, 0x0a, 0x0b, 0x47, 0x4c, 0x51, 0x52].map(|k| chiffre_du_clavier(k, false)), [1, 9, 0, 7, 5, 3, 0].map(Some));
     assert!(chiffre_du_clavier(0x47, true).is_none() && chiffre_du_clavier(0x1c, false).is_none());
 }
+
+#[test]
+fn trois_refus_rapproches_font_taire_les_demandes() {
+    let mut r = Repit::neuf();
+    assert!(r.libre(0));
+    assert!(!r.refuse(1_000) && !r.refuse(2_000) && r.libre(2_001));
+    assert!(r.refuse(3_000) && !r.libre(3_001) && !r.libre(2_999 + REPIT_MS) && r.libre(3_000 + REPIT_MS));
+    // Un quatrieme, juste apres : le repit repart.
+    assert!(r.refuse(4_000 + REPIT_MS) == false, "les refus d'il y a plus d'une minute ne comptent plus");
+    // Espaces, ils ne genent personne ; un accord remet a zero.
+    let mut r = Repit::neuf();
+    for i in 1..20 { assert!(!r.refuse(i * REPIT_MS) && r.libre(i * REPIT_MS)); }
+    let mut r = Repit::neuf();
+    r.refuse(10); r.refuse(20); r.accorde();
+    assert!(!r.refuse(30) && r.libre(31));
+}

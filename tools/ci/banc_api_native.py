@@ -350,7 +350,15 @@ class Banc(banc_permissions.Banc):
         time.sleep(1)
         self.clique(*map(int, g))
         time.sleep(1.5)
-        self.exige(self.attend(r"BOUCHAUD_DONNEES_EFFACEES application=.Carnet. durable=1", 15, supprime()) is not None,
+        depuis = supprime()
+        self.exige(self.attend(r"BOUCHAUD_EFFACEMENT demande quoi=Application\(\d+, .Carnet., false\)", 10, depuis) is not None, "le noyau pose la question")
+        self.repond(False)
+        time.sleep(2)
+        self.exige("BOUCHAUD_DONNEES_EFFACEES" not in self.texte()[depuis:], "refusee, elle garde ses donnees")
+        self.exige("BOUCHAUD_QUESTION_REPIT" not in self.texte()[depuis:], "un seul refus ne fait rien taire")
+        depuis = supprime()
+        self.repond(True)
+        self.exige(self.attend(r"BOUCHAUD_DONNEES_EFFACEES application=.Carnet. durable=1", 15, depuis) is not None,
                    "fermee, ses donnees sont supprimees, et le disque l'a note")
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "elle repart comme la premiere fois")

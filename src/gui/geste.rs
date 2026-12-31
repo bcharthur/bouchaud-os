@@ -62,6 +62,10 @@ pub fn demande(pid: u32, charge: &[u8], devant: bool) {
         drop(e);
         return execute(&p.ligne);
     }
+    if !crate::gui::question::sollicite() {
+        e.a_dire.push(message(REFUSE, ""));
+        return;
+    }
     let propre: String = phrase.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     e.a_dire.push(message(QUESTION, ""));
     e.attente = Some((Geste { phrase: propre, ligne: p.ligne, dit: p.dit, danger: p.risque == Risque::Danger }, 0));
@@ -109,7 +113,8 @@ pub fn clic(l: i32, h: i32, x: i32, y: i32, montre: Option<u64>, maintenant: u64
     let age = if posee == 0 { 0 } else { maintenant.saturating_sub(crate::gui::question::depuis(posee, montre, maintenant)) };
     let reponse = g::clic(l, h, x, y, age);
     if matches!(reponse, g::Clic::Dehors | g::Clic::Rien) { return Some(reponse == g::Clic::Rien); }
-    if reponse == g::Clic::Permettre { crate::gui::question::accorde(crate::gui::question::Accord::Geste(geste)) } else { refuse() }
+    let a = crate::gui::question::Accord::Geste(geste);
+    if reponse == g::Clic::Permettre { crate::gui::question::accorde(a) } else { a.refuse() }
     Some(true)
 }
 

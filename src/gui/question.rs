@@ -19,6 +19,7 @@ use crate::gui::installation::{self, Proposition};
 use crate::gui::windowing::Rect;
 use crate::drivers::{gfx::sceau, mouse::Appui};
 use crate::kernel::security::autorisations::{self, Question};
+use alloc::string::String;
 use core::sync::atomic::{AtomicBool, Ordering::{Acquire, Release}};
 
 /// Une question abandonnee doit quitter l'ecran d'elle-meme.
@@ -29,14 +30,75 @@ struct Vue { question: Option<Question>, depuis: u64, relue: u64, generation: u3
 static VUE: crate::kernel::sync::SpinLock<Vue> =
     crate::kernel::sync::SpinLock::new(Vue { question: None, depuis: 0, relue: 0, generation: 0 });
 
-/// Une installation a accepter, et depuis quand elle est montree (0 : pas encore).
-static INSTALLATION: crate::kernel::sync::SpinLock<Option<(Proposition, u64)>> = crate::kernel::sync::SpinLock::new(None);
+/// Ce que le bureau transmet pour une application du systeme, et que rien ne defait. Un
+/// bureau compromis pourrait l'inventer : la personne l'accepte donc sur ce panneau.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Effacement {
+    /// Numero de la cle, son nom d'avant, celui voulu.
+    Cle(u32, String, String),
+    /// L'application, son nom montre, et si elle part avec ses donnees.
+    Application(u16, String, bool),
+}
+
+impl Effacement {
+    fn textes(&self) -> [String; 3] {
+        use alloc::format;
+        let non = "Annuler, si vous n'avez rien demandé.".into();
+        match self {
+            Self::Cle(_, ancien, _) if ancien.is_empty() => ["Effacer la clé USB ?".into(), "Tout ce qu'elle contient sera perdu.".into(), non],
+            Self::Cle(_, ancien, _) => [format!("Effacer la clé « {ancien} » ?"), "Tout ce qu'elle contient sera perdu.".into(), non],
+            Self::Application(_, nom, true) => [format!("Désinstaller {nom} ?"), "Ses données et ses accès partent avec elle.".into(), non],
+            Self::Application(_, nom, false) => [format!("Effacer les données de {nom} ?"), "Il s'ouvrira comme la première fois.".into(), non],
+        }
+    }
+    fn fait(self) {
+        crate::serial_println!("BOUCHAUD_EFFACEMENT accorde quoi={:?}", self);
+        match self {
+            Self::Cle(numero, _, nom) => { crate::fs::cle_usb::formate(numero, nom); }
+            Self::Application(application, _, entiere) => { autorisations::retire(application, entiere); }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Proposee { Installation(Proposition), Effacement(Effacement) }
+
+/// Une installation ou un effacement a accepter, et depuis quand c'est montre (0 : pas
+/// encore).
+static PROPOSEE: crate::kernel::sync::SpinLock<Option<(Proposee, u64)>> = crate::kernel::sync::SpinLock::new(None);
+
+static REPIT: crate::kernel::sync::SpinLock<g::Repit> = crate::kernel::sync::SpinLock::new(g::Repit::neuf());
+
+/// Ce que le bureau transmet peut-il encore poser une question ?
+pub(crate) fn sollicite() -> bool {
+    let libre = REPIT.lock().libre(crate::kernel::timer::monotonic_ms());
+    if !libre { crate::serial_println!("BOUCHAUD_QUESTION_REPIT demande ecartee"); }
+    libre
+}
+
+fn note_refus() {
+    if !REPIT.lock().refuse(crate::kernel::timer::monotonic_ms()) { return; }
+    use crate::gui::notifications::{pose, Cible, Icone};
+    crate::serial_println!("BOUCHAUD_QUESTION_REPIT debut");
+    pose(Icone::Alerte, "Trois refus de suite", "Le système n'écoute plus ces demandes pendant une minute.", Cible::Aucune);
+}
+
+/// Un effacement ne prend jamais la place d'une question deja posee.
+pub(crate) fn efface(e: Effacement) -> bool {
+    if !sollicite() { return false; }
+    let mut place = PROPOSEE.lock();
+    if place.is_some() { return false; }
+    crate::serial_println!("BOUCHAUD_EFFACEMENT demande quoi={:?}", e);
+    *place = Some((Proposee::Effacement(e), 0));
+    true
+}
 
 /// La derniere demandee remplace la precedente.
 pub fn propose(p: Proposition) {
+    if !sollicite() { return; }
     crate::serial_println!("BOUCHAUD_INSTALLATION_PROPOSEE nom=\"{}\" version={} editeur=\"{}\" remplace={}",
         p.nom, p.version, p.editeur(), p.ancienne.as_deref().unwrap_or("-"));
-    *INSTALLATION.lock() = Some((p, 0));
+    *PROPOSEE.lock() = Some((Proposee::Installation(p), 0));
 }
 
 fn ecran() -> (i32, i32) { (fb::width() as i32, crate::gui::window::BAR_H as i32) }
@@ -65,7 +127,7 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
     // Une permission passe devant : le delai de garde repart quand elle s'en va.
     let couverte = v.question.is_some();
     drop(v);
-    if let Some((_, depuis)) = INSTALLATION.lock().as_mut() {
+    if let Some((_, depuis)) = PROPOSEE.lock().as_mut() {
         if couverte { *depuis = 0 } else if *depuis == 0 { *depuis = maintenant.max(1); change = true; }
     }
     change |= geste::avance(couverte || installe(), maintenant);
@@ -83,7 +145,7 @@ fn identite() -> u64 {
     if let Some(n) = code::numero() { return 5 << 60 | n; }
     let posee = { let v = VUE.lock(); v.question.as_ref().map(|_| v.depuis) };
     if let Some(d) = posee { return 1 << 60 | d; }
-    let proposee = INSTALLATION.lock().as_ref().map(|(_, d)| *d);
+    let proposee = PROPOSEE.lock().as_ref().map(|(_, d)| *d);
     if let Some(d) = proposee { return 2 << 60 | d; }
     if let Some(d) = geste::depuis() { return 3 << 60 | d; }
     choix::jeton().map_or(0, |j| 4 << 60 | j)
@@ -110,7 +172,7 @@ pub(crate) fn accorde(a: Accord) {
 }
 
 fn posee() -> bool { VUE.lock().question.is_some() }
-fn installe() -> bool { INSTALLATION.lock().is_some() }
+fn installe() -> bool { PROPOSEE.lock().is_some() }
 pub fn visible() -> bool { code::visible() || posee() || installe() || geste::pose() || choix::visible() }
 
 /// Celle du choix contient celle de la question.
@@ -174,7 +236,7 @@ pub fn clic(a: &Appui) -> bool {
         let mut v = VUE.lock();
         let Some(q) = v.question.clone() else {
             drop(v);
-            return clic_installation(x, y, montre, maintenant).or_else(|| geste::clic(l, h, x, y, montre, maintenant)).unwrap_or_else(|| choix::clic(x, y, montre, maintenant));
+            return clic_proposee(x, y, montre, maintenant).or_else(|| geste::clic(l, h, x, y, montre, maintenant)).unwrap_or_else(|| choix::clic(x, y, montre, maintenant));
         };
         let reponse = g::clic(l, h, x, y, maintenant.saturating_sub(depuis(v.depuis, montre, maintenant)));
         if matches!(reponse, g::Clic::Permettre | g::Clic::Refuser) { v.question = None; }
@@ -183,22 +245,23 @@ pub fn clic(a: &Appui) -> bool {
     match reponse {
         g::Clic::Dehors => return false,
         g::Clic::Rien => {}
-        g::Clic::Refuser => autorisations::decide(q.application, q.permission, false),
+        g::Clic::Refuser => Accord::Permission(q).refuse(),
         g::Clic::Permettre => accorde(Accord::Permission(q)),
     }
     true
 }
 
-fn clic_installation(x: i32, y: i32, montre: Option<u64>, maintenant: u64) -> Option<bool> {
+fn clic_proposee(x: i32, y: i32, montre: Option<u64>, maintenant: u64) -> Option<bool> {
     let (l, h) = ecran();
-    let mut place = INSTALLATION.lock();
+    let mut place = PROPOSEE.lock();
     let (_, posee) = place.as_ref()?;
     let age = if *posee == 0 { 0 } else { maintenant.saturating_sub(depuis(*posee, montre, maintenant)) };
     let reponse = g::clic(l, h, x, y, age);
     if matches!(reponse, g::Clic::Dehors | g::Clic::Rien) { return Some(reponse == g::Clic::Rien); }
     let p = place.take()?.0;
     drop(place);
-    if reponse == g::Clic::Permettre { accorde(Accord::Installation(p)); }
+    let a = match p { Proposee::Installation(p) => Accord::Installation(p), Proposee::Effacement(e) => Accord::Effacement(e) };
+    if reponse == g::Clic::Permettre { accorde(a) } else { a.refuse() }
     Some(true)
 }
 
@@ -221,11 +284,18 @@ pub fn dessine() {
         return panneau(nom, &alloc::format!("veut {}.", q.permission.verbe()), &q.objet,
             "Vous pourrez changer d'avis dans Permissions.", ["Refuser", "Permettre"]);
     }
-    let proposee = INSTALLATION.lock().as_ref().map(|(p, _)| p.clone());
-    let Some(i) = proposee else {
+    let proposee = PROPOSEE.lock().as_ref().map(|(p, _)| p.clone());
+    let Some(proposee) = proposee else {
         let Some(g) = geste::montre() else { return choix::dessine() };
         let (titre, phrase, ligne, note) = geste::textes(&g);
         return panneau(&titre, &phrase, &ligne, note, ["Annuler", "Faire"]);
+    };
+    let i = match proposee {
+        Proposee::Installation(i) => i,
+        Proposee::Effacement(e) => {
+            let [titre, quoi, note] = e.textes();
+            return panneau(&titre, &quoi, "", &note, ["Annuler", "Effacer"]);
+        }
     };
     let (titre, version, oui) = match &i.ancienne {
         Some(v) => (alloc::format!("Mettre à jour {} ?", i.nom), alloc::format!("Version {v} → {}, {}. Vos données restent.", i.version, i.editeur()), "Mettre à jour"),
@@ -264,21 +334,24 @@ fn panneau(titre: &str, quoi: &str, objet: &str, note: &str, [non, oui]: [&str; 
 
 /// Ce que la personne accepte, retenu tel qu'elle l'a lu.
 #[derive(Clone)]
-pub(crate) enum Accord { Permission(Question), Installation(Proposition), Geste(geste::Geste), Choix(choix::Choisi, u64) }
+pub(crate) enum Accord { Permission(Question), Installation(Proposition), Effacement(Effacement), Geste(geste::Geste), Choix(choix::Choisi, u64) }
 
 impl Accord {
     fn fait(self) {
+        REPIT.lock().accorde();
         match self {
             Self::Permission(q) => autorisations::decide(q.application, q.permission, true),
             Self::Installation(p) => { installation::accepte(p); }
+            Self::Effacement(e) => e.fait(),
             Self::Geste(g) => geste::accepte(&g),
             Self::Choix(c, jeton) => choix::accepte(c, jeton),
         }
     }
-    fn refuse(self) {
+    pub(crate) fn refuse(self) {
+        note_refus();
         match self {
             Self::Permission(q) => autorisations::decide(q.application, q.permission, false),
-            Self::Installation(_) => {}
+            Self::Installation(_) | Self::Effacement(_) => {}
             Self::Geste(_) => geste::refuse(),
             Self::Choix(_, jeton) => choix::refuse(jeton),
         }
@@ -288,6 +361,7 @@ impl Accord {
         match self {
             Self::Permission(q) => format!("{} veut {}. {}", q.nom, q.permission.verbe(), q.objet),
             Self::Installation(p) => format!("Installer {} {}, {}.", p.nom, p.version, p.editeur()),
+            Self::Effacement(e) => e.textes()[..2].join(" "),
             Self::Geste(g) => format!("{} : {}", g.dit, g.ligne),
             Self::Choix(c, _) => format!("Donner accès à « {} ».", c.nom),
         }

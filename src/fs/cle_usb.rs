@@ -31,6 +31,7 @@ use super::backing;
 use crate::drivers::xhci_active as xhci;
 use crate::drivers::xhci_active::inventaire::{Appareil, Port};
 use crate::gui::notifications::{self, Cible, Icone};
+use crate::gui::question;
 use crate::kernel::sync::{SleepMutex, SpinLock};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -241,14 +242,23 @@ pub fn demande(charge: &[u8]) -> bool {
         *A_OUVRIR.lock() = Some(d);
         return true;
     }
-    if !VUES.lock().iter().any(|v| v.numero == numero && v.etat != Etat::Occupee) { return false; }
+    let Some(ancien) = VUES.lock().iter().find(|v| v.numero == numero && v.etat != Etat::Occupee).map(|v| v.nom.clone()) else { return false };
     let demande = match (op, core::str::from_utf8(nom)) {
-        (1, Ok(nom)) if nom.len() <= 64 => Demande::Formate(numero, nom.to_string()),
+        // Le clic est passe par le bureau : la personne l'accepte sur le panneau du noyau.
+        (1, Ok(nom)) if nom.len() <= 64 => return question::efface(question::Effacement::Cle(numero, ancien, nom.to_string())),
         (2, _) => Demande::Ejecte(numero),
         (3, _) => Demande::Remonte(numero),
         _ => return false,
     };
     DEMANDES.lock().push(demande);
+    true
+}
+
+/// La personne a accepte. Un numero ne sert qu'une fois : une cle echangee depuis n'est
+/// pas effacee a la place de l'autre.
+pub fn formate(numero: u32, nom: String) -> bool {
+    if !VUES.lock().iter().any(|v| v.numero == numero && v.etat != Etat::Occupee) { return false; }
+    DEMANDES.lock().push(Demande::Formate(numero, nom));
     true
 }
 

@@ -82,6 +82,28 @@ impl Code {
     pub fn fautes(&self) -> u8 { self.fautes }
 }
 
+/// Un bureau compromis pourrait reposer sa question jusqu'a ce qu'on lui cede. Trois refus
+/// de suite en moins d'une minute : ce qu'il transmet attend une minute.
+#[derive(Default)]
+pub struct Repit { refus: [u64; REFUS_MAX], jusqu: u64 }
+pub const REFUS_MAX: usize = 3;
+pub const REPIT_MS: u64 = 60_000;
+
+impl Repit {
+    pub const fn neuf() -> Self { Self { refus: [0; REFUS_MAX], jusqu: 0 } }
+    /// Rend vrai si le repit commence.
+    pub fn refuse(&mut self, maintenant: u64) -> bool {
+        self.refus.rotate_left(1);
+        self.refus[REFUS_MAX - 1] = maintenant.max(1);
+        let premier = self.refus[0];
+        if premier == 0 || maintenant.saturating_sub(premier) >= REPIT_MS { return false; }
+        self.jusqu = maintenant + REPIT_MS;
+        true
+    }
+    pub fn accorde(&mut self) { *self = Self::neuf(); }
+    pub fn libre(&self, maintenant: u64) -> bool { maintenant >= self.jusqu }
+}
+
 pub fn touche_du_pave(c: Cadre, i: usize) -> Cadre {
     Cadre { x: c.x + 18 + i as i32 * 43, y: c.y + c.h - 16 - BOUTON.1, w: 37, h: BOUTON.1 }
 }
