@@ -376,7 +376,8 @@ MODIFICATIONS = {
          "    auto const lettres = to_skia_rect(ombre.inflated(ombre.height() + 32, ombre.height() + 32));\n"
          """    // BOUCHAUD_OMBRE_TEXTE_V1 : la meme ombre que tout a l'heure n'est pas refloutee.
     if (!m_skia_backend_context) {
-        static thread_local OmbresDeTexte ombres;
+        // Jamais detruites : le lecteur vit aussi longtemps que son fil.
+        static thread_local auto& ombres = *new OmbresDeTexte;
         auto const& police = resource_storage().font(command.font_id);
         auto const octets = inline_data(command.glyphs);
         // La hauteur de ligne entre dans la place des lettres (voir DrawGlyphRun).
