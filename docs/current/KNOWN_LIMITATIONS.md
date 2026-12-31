@@ -26,7 +26,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Chiffrement du disque | À activer dans les Réglages, et sur le grand volume seulement. **Restent en clair** : `/persist` (réglages, mots de passe Wi‑Fi, dossiers non déplacés) et ce que Nautile y garde. Tailles et dates des états se voient. Un disque rendu a pu être modifié sans que cela se remarque. Un SSD garde hors d'atteinte des copies de ses cellules écrites avant le chiffrement. Mot de passe oublié et clé de secours perdue : les fichiers sont perdus. |
 | Accessibilité | Loupe d'écran et contraste renforcé (Personnalisation → Accessibilité). Pas de lecteur d'écran, pas de navigation complète au clavier ; loupe sans effet sur un écran virtio-gpu. |
 | Matériel qualifié | Une seule machine réelle, le Trigkey ([matrice](MATERIEL.md)). |
-| Noyau | Le bureau, les pilotes et la pile réseau tournent avec tous les droits : une faute y emporte la machine. |
+| Noyau | Le bureau, les pilotes et la pile réseau tournent avec tous les droits. Une panique du bureau, du Wi‑Fi, du Bluetooth ou de l'USB ne coupe plus la machine ([ce qui repart](FENETRES_RING3_PLAN.md#4-un-morceau-du-noyau-tombe-la-machine-reste)) ; une corruption mémoire, si. |
 | Cryptographie | Écrite ici, vérifiée contre des vecteurs publics et OpenSSL ; aucun audit extérieur, fuites par le temps d'exécution non mesurées. |
 
 ## Anomalies ouvertes, cause non prouvée

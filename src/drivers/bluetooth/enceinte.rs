@@ -203,6 +203,8 @@ const DECOUVRE: u8 = 1;
 const CAPACITES: u8 = 2;
 const CONFIGURE: u8 = 3;
 const OUVRE: u8 = 6;
+/// Bien plus qu'un appairage et l'ouverture d'un flux n'en demandent.
+const ENVOIS_MAX: usize = 128;
 const DEMARRE: u8 = 7;
 
 /// Media Transport, puis SBC 48 kHz, stereo jointe, 16 blocs, 8 bandes, loudness.
@@ -232,7 +234,12 @@ impl Enceinte {
         self.envois.pop_front()
     }
 
-    fn commande(&mut self, op: u16, p: &[u8]) { self.envois.push_back(Envoi::Commande(commande(op, p))); }
+    fn commande(&mut self, op: u16, p: &[u8]) { self.empile(Envoi::Commande(commande(op, p))); }
+
+    /// L'appareil d'en face provoque nos reponses : il ne les fait pas s'entasser.
+    fn empile(&mut self, e: Envoi) {
+        if self.envois.len() < ENVOIS_MAX { self.envois.push_back(e); } else { self.echoue("L'appareil envoie trop de demandes"); }
+    }
 
     fn commande_pair(&mut self, op: u16, suite: &[u8]) {
         let mut p = self.pair.to_vec();
@@ -242,7 +249,7 @@ impl Enceinte {
 
     fn sdu(&mut self, cid: u16, charge: &[u8]) {
         let Some(h) = self.handle else { return };
-        for t in encode(h, cid, charge, self.taille_acl) { self.envois.push_back(Envoi::Acl(t)); }
+        for t in encode(h, cid, charge, self.taille_acl) { self.empile(Envoi::Acl(t)); }
     }
 
     fn echoue(&mut self, raison: &'static str) {

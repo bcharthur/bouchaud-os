@@ -75,6 +75,9 @@ struct Car {
     cccd: Option<u16>,
 }
 
+/// Un clavier ou une souris en annonce une vingtaine.
+const CARACTERISTIQUES_MAX: usize = 128;
+
 /// Client HOGP : decouverte du service HID, configuration, reception.
 pub struct Hogp {
     etape: Etape,
@@ -173,7 +176,7 @@ impl Hogp {
             return;
         }
         let lg = pdu[1] as usize;
-        let mut dernier_fin = self.curseur;
+        let mut dernier_fin = 0;
         for e in pdu[2..].chunks_exact(lg.max(1)) {
             if lg == 6 && e.len() >= 6 {
                 let (d, f, u) = (u16le(e, 0), u16le(e, 2), u16le(e, 4));
@@ -184,7 +187,8 @@ impl Hogp {
         if self.plage.is_some() {
             self.etape = Etape::Caracteristiques;
             self.curseur = self.plage.unwrap().0;
-        } else if dernier_fin == 0xFFFF {
+        } else if dernier_fin == 0xFFFF || dernier_fin < self.curseur {
+            // Une reponse qui n'avance pas ferait durer la decouverte sans fin.
             self.etape = Etape::Echec;
         } else {
             self.curseur = dernier_fin + 1;
@@ -201,14 +205,16 @@ impl Hogp {
             return;
         }
         let lg = pdu[1] as usize;
-        let mut dernier = self.curseur;
+        let mut dernier = 0;
         for e in pdu[2..].chunks_exact(lg.max(1)) {
             if lg == 7 {
                 dernier = u16le(e, 0);
                 self.cars.push(Car { uuid: u16le(e, 5), valeur: u16le(e, 3), cccd: None });
             }
         }
-        if dernier >= fin_plage {
+        if dernier < self.curseur || self.cars.len() > CARACTERISTIQUES_MAX {
+            self.etape = Etape::Echec;
+        } else if dernier >= fin_plage {
             self.passe_aux_descripteurs();
         } else {
             self.curseur = dernier + 1;
@@ -222,7 +228,7 @@ impl Hogp {
 
     fn descripteurs(&mut self, pdu: &[u8], absent: bool) {
         let fin_plage = self.plage.map_or(0, |p| p.1);
-        let mut dernier = self.curseur;
+        let mut dernier = 0;
         if !absent {
             if pdu[0] != OP_TROUVE_INFO_REP || pdu.len() < 2 || pdu[1] != 1 {
                 self.etape = Etape::Echec;
@@ -239,7 +245,9 @@ impl Hogp {
                 }
             }
         }
-        if absent || dernier >= fin_plage {
+        if !absent && dernier < self.curseur {
+            self.etape = Etape::Echec;
+        } else if absent || dernier >= fin_plage {
             self.configure();
         } else {
             self.curseur = dernier + 1;

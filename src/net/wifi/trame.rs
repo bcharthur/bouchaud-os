@@ -104,13 +104,17 @@ fn securite_rsn(v: &[u8]) -> Securite {
     Securite::Wpa2
 }
 
+/// N'importe qui peut emettre des balises : au-dela, le plus faible cede sa place.
+const RESEAUX_MAX: usize = 128;
+
 /// Fusionne un reseau vu : un BSSID deja connu garde son meilleur RSSI.
 pub fn fusionne(liste: &mut Vec<Reseau>, r: Reseau) {
-    match liste.iter_mut().find(|x| x.bssid == r.bssid) {
-        Some(x) => {
-            x.rssi = x.rssi.max(r.rssi);
-            if x.ssid.is_empty() { x.ssid = r.ssid; }
-        }
-        None => liste.push(r),
+    if let Some(x) = liste.iter_mut().find(|x| x.bssid == r.bssid) {
+        x.rssi = x.rssi.max(r.rssi);
+        if x.ssid.is_empty() { x.ssid = r.ssid; }
+    } else if liste.len() < RESEAUX_MAX {
+        liste.push(r);
+    } else if let Some(faible) = liste.iter_mut().min_by_key(|x| x.rssi).filter(|x| x.rssi < r.rssi) {
+        *faible = r;
     }
 }

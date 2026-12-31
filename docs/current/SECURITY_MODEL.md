@@ -1,5 +1,7 @@
 # Sécurité
 
+Pour signaler un défaut ou auditer le système : [SECURITY.md](../../SECURITY.md).
+
 Rôles principaux : UI/Broker, Renderer/Content, Worker, Network, ImageDecoder,
 Compositor et Media selon le chemin.
 
