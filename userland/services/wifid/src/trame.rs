@@ -7,23 +7,7 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Securite {
-    Ouvert,
-    Wep,
-    Wpa,
-    Wpa2,
-    Wpa3,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reseau {
-    pub bssid: [u8; 6],
-    pub ssid: Vec<u8>,
-    pub canal: u8,
-    pub securite: Securite,
-    pub rssi: i8,
-}
+pub use super::protocole::{Reseau, Securite};
 
 const MGMT: u8 = 0;
 const SOUS_PROBE_RESP: u8 = 5;
@@ -33,16 +17,12 @@ const IE_DS: u8 = 3;
 const IE_RSN: u8 = 48;
 const IE_VENDEUR: u8 = 221;
 
-impl Reseau {
-    /// Une balise 5 GHz n'annonce pas son canal (pas d'element « DS Parameter
-    /// Set ») : celui sur lequel la radio l'a recue fait foi. Sans cela le
-    /// reseau sort au « canal 0 », sur lequel on ne peut pas se connecter.
-    pub fn avec_canal_radio(mut self, canal: u8) -> Reseau {
-        if self.canal == 0 {
-            self.canal = canal;
-        }
-        self
-    }
+/// Une balise 5 GHz n'annonce pas son canal (pas d'element « DS Parameter Set ») :
+/// celui sur lequel la radio l'a recue fait foi. Sans cela le reseau sort au
+/// « canal 0 », sur lequel on ne peut pas se connecter.
+pub fn sur_canal(mut r: Reseau, canal: u8) -> Reseau {
+    if r.canal == 0 { r.canal = canal; }
+    r
 }
 
 /// Decode une balise ou une reponse de sondage. `None` : autre trame, ou tronquee.
@@ -117,4 +97,23 @@ pub fn fusionne(liste: &mut Vec<Reseau>, r: Reseau) {
     } else if let Some(faible) = liste.iter_mut().min_by_key(|x| x.rssi).filter(|x| x.rssi < r.rssi) {
         *faible = r;
     }
+}
+
+/// IE RSN (48) d'une balise de `bssid`, octets complets (identifiant et longueur compris).
+pub fn ie_rsn(t: &[u8], bssid: &[u8; 6]) -> Option<Vec<u8>> {
+    if t.len() < 36 || t[16..22] != bssid[..] || (t[0] >> 4) != 8 {
+        return None;
+    }
+    let mut i = 36;
+    while i + 2 <= t.len() {
+        let l = t[i + 1] as usize;
+        if i + 2 + l > t.len() {
+            return None;
+        }
+        if t[i] == 48 {
+            return Some(t[i..i + 2 + l].to_vec());
+        }
+        i += 2 + l;
+    }
+    None
 }

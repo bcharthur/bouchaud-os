@@ -15,6 +15,8 @@ pub enum Quoi {
     /// Une application de la bibliotheque, par son executable.
     Installee(String),
     Dossier(String),
+    /// Une page des Réglages, et les mots qui y mènent.
+    Reglage(&'static str, &'static str),
     Fichier(String),
 }
 
@@ -31,8 +33,33 @@ pub struct Etat {
     tout: Vec<Entree>,
 }
 
-/// Bouchaud Commande se trouve aussi sous son ancien nom.
-const ALIAS_COMMANDE: &str = "Bouchaud Commande Terminal";
+/// Les pages de `reglages_app.cpp`, sous les mots que la personne emploie.
+const REGLAGES: [(&str, &str, &str); 11] = [
+    ("Wi-Fi", "wifi", "Réglages réseau sans fil"),
+    ("Bluetooth", "bluetooth", "Réglages casque enceinte manette appairage"),
+    ("Réseau", "reseau", "Réglages internet ethernet câble adresse"),
+    ("Système", "systeme", "Réglages santé diagnostic lenteur chaleur version mise à jour"),
+    ("Services", "services", "Réglages pilotes"),
+    ("Historique", "historique", "Réglages pourquoi annuler changement"),
+    ("Données", "donnees", "Réglages confidentialité vie privée mot de passe chiffrement effacer"),
+    ("Écran", "ecran", "Réglages luminosité apparence sombre"),
+    ("Son", "son", "Réglages volume audio"),
+    ("USB", "usb", "Réglages clavier souris clé"),
+    ("Matériel", "materiel", "Réglages composants disque"),
+];
+
+/// Ce qu'on cherche pour trouver une application dont le nom ne le dit pas.
+fn mots(kind: usize) -> &'static str {
+    use crate::gui::window as w;
+    match kind {
+        0 => "Terminal",
+        w::KIND_STOCKAGE => "sauvegarde disque clé place",
+        w::KIND_PERSONNALISATION => "fond d'écran couleur dock widgets",
+        w::KIND_ENERGIE => "batterie veille consommation",
+        w::KIND_PERMISSIONS => "autorisations accès sécurité",
+        _ => "",
+    }
+}
 
 /// Plafond du parcours : au-dela, les fichiers ne sont pas indexes.
 const MAX_FICHIERS: usize = 600;
@@ -55,8 +82,15 @@ pub fn demande_application(nom: &str) -> bool {
     true
 }
 
+pub fn prends_rang() -> Option<usize> {
+    Some(DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel)).filter(|r| *r != usize::MAX)
+}
+
 pub fn prends_demande() -> Option<Entree> {
-    let rang = DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel);
+    #[cfg(bureau_ring3)]
+    let rang = crate::relais::application_par_nom()?;
+    #[cfg(not(bureau_ring3))]
+    let rang = prends_rang()?;
     crate::gui::window::MENU.get(rang).map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
 }
 
@@ -68,7 +102,12 @@ pub fn demande_fermeture(nom: &str) {
     crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
 }
 
-pub fn prends_fermeture() -> Option<String> { A_FERMER.lock().take() }
+pub fn prends_fermeture() -> Option<String> {
+    #[cfg(bureau_ring3)]
+    return crate::relais::fermeture();
+    #[cfg(not(bureau_ring3))]
+    A_FERMER.lock().take()
+}
 
 /// Prepare l'index a l'ouverture : il decrit les fichiers de cet instant.
 pub fn ouvre() {
@@ -77,6 +116,7 @@ pub fn ouvre() {
         .map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
         .collect();
     tout.push(Entree { nom: String::from("Mettre en veille"), quoi: Quoi::Application(crate::gui::window::KIND_VEILLE) });
+    tout.extend(REGLAGES.iter().map(|(nom, page, mots)| Entree { nom: String::from(*nom), quoi: Quoi::Reglage(page, mots) }));
     crate::gui::bibliotheque::rafraichit();
     tout.extend(crate::gui::bibliotheque::liste().iter()
         .map(|a| Entree { nom: a.nom.clone(), quoi: Quoi::Installee(a.exec.clone()) }));
@@ -121,8 +161,12 @@ impl Etat {
     pub fn lignes(&self) -> usize { if self.requete.texte().trim().is_empty() { 0 } else { self.resultats.len().max(1) } }
 
     fn cherche(&mut self) {
-        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter()
-            .map(|e| if matches!(e.quoi, Quoi::Application(0)) { ALIAS_COMMANDE } else { e.nom.as_str() }))
+        let noms = self.tout.iter().map(|e| (e.nom.as_str(), match e.quoi {
+            Quoi::Application(kind) => mots(kind),
+            Quoi::Reglage(_, mots) => mots,
+            _ => "",
+        }));
+        self.resultats = r::meilleurs(self.requete.texte(), noms)
             .into_iter().map(|i| self.tout[i].clone()).collect();
         self.choix = 0;
     }

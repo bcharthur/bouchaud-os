@@ -136,7 +136,7 @@ class Banc:
         c = Controleur(frappes=[(0, HID[t]) for t in phrase])
         a, e = adresse(CLAVIER), adresse(ENCEINTE)
         self.demarre("juste", f"lsusb\nbluetooth demarre\nbluetooth scan\nbluetooth connecte {a} 6 1\n/bin/outil lit\n/bin/outil fond\nbluetooth connecte {e} 8 2\n/bin/outil tue bluetoothd\nbluetooth scan\necho BT_FIN\n", c)
-        self.exige(self.attend(r"BOUCHAUD_BLUETOOTHD pid=\d+ confine=1", 90), "bluetoothd est lance, confine")
+        self.exige(self.attend(r"BOUCHAUD_SERVICE programme=/bin/bluetoothd pid=\d+ confine=1", 90), "bluetoothd est lance, confine")
         if not self.exige(self.attend(r"BOUCHAUD_BT etape=Amorce statut=OK"), "le controleur est amorce par bluetoothd"):
             return self.finit("juste")
         self.exige(self.attend(rf"^{a} rssi=-56 type=1 Clavier du banc", 40), "la recherche voit le clavier et son nom")
@@ -152,7 +152,7 @@ class Banc:
         trames = sum(p[12] & 15 for p in c.paquets if len(p) > 13 and p[0] == 0x80 and p[13] == 0x9C)
         self.exige(trames > 4 * 375, f"l'enceinte recoit le son, code ({trames} trames, 375 par seconde)")
         m = self.attend(r"^TUE 0", 20)
-        self.exige(m and self.attend(r"BOUCHAUD_BLUETOOTHD pid=\d+ confine=1", 20, m.end()), "tue, bluetoothd repart au premier ordre")
+        self.exige(m and self.attend(r"BOUCHAUD_SERVICE programme=/bin/bluetoothd pid=\d+ confine=1", 20, m.end()), "tue, bluetoothd repart au premier ordre")
         self.exige(m and self.attend(rf"^{a} rssi=", 40, m.end()), "et la recherche aboutit")
         self.exige(self.attend(r"^BT_FIN", 40), "les ordres rendent la main")
         self.finit("juste")

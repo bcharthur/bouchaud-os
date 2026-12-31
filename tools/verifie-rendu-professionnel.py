@@ -32,11 +32,11 @@ if "font::glyphe_mono(c, MONO)" not in (ROOT / "src/gui/atlas_police.rs").read_t
 if ".case(" not in (ROOT / "userland/apps/commande/src/dessin.rs").read_text(encoding="utf-8"):
     erreurs.append("Bouchaud Commande: aucun rendu TrueType a chasse fixe (Toile::case)")
 
-bochs = (ROOT / "src/drivers/display/bochs.rs").read_text(encoding="utf-8")
+bochs = (ROOT / "src/drivers/display/dessin.rs").read_text(encoding="utf-8")
 debut_prop = bochs.index("pub fn draw_text_prop")
 fin_prop = bochs.index("/// Largeur en pixels", debut_prop)
 if "draw_char_bmp" in bochs[debut_prop:fin_prop]:
-    erreurs.append("bochs.rs: le texte proportionnel peut encore retomber en bitmap")
+    erreurs.append("dessin.rs: le texte proportionnel peut encore retomber en bitmap")
 
 faute = (ROOT / "src/platform/pc/ecran_faute.rs").read_text(encoding="utf-8")
 if "FAULT_FONT_6" not in faute or 'include_bytes!(concat!(env!("OUT_DIR")' not in faute:
@@ -149,13 +149,14 @@ for jeton, pourquoi in (
 # La palette doit rester celle du noyau : un ecart de teinte au passage de
 # relais se verrait comme un clignotement au milieu de l'amorcage.
 faute = (ROOT / "src/platform/pc/ecran_faute.rs").read_text(encoding="utf-8")
-if "0D1117" not in faute.replace("_", ""):
-    erreurs.append("ecran_faute.rs: la teinte de fond a change")
+decor = (ROOT / "src/platform/pc/decor.rs").read_text(encoding="utf-8")
+if "0D1117" not in decor.replace("_", "") or "FOND_DEMARRAGE" not in faute:
+    erreurs.append("decor.rs: la teinte de fond a change")
 # L'arrivee et le depart du bureau reprennent le decor du demarrage, pas une
 # copie : memes fonctions pour le degrade, la marque et la jauge.
 accueil = (ROOT / "src/gui/accueil.rs").read_text(encoding="utf-8")
 for commun in ("fond_a", "place_marque", "place_jauge"):
-    if f"pub fn {commun}(" not in faute or accueil.count(commun) < 2:
+    if f"pub fn {commun}(" not in decor or commun not in faute or accueil.count(commun) < 2:
         erreurs.append(f"accueil.rs: {commun} n'est plus partage avec l'ecran de demarrage")
 if "0x0D, 0x11, 0x17" not in preboot:
     erreurs.append(

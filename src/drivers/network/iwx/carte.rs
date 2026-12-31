@@ -65,3 +65,10 @@ pub fn identifie(produit: u16, hw_rev: u32, rf_id: u32) -> Option<Carte> {
 /// Depuis la famille 8000, l'etape de la puce se lit dans les deux bits du bas ; les
 /// registres et le firmware l'attendent dans les deux suivants.
 pub fn revision(hw_rev: u32) -> u32 { hw_rev & 0xfff0 | (hw_rev & 3) << 2 }
+
+/// Drapeaux et latence de `SOC_CONFIGURATION_CMD`. Le delai LTR va dans les bits 2 et 3, comme
+/// le dit la structure du firmware (OpenBSD le masque sans le decaler, donc l'omet).
+pub fn soc(integree: Option<Horloge>) -> (u32, u32) {
+    const DISCRETE: u32 = 1;
+    integree.map_or((DISCRETE, 0), |h| ((h.ltr & 3) << 2 | (h.faible_latence as u32) << 1, h.latence_us))
+}

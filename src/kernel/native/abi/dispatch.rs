@@ -752,6 +752,10 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
 pub fn handle(frame: &mut TrapFrame) {
     handle::registry::maintenance();
     let (number, args) = frame.syscall_args();
+    if number == numbers::BUREAU {
+        frame.rax = crate::kernel::bureau::appel(args) as u64;
+        return;
+    }
     let result = dispatch_inner(number, args);
     frame.rax = result_u64(result) as u64;
 }

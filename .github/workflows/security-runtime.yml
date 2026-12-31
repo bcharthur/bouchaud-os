@@ -90,6 +90,8 @@ jobs:
           BO_DISQUE_GPT=target-hote/gpt.img target-hote/stockage-regle
           rustc --edition 2021 --test tools/platform/test_nvme_suivi.rs -o target-hote/nvme-suivi
           target-hote/nvme-suivi
+          rustc --edition 2021 --test tools/securite/test_lancements.rs -o target-hote/lancements
+          target-hote/lancements
 
       - name: QEMU
         run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 build-essential file

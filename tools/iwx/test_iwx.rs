@@ -13,22 +13,27 @@ mod carte;
 mod ctxt;
 #[path = "../../src/drivers/network/iwx/cmd.rs"]
 mod cmd;
-#[path = "../../src/drivers/network/iwx/proto.rs"]
+#[path = "../../userland/services/wifid/src/proto.rs"]
 mod proto;
-#[path = "../../src/drivers/network/iwx/nvm.rs"]
+#[path = "../../userland/services/wifid/src/nvm.rs"]
 mod nvm;
-#[path = "../../src/drivers/network/iwx/scan.rs"]
+#[path = "../../userland/services/wifid/src/scan.rs"]
 mod scan;
-#[path = "../../src/drivers/network/iwx/assoc.rs"]
+#[path = "../../userland/services/wifid/src/assoc.rs"]
 mod assoc;
 #[path = "../../src/drivers/network/iwx/tx.rs"]
 mod tx;
-#[path = "../../src/drivers/network/iwx/connexion.rs"]
+#[path = "../../userland/services/wifid/src/connexion.rs"]
 mod connexion;
 #[path = "eapol_stub.rs"]
 mod eapol;
-#[path = "../../src/drivers/network/iwx/moteur.rs"]
+#[path = "../../userland/services/wifid/src/moteur.rs"]
 mod moteur;
+#[path = "../../userland/services/wifid/src/protocole.rs"]
+mod protocole;
+#[path = "../../src/drivers/network/iwx/anneaux.rs"]
+mod anneaux;
+use anneaux::{Anneaux, Evenement};
 use fw::*;
 use hw::*;
 use regs::*;
@@ -149,6 +154,7 @@ struct Simule {
     erreur_fw: bool,
     ecritures: Vec<(u32, u32)>,
     mem_lecture: std::collections::VecDeque<u32>,
+    mac_demandee: bool,
 }
 
 impl Bus for Simule {
@@ -520,14 +526,49 @@ fn la_reponse_nvm_get_info_v4_est_decodee() {
 
 // ─── Moteur : sequence complete contre un firmware simule ─────────────────
 
-fn moteur_sim(lire_nvm: bool) -> moteur::Moteur<Simule> {
+/// Ce que le noyau et `wifid` font chacun de leur cote du tube, ici d'un trait.
+impl moteur::Carte for Anneaux<Simule> {
+    fn commande(&mut self, c: &proto::CommandeOwned) -> Option<u8> {
+        self.envoie(&cmd::Commande { groupe: c.groupe, opcode: c.opcode, version: c.version, charge: &c.charge })
+    }
+    fn cree_file_tx(&mut self) -> Option<u8> { Anneaux::cree_file_tx(self) }
+    fn emet(&mut self, trame: &[u8], entete: usize, flags: u32, rate: u32) -> Option<usize> { Anneaux::emet(self, trame, entete, flags, rate) }
+    fn file_pleine(&self) -> bool { self.tx.as_ref().map_or(true, |t| t.pleine) }
+    fn lit_mac(&mut self) { self.nic.bus.mac_demandee = true; }
+    fn table_erreurs(&mut self, lmac: u32) { self.tables_erreurs.1 = lmac; }
+}
+
+trait Attelage {
+    fn demarre_sequence(&mut self, ctxt: u64) -> Result<(), ErreurHw>;
+    fn pompe(&mut self) -> Evenement;
+}
+
+impl Attelage for moteur::Moteur<Anneaux<Simule>> {
+    fn demarre_sequence(&mut self, ctxt: u64) -> Result<(), ErreurHw> {
+        self.carte.nic.demarre()?;
+        self.carte.nic.nic_init()?;
+        self.seq.demarre();
+        self.carte.lance(ctxt)
+    }
+    fn pompe(&mut self) -> Evenement {
+        let e = self.carte.pompe();
+        while let Some(p) = self.carte.recus.pop_front() {
+            self.recoit(p);
+            if std::mem::take(&mut self.carte.nic.bus.mac_demandee) { let r = self.carte.registres_mac(); self.adresse_lue(r); }
+        }
+        if let Some(e) = self.carte.erreur.take() { self.erreur = Some(e); }
+        e
+    }
+}
+
+fn moteur_sim(lire_nvm: bool) -> moteur::Moteur<Anneaux<Simule>> {
     let mut b = Simule::default();
     b.reg.insert(CSR_HW_REV, 0x340);
     // Adresse MAC en fusibles OTP : 00:11:22:33:44:55 (mot 0 = octets inverses par groupe de 4).
-    b.reg.insert(nvm::MAC_OTP0, 0x3022_1100);
-    b.reg.insert(nvm::MAC_OTP1, 0x0000_5544);
-    moteur::Moteur::new(Nic::new(b), cmd::Dma { tfd_phys: 0x10_0000, emplacements_phys: 0x20_0000, grand_phys: 0x30_0000 },
-        0x4000_0000, lire_nvm, Calibration::default(), 0x1234, true)
+    b.reg.insert(anneaux::MAC_OTP0, 0x3022_1100);
+    b.reg.insert(anneaux::MAC_OTP0 + 4, 0x0000_5544);
+    let anneaux = Anneaux::new(Nic::new(b), cmd::Dma { tfd_phys: 0x10_0000, emplacements_phys: 0x20_0000, grand_phys: 0x30_0000 }, 0x4000_0000);
+    moteur::Moteur::new(anneaux, lire_nvm, true)
 }
 
 fn paquet(opcode: u8, groupe: u8, idx: u8, notif: bool, charge: &[u8]) -> Vec<u8> {
@@ -539,17 +580,17 @@ fn paquet(opcode: u8, groupe: u8, idx: u8, notif: bool, charge: &[u8]) -> Vec<u8
 }
 
 /// Le « firmware » depose des paquets dans le tampon suivant et leve l'interruption.
-fn depose(m: &mut moteur::Moteur<Simule>, paquets: &[Vec<u8>]) {
-    let i = m.rx.cur;
-    let tampon = &mut m.rx.tampons[i * moteur::TAILLE_RB..(i + 1) * moteur::TAILLE_RB];
+fn depose(m: &mut moteur::Moteur<Anneaux<Simule>>, paquets: &[Vec<u8>]) {
+    let i = m.carte.rx.cur;
+    let tampon = &mut m.carte.rx.tampons[i * anneaux::TAILLE_RB..(i + 1) * anneaux::TAILLE_RB];
     tampon.fill(0);
     let mut off = 0;
     for p in paquets {
         tampon[off..off + p.len()].copy_from_slice(p);
         off += (p.len() + 63) / 64 * 64;
     }
-    m.rx.etat[0..2].copy_from_slice(&((i as u16 + 1) % moteur::NB_RB as u16).to_le_bytes());
-    *m.nic.bus.reg.entry(CSR_INT).or_insert(0) |= CSR_INT_BIT_FH_RX;
+    m.carte.rx.etat[0..2].copy_from_slice(&((i as u16 + 1) % anneaux::NB_RB as u16).to_le_bytes());
+    *m.carte.nic.bus.reg.entry(CSR_INT).or_insert(0) |= CSR_INT_BIT_FH_RX;
 }
 
 fn alive_ok() -> Vec<u8> { let mut c = vec![0u8; 28]; c[0..2].copy_from_slice(&(ALIVE_STATUS_OK as u16).to_le_bytes()); c }
@@ -562,18 +603,18 @@ fn nvm_reponse() -> Vec<u8> {
     r
 }
 
-fn nb_ecritures(m: &moteur::Moteur<Simule>, off: u32) -> usize { m.nic.bus.ecritures.iter().filter(|e| e.0 == off).count() }
+fn nb_ecritures(m: &moteur::Moteur<Anneaux<Simule>>, off: u32) -> usize { m.carte.nic.bus.ecritures.iter().filter(|e| e.0 == off).count() }
 
 #[test]
 fn le_moteur_mene_alive_init_nvm_et_adresse_mac_de_bout_en_bout() {
     let mut m = moteur_sim(true);
     m.demarre_sequence(0x1_0000_0000).expect("demarrage");
-    assert_eq!(m.pompe(), moteur::Evenement::AliveMateriel);
+    assert_eq!(m.pompe(), Evenement::AliveMateriel);
     assert_eq!(nb_ecritures(&m, RFH_Q0_FRBDCB_WIDX_TRG), 1, "descripteurs RX postes");
     // Le premier descripteur pointe le premier tampon, indice dans les 12 bits bas.
-    assert_eq!(u64::from_le_bytes(m.rx.libres[8..16].try_into().unwrap()), (0x4000_0000u64 + 4096) | 1);
+    assert_eq!(u64::from_le_bytes(m.carte.rx.libres[8..16].try_into().unwrap()), (0x4000_0000u64 + 4096) | 1);
     depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
-    assert_eq!(m.pompe(), moteur::Evenement::Trames(1));
+    assert_eq!(m.pompe(), Evenement::Trames(1));
     assert_eq!(m.seq.phase, proto::Phase::InitEnvoyee);
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 2, "INIT_EXTENDED_CFG + NVM_ACCESS_COMPLETE");
     depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, 0, 0, true, &[])]);
@@ -586,7 +627,7 @@ fn le_moteur_mene_alive_init_nvm_et_adresse_mac_de_bout_en_bout() {
     assert!(m.erreur.is_none(), "{:?}", m.erreur);
     assert_eq!(m.nvm.as_ref().unwrap().antennes_tx, 2);
     assert_eq!(m.mac, Some(nvm::retourne_adresse(0x3022_1100, 0x0000_5544)));
-    assert_eq!(m.nic.verrous(), 0);
+    assert_eq!(m.carte.nic.verrous(), 0);
 }
 
 #[test]
@@ -619,8 +660,8 @@ fn init_complete_dans_un_autre_groupe_est_ignore_et_le_diagnostic_le_dit() {
     depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
     m.pompe();
     assert_eq!(m.seq.phase, proto::Phase::InitEnvoyee);
-    let d = m.diagnostic();
-    assert!(d.contains("INIT_COMPLETE (0x0004)") && d.contains("0x0204") && d.contains("init_complete=false"), "{}", d);
+    let d = format!("{}\n{}", m.attente(), m.carte.diagnostic());
+    assert!(d.contains("INIT_COMPLETE (0x0004)") && d.contains("0x0204") && !m.init_complete_recu, "{}", d);
 }
 
 #[test]
@@ -641,9 +682,9 @@ fn une_commande_refusee_est_nommee() {
 #[test]
 fn le_moteur_rapporte_les_erreurs_firmware_et_un_alive_en_echec() {
     let mut m = moteur_sim(true);
-    m.nic.bus.erreur_fw = true;
+    m.carte.nic.bus.erreur_fw = true;
     m.demarre_sequence(0x1_0000_0000).unwrap();
-    assert_eq!(m.pompe(), moteur::Evenement::Erreur("SW_ERR"));
+    assert_eq!(m.pompe(), Evenement::Erreur("SW_ERR"));
     assert!(m.erreur.is_some());
     let mut m = moteur_sim(true);
     m.demarre_sequence(0x1_0000_0000).unwrap();
@@ -661,14 +702,14 @@ fn les_tampons_rx_sont_acquittes_et_le_bourrage_invalide_arrete_la_lecture() {
     m.pompe();
     depose(&mut m, &[paquet(0x77, 3, 9, true, &[1, 2, 3])]);
     m.pompe();
-    assert_eq!(m.rx.cur, 1);
-    assert_eq!(m.nic.bus.ecritures.last().map(|e| e.0), Some(RFH_Q0_FRBDCB_WIDX_TRG));
+    assert_eq!(m.carte.rx.cur, 1);
+    assert_eq!(m.carte.nic.bus.ecritures.last().map(|e| e.0), Some(RFH_Q0_FRBDCB_WIDX_TRG));
     // Trame marquee invalide : ignoree.
-    let i = m.rx.cur;
-    m.rx.tampons[i * 4096..i * 4096 + 4].copy_from_slice(&FH_RSCSR_FRAME_INVALID.to_le_bytes());
-    assert!(moteur::paquets_du_tampon(&m.rx.tampons[i * 4096..(i + 1) * 4096]).is_empty());
-    assert_eq!(moteur::Rx::widx_apres(0), 504);
-    assert_eq!(moteur::Rx::widx_apres(20), 16);
+    let i = m.carte.rx.cur;
+    m.carte.rx.tampons[i * 4096..i * 4096 + 4].copy_from_slice(&FH_RSCSR_FRAME_INVALID.to_le_bytes());
+    assert!(anneaux::paquets_du_tampon(&m.carte.rx.tampons[i * 4096..(i + 1) * 4096]).is_empty());
+    assert_eq!(anneaux::Rx::widx_apres(0), 504);
+    assert_eq!(anneaux::Rx::widx_apres(20), 16);
 }
 
 // ─── Configuration apres INIT et scan ─────────────────────────────────────
@@ -702,7 +743,7 @@ fn balise(ssid: &[u8], canal: u8) -> Vec<u8> {
 fn les_commandes_de_configuration_ont_l_encodage_du_firmware() {
     let b = scan::bt_config();
     assert_eq!((b.groupe, b.opcode, b.charge), (0, 0x9b, vec![3, 0, 0, 0, 0, 0, 0, 0]));
-    let soc = scan::soc_config(None);
+    let soc = scan::soc_config(carte::soc(None));
     assert_eq!((soc.groupe, soc.opcode, soc.charge), (2, 1, vec![1, 0, 0, 0, 0, 0, 0, 0]));
     let m = scan::mcc_update(*b"ZZ");
     assert_eq!((m.opcode, m.charge.len()), (0xc8, 28));
@@ -785,9 +826,9 @@ fn la_fin_de_scan_se_decode() {
     assert_eq!(scan::decode_fin_scan(&c[..8]), None);
 }
 
-fn moteur_pret() -> moteur::Moteur<Simule> { moteur_pret_avec(false) }
+fn moteur_pret() -> moteur::Moteur<Anneaux<Simule>> { moteur_pret_avec(false) }
 
-fn moteur_pret_avec(dqa: bool) -> moteur::Moteur<Simule> {
+fn moteur_pret_avec(dqa: bool) -> moteur::Moteur<Anneaux<Simule>> {
     let mut m = moteur_sim(false);
     m.dqa = dqa;
     m.demarre_sequence(0x1_0000_0000).unwrap();
@@ -872,7 +913,7 @@ fn les_commandes_de_connexion_ont_la_taille_des_structures_c() {
     assert_eq!(assoc::binding(1).charge.len(), 28);
     assert_eq!(assoc::add_sta([3; 6], false).charge.len(), 48);
     assert_eq!(assoc::add_sta_key(&[7; 16], 1, true, 0).charge.len(), 76);
-    assert_eq!(assoc::scd_queue_add(1, 0, 0x1000, 0x2000, 8).charge.len(), 36);
+    assert_eq!(tx::scd_queue_add(0x1000, 0x2000, 8).len(), 36);
     assert_eq!(assoc::session_protection(300).charge.len(), 24);
     assert_eq!(scan::mcc_update(*b"ZZ").charge.len(), 28);
     assert_eq!(scan::scan_cfg(5, 3, 3).charge.len(), 12);
@@ -909,9 +950,10 @@ fn les_champs_des_commandes_de_connexion_sont_aux_decalages_c() {
     assert_eq!(u16::from_le_bytes([k[2], k[3]]), 2 | (1 << 3) | (2 << 8) | (1 << 14));
     assert_eq!(&k[4..20], &[0xAB; 16]);
     assert_eq!(u64::from_le_bytes(k[68..76].try_into().unwrap()), 0x1122);
-    let q = assoc::scd_queue_add(1, 0, 0xAABB_0000, 0xCCDD_0000, 8);
-    assert_eq!(u64::from_le_bytes(q.charge[20..28].try_into().unwrap()), 0xCCDD_0000, "bc_dram_addr");
-    assert_eq!(u64::from_le_bytes(q.charge[28..36].try_into().unwrap()), 0xAABB_0000, "tfdq_dram_addr");
+    let q = tx::scd_queue_add(0xAABB_0000, 0xCCDD_0000, 8);
+    assert_eq!(u64::from_le_bytes(q[20..28].try_into().unwrap()), 0xCCDD_0000, "bc_dram_addr");
+    assert_eq!(u64::from_le_bytes(q[28..36].try_into().unwrap()), 0xAABB_0000, "tfdq_dram_addr");
+    assert_eq!((u32::from_le_bytes(q[4..8].try_into().unwrap()), u32::from_le_bytes(q[16..20].try_into().unwrap())), (1, 8), "station 0, taille");
 }
 
 #[test]
@@ -966,20 +1008,20 @@ fn la_conversion_ethernet_80211_est_reversible() {
 #[test]
 fn la_commande_d_emission_porte_la_longueur_le_remplissage_et_le_debit() {
     let t = assoc::trame_auth([2, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 2]);
-    let c = assoc::commande_tx(5, 9, &t, 24, assoc::TX_FLAGS_CMD_RATE, assoc::debit_gestion(true, false));
+    let c = tx::commande_tx(5, 9, &t, 24, assoc::TX_FLAGS_CMD_RATE, assoc::debit_gestion(true, false));
     assert_eq!(&c.octets[0..4], &[0x1c, 0, 5, 9]);
     assert_eq!(u16::from_le_bytes([c.octets[4], c.octets[5]]) as usize, t.len());
     assert_eq!(u16::from_le_bytes([c.octets[6], c.octets[7]]), 12 << 8, "en-tete MAC de 24 octets = 12 mots, sans remplissage");
     assert_eq!(u32::from_le_bytes(c.octets[20..24].try_into().unwrap()), (1 << 14) | (1 << 9) | 10, "1 Mb/s CCK v1");
     assert_eq!(c.octets.len(), 4 + 20 + 24);
-    assert_eq!(c.longueur_tb1, c.octets.len() - assoc::FIRST_TB_SIZE);
+    assert_eq!(c.longueur_tb1, c.octets.len() - tx::FIRST_TB_SIZE);
     // En-tete de 26 octets (QoS) : deux octets de remplissage.
-    let q = assoc::commande_tx(0, 9, &vec![0u8; 60], 26, 0, 0);
+    let q = tx::commande_tx(0, 9, &vec![0u8; 60], 26, 0, 0);
     assert_eq!(u16::from_le_bytes([q.octets[6], q.octets[7]]), (13 << 8) | (1 << 13));
     assert_eq!(q.octets.len(), 4 + 20 + 26 + 2);
     assert_eq!(assoc::debit_gestion(false, true), (1 << 14) | (1 << 8));
     assert_eq!(assoc::debit_gestion(false, false), (1 << 14) | 13);
-    assert_eq!(assoc::entree_bc(1500, 3), (375 | (0 << 12)) as u16);
+    assert_eq!(tx::entree_bc(1500, 3), (375 | (0 << 12)) as u16);
 }
 
 // ─── Connexion a un point d'acces (reseau ouvert) contre un firmware simule ──
@@ -987,7 +1029,7 @@ fn la_commande_d_emission_porte_la_longueur_le_remplissage_et_le_debit() {
 const STA: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const AP: [u8; 6] = [3, 0, 0, 0, 0, 2];
 
-fn moteur_configure() -> moteur::Moteur<Simule> {
+fn moteur_configure() -> moteur::Moteur<Anneaux<Simule>> {
     let mut m = moteur_pret();
     for i in 2..9u8 {
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
@@ -995,13 +1037,13 @@ fn moteur_configure() -> moteur::Moteur<Simule> {
     }
     assert!(m.config_complete);
     m.mac = Some(STA);
-    m.reserve_tx(tx::DmaTx { tfd_phys: 0x50_0000, cmds_phys: 0x60_0000, donnees_phys: 0x70_0000, bc_phys: 0x80_0000 });
+    m.carte.reserve_tx(tx::DmaTx { tfd_phys: 0x50_0000, cmds_phys: 0x60_0000, donnees_phys: 0x70_0000, bc_phys: 0x80_0000 });
     m
 }
 
-fn derniere_commande(m: &moteur::Moteur<Simule>) -> u8 { ((m.cmd.courant() + 255) % 256) as u8 }
+fn derniere_commande(m: &moteur::Moteur<Anneaux<Simule>>) -> u8 { ((m.carte.cmd.courant() + 255) % 256) as u8 }
 
-fn repond(m: &mut moteur::Moteur<Simule>, charge: &[u8]) {
+fn repond(m: &mut moteur::Moteur<Anneaux<Simule>>, charge: &[u8]) {
     let i = derniere_commande(m);
     depose(m, &[paquet(0x08, 1, i, false, charge)]);
     m.pompe();
@@ -1043,12 +1085,12 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     // Protection de session (pas de statut), puis creation de la file d'emission.
     repond(&mut m, &[]);
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), base + 6, "RLC, MAC, liaison, station, protection puis SCD_QUEUE_CONFIG");
-    assert!(m.tx.is_some());
+    assert!(m.carte.tx.is_some());
     repond(&mut m, &[1, 0, 0, 0, 0, 0, 0, 0]); // file 1, pointeur d'ecriture 0
     // L'authentification est partie sur la file de donnees (WRPTR = qid << 16 | 1).
-    let dernier = m.nic.bus.ecritures.iter().rev().find(|e| e.0 == HBUS_TARG_WRPTR).unwrap().1;
+    let dernier = m.carte.nic.bus.ecritures.iter().rev().find(|e| e.0 == HBUS_TARG_WRPTR).unwrap().1;
     assert_eq!(dernier, (1 << 16) | 1);
-    let tx = m.tx.as_ref().unwrap();
+    let tx = m.carte.tx.as_ref().unwrap();
     assert_eq!(u16::from_le_bytes([tx.tfd[0], tx.tfd[1]]), 3, "TFD de l'authentification : commande, en-tete, corps de 6 octets");
     assert_eq!(u16::from_le_bytes([tx.tfd[22], tx.tfd[23]]), 6, "TB2 = corps de la trame d'authentification");
     assert_eq!(u64::from_le_bytes(tx.tfd[4..12].try_into().unwrap()), 0x60_0000, "TB0 = commande");
@@ -1056,7 +1098,7 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     // L'AP repond ; la requete d'association part ; reponse ; contexte MAC mis a jour.
     depose(&mut m, &[trame_rx(&rep_auth())]);
     m.pompe();
-    assert_eq!(m.tx.as_ref().unwrap().cur, 2, "requete d'association emise");
+    assert_eq!(m.carte.tx.as_ref().unwrap().cur, 2, "requete d'association emise");
     depose(&mut m, &[trame_rx(&rep_assoc())]);
     m.pompe();
     repond(&mut m, &[]); // MAC_CONTEXT_CMD modifie
@@ -1067,7 +1109,7 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     eth.extend_from_slice(&[0x08, 0x00]);
     eth.extend_from_slice(b"ping");
     m.envoie_eth(&eth).unwrap();
-    let tx = m.tx.as_ref().unwrap();
+    let tx = m.carte.tx.as_ref().unwrap();
     assert_eq!(tx.cur, 3);
     let t = 2 * 256;
     assert_eq!(u16::from_le_bytes([tx.tfd[t], tx.tfd[t + 1]]), 3, "commande + en-tete + charge utile");
@@ -1093,7 +1135,7 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     reponse_tx[7] = assoc::QUEUE_DONNEES; // la reponse d'emission porte le numero de file
     depose(&mut m, &[reponse_tx]);
     m.pompe();
-    assert_eq!(m.tx.as_ref().unwrap().en_file, 0);
+    assert_eq!(m.carte.tx.as_ref().unwrap().en_file, 0);
 }
 
 #[test]
@@ -1127,20 +1169,20 @@ fn la_file_d_emission_numerote_libere_et_se_declare_pleine() {
 #[test]
 fn le_releve_d_erreur_du_firmware_lit_les_tables_umac_et_lmac() {
     let mut m = moteur_sim(true);
-    m.nic.demarre().unwrap();
-    m.tables_erreurs = (0x80_0000, 0x40_0000);
+    m.carte.nic.demarre().unwrap();
+    m.carte.tables_erreurs = (0x80_0000, 0x40_0000);
     // Table UMAC : valid=1, erreur_id=0x70 ; table LMAC : valid=1, erreur_id=0x4.
     let mut mem: Vec<u32> = vec![1, 0x70];
     mem.extend((0..14).map(|i| 0x100 + i));
     mem.extend([1u32, 4]);
     mem.extend((0..14).map(|i| 0x200 + i));
-    m.nic.bus.mem_lecture = mem.into();
-    let r = m.rapport_erreur_fw();
+    m.carte.nic.bus.mem_lecture = mem.into();
+    let r = m.carte.rapport_erreur_fw();
     assert!(r.contains("UMAC table=0x800000 valid=0x1 erreur_id=0x70"), "{r}");
     assert!(r.contains("LMAC table=0x400000 valid=0x1 erreur_id=0x4"), "{r}");
-    assert_eq!(m.nic.verrous(), 0, "le verrou du NIC est rendu");
+    assert_eq!(m.carte.nic.verrous(), 0, "le verrou du NIC est rendu");
     let mut vide = moteur_sim(true);
-    assert!(vide.rapport_erreur_fw().contains("aucune table"));
+    assert!(vide.carte.rapport_erreur_fw().contains("aucune table"));
 }
 
 #[test]
@@ -1172,9 +1214,9 @@ fn une_desauthentification_demonte_puis_la_reconnexion_reutilise_la_file_d_emiss
     let cmds_avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
     m.connecte_ap(p).unwrap();
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), cmds_avant + 1);
-    let tx_avant = m.tx.as_ref().unwrap().cur;
+    let tx_avant = m.carte.tx.as_ref().unwrap().cur;
     for charge in [&[][..], &[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
-    assert_eq!(m.tx.as_ref().unwrap().cur, tx_avant + 1, "l'authentification repart par la file existante");
+    assert_eq!(m.carte.tx.as_ref().unwrap().cur, tx_avant + 1, "l'authentification repart par la file existante");
     depose(&mut m, &[trame_rx(&rep_auth())]);
     m.pompe();
     depose(&mut m, &[trame_rx(&rep_assoc())]);
@@ -1242,8 +1284,8 @@ fn une_puce_integree_perd_son_alimentation_puis_demarre() {
     n.attend_alive(1_000_000).unwrap();
     assert_eq!(n.verrous(), 0);
     // Delai LTR dans les bits 2 et 3, quartz lent en microsecondes.
-    assert_eq!(scan::soc_config(puce.integree).charge, [4, 0, 0, 0, 0xF4, 1, 0, 0]);
-    assert_eq!(scan::soc_config(carte::identifie(0x43f0, 0x351, 0).unwrap().integree).charge, [10, 0, 0, 0, 0xE0, 0x2E, 0, 0]);
+    assert_eq!(scan::soc_config(carte::soc(puce.integree)).charge, [4, 0, 0, 0, 0xF4, 1, 0, 0]);
+    assert_eq!(scan::soc_config(carte::soc(carte::identifie(0x43f0, 0x351, 0).unwrap().integree)).charge, [10, 0, 0, 0, 0xE0, 0x2E, 0, 0]);
 }
 
 /// Les firmwares des portables parlent-ils le protocole de celui de l'AX200, que le

@@ -88,6 +88,7 @@ unsafe fn apply_packet(with_wheel: bool) {
     if new_btn != old_btn {
         LAST_BUTTON_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Release);
     }
+    note_appui(old_btn, new_btn, new_x, new_y);
 
     if with_wheel {
         let wheel = PKT[3] as i8 as i32;
@@ -129,6 +130,36 @@ pub fn left_down() -> bool {
 /// le demarrage. Voir `politique::appui_a_rejouer`.
 pub fn appuis_gauche() -> u64 {
     APPUIS_GAUCHE.load(Ordering::Acquire)
+}
+
+/// Le dernier appui gauche venu d'une vraie souris : son rang, ou et quand.
+#[derive(Clone, Copy)]
+pub struct Appui { pub numero: u64, pub x: i32, pub y: i32, pub ms: u64 }
+
+/// Impair pendant l'ecriture : le lecteur recommence.
+static APPUI_NUMERO: AtomicU64 = AtomicU64::new(0);
+static APPUI_OU: AtomicU64 = AtomicU64::new(0);
+static APPUI_MS: AtomicU64 = AtomicU64::new(0);
+
+fn note_appui(avant: u8, apres: u8, x: i32, y: i32) {
+    if apres & !avant & 0x01 == 0 { return; }
+    let n = APPUI_NUMERO.load(Ordering::Relaxed);
+    // Deux souris appuient a la fois : le premier appui suffit.
+    if n & 1 != 0 || APPUI_NUMERO.compare_exchange(n, n + 1, Ordering::AcqRel, Ordering::Relaxed).is_err() { return; }
+    APPUI_OU.store((x as u32 as u64) << 32 | y as u32 as u64, Ordering::Release);
+    APPUI_MS.store(crate::kernel::timer::monotonic_ms(), Ordering::Release);
+    APPUI_NUMERO.store(n + 2, Ordering::Release);
+}
+
+pub fn appui_de_la_personne() -> Appui {
+    loop {
+        let numero = APPUI_NUMERO.load(Ordering::Acquire);
+        let (ou, ms) = (APPUI_OU.load(Ordering::Acquire), APPUI_MS.load(Ordering::Acquire));
+        if numero & 1 == 0 && APPUI_NUMERO.load(Ordering::Acquire) == numero {
+            return Appui { numero, x: (ou >> 32) as u32 as i32, y: ou as u32 as i32, ms };
+        }
+        core::hint::spin_loop();
+    }
 }
 
 /// Le meme compte pour le bouton droit.
@@ -250,6 +281,16 @@ pub fn relache_source(source: usize) {
 /// Sans cela, une interface au repos effacait le bouton maintenu sur une
 /// autre -- voir `recompose_boutons`.
 pub fn inject_usb_report(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) {
+    rapporte(source, buttons, dx, dy, wheel, true);
+}
+
+/// Le pointeur que `/bin/bureau` deplace au clavier : il clique dans les fenetres,
+/// jamais a une question du noyau (`appui_de_la_personne`).
+pub fn inject_du_bureau(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) {
+    rapporte(source, buttons, dx, dy, wheel, false);
+}
+
+fn rapporte(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8, personne: bool) {
     // La main de l'utilisateur passe devant le pilotage du laboratoire.
     if buttons != 0 || dx != 0 || dy != 0 || wheel != 0 {
         crate::net::diag_distant::observation::note_souris(source);
@@ -274,6 +315,7 @@ pub fn inject_usb_report(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) 
     if new_btn != old_btn {
         LAST_BUTTON_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Release);
     }
+    if personne { note_appui(old_btn, new_btn, new_x, new_y); }
     if wheel != 0 {
         let wheel = wheel as i32;
         let _ = WHEEL_DELTA.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {

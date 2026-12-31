@@ -55,7 +55,7 @@ pub unsafe fn rend_verrous() { ETAT.rend_abandonne(); SERVICE.rend_abandonne(); 
 /// Un ordre, au service deja lance ou relance. S'il tombe, il repart sans ce qu'il
 /// faisait.
 fn ordre(place: &mut Option<Service>, genre: u8, charge: &[u8], max_ms: u64, garde: &mut dyn FnMut(bool) -> bool) -> Result<String, String> {
-    if place.as_ref().is_none_or(|s| !s.vivant()) { *place = Some(Service::lance()?); }
+    if place.as_ref().is_none_or(|s| !s.vivant()) { *place = Some(Service::lance(service::PROGRAMME, "Bluetooth")?); }
     let Some(s) = place.as_mut() else { return Err(String::from(service::TOMBE)) };
     service::ordre(s, genre, charge, max_ms, garde).map_err(|(raison, tombe)| {
         if tombe {

@@ -180,6 +180,16 @@ else
     echo ECHEC; echo "$resultat" | tail -8; echecs=$((echecs + 1))
 fi
 
+# BOUCHAUD_WIFID_V1 : le vrai programme, devant une fausse carte et un point d'acces.
+printf '%-30s ' "tools/wifi/banc_wifid.py"
+if resultat=$( (cd "$SORTIE" && cargo "+$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$OLDPWD/rust-toolchain.toml")" build --release --locked \
+        --target-dir "$SORTIE/cargo-wifi" --manifest-path "$OLDPWD/userland/services/wifid/Cargo.toml") 2>&1 \
+        && python3 tools/wifi/banc_wifid.py "$SORTIE/cargo-wifi/release/wifid" 2>&1); then
+    echo "$resultat" | sed -n 's/^BILAN \(.*\)/ok (\1)/p'
+else
+    echo ECHEC; echo "$resultat" | tail -8; echecs=$((echecs + 1))
+fi
+
 # BOUCHAUD_LAB_PHYSIQUE_V1 : les jugements de l'hote du laboratoire physique.
 echo
 echo "laboratoire physique :"

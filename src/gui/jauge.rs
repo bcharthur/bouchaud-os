@@ -107,6 +107,16 @@ impl Jauge {
         }
     }
 
+    /// Telle quelle, d'un cote a l'autre du bureau.
+    pub fn releve(&self) -> [u64; 7] {
+        [self.phase as u64, self.debut_ms, self.derniere_trame_ms, self.derniere_entree_ms, self.fin_ms, self.duree_ms, self.demarrage_ms]
+    }
+
+    pub fn de_releve([phase, debut_ms, derniere_trame_ms, derniere_entree_ms, fin_ms, duree_ms, demarrage_ms]: [u64; 7]) -> Self {
+        let phase = match phase { 0 => Phase::Demarrage, 1 => Phase::Repos, 2 => Phase::Charge, _ => Phase::Termine };
+        Self { phase, debut_ms, derniere_trame_ms, derniere_entree_ms, fin_ms, duree_ms, demarrage_ms }
+    }
+
     pub fn phase(&self) -> Phase {
         self.phase
     }

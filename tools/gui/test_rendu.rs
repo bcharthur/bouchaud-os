@@ -838,7 +838,11 @@ fn aucun_libelle_n_est_tronque_au_nombre_de_caracteres() {
 /// relisait l'horloge par ports d'E/S, sous le gros verrou du noyau.
 #[test]
 fn les_peintres_couteux_sont_precedes_d_un_test_de_decoupe() {
-    const APPS: &str = include_str!("../../src/gui/apps/mod.rs");
+    // `draw_app` sert au noyau et a `/bin/bureau` : il a son fichier.
+    const APPS: &str = concat!(
+        include_str!("../../src/gui/apps/mod.rs"),
+        include_str!("../../src/gui/apps/rendu.rs")
+    );
     const WIDGETS: &str = include_str!("../../src/gui/widgets.rs");
 
     assert!(

@@ -12,7 +12,7 @@
 | DOOM, Calculatrice, toute application du protocole GUI | **ring 3** (`App::Application` générique depuis le 10/11) | `BO_AUTOSTART_APP`, banc GPU |
 | Politique de fenêtres `windowd` (#261) | **ring 3**, testée par IPC | `WINDOWD_RING3_IPC_OK` ; **pas** reliée aux fenêtres réelles |
 | Composition du contenu des fenêtres | **GPU de l'hôte** sous VIRGL (`BOUCHAUD_GPU_COMPOSITION_V2`) ; CPU noyau sinon | [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) |
-| Boucle du bureau (entrées, focus, z-order, chrome, dock, menus) | **fil noyau** `window_manager::boucle` | — |
+| Boucle du bureau (entrées, focus, z-order, chrome, dock, menus) | **ring 3** depuis le 31 décembre 2026 : `/bin/bureau` ([section 5](#5-binbureau-bouchaud_bureau_ring3_v1)) | Trigkey, `banc_releve.py` |
 
 Conséquence directe de la session du 10/11 : le gestionnaire de fenêtres ne
 traite plus aucune application comme « le navigateur ». Le titre, l'écran de
@@ -151,11 +151,12 @@ non-régression DOOM et Navigateur) avant la suivante.
 
 `BOUCHAUD_NOYAU_RELEVE_V1` (`src/kernel/releve.rs`), preuve KVM (`tools/ci/banc_releve.py`, un démarrage par cas) ; sur le Trigkey : `NOT_RUN`.
 
-En attendant que le bureau et les pilotes quittent le noyau, leur panique n'arrête plus la machine. Le fil qui tombe abandonne ce qu'il faisait et repart du haut de sa pile :
+Le bureau, le Wi‑Fi et le Bluetooth ont quitté le noyau. Pour ce qui y reste, une panique n'arrête plus la machine. Le fil qui tombe abandonne ce qu'il faisait et repart du haut de sa pile :
 
 | Qui tombe | Ce qui se passe |
 |---|---|
-| Le bureau | il repart avec ses fenêtres ; une session protégée revient verrouillée |
+| Le programme du bureau | le noyau le relance dans la seconde, applications ouvertes et contenu intact |
+| Le fil qui sert le bureau | il repart avec ses fenêtres ; une session protégée revient verrouillée |
 | Le noyau au service d'un programme | ce programme seul s'arrête, comme s'il avait fauté lui-même |
 | L'USB, le réseau, le son, le pavé tactile | le fil reprend sa boucle |
 | Le Wi‑Fi, le Bluetooth | leurs verrous sont rendus, puis la carte est réinitialisée |
@@ -169,4 +170,34 @@ Une notification le dit, et « Pourquoi ? » en garde la trace.
 - Ce que le fil avait réservé en mémoire n'est pas rendu.
 - Un fil qui n'a pas dit où reprendre (`task::si_panique`) arrête encore la machine.
 
-`panic-test LIEU [ms] [fois] [verrou|image]` (root) la provoque : `bureau`, `usb-hid`, `net-lien`, `wifi`, ou le nom d'un programme.
+`panic-test LIEU [ms] [fois] [verrou|image]` (root) la provoque : `bureau` (le fil qui le sert), `bureau-programme` (le programme est tué), `usb-hid`, `net-lien`, `wifi`, ou le nom d'un programme.
+
+## 5. `/bin/bureau` (`BOUCHAUD_BUREAU_RING3_V1`)
+
+Le bureau entier (compositeur, barre, widgets, fond, menus, fenêtres) est une application native confinée. Il n'en existe pas d'autre exemplaire dans le noyau.
+
+| Pièce | Où |
+|---|---|
+| Le programme : les sources de `src/gui`, construites pour l'anneau 3 | `userland/services/bureau` |
+| La liste de ses appels, une ligne chacun | `userland/services/commun/bureau_table.rs` |
+| Ce qui le lance, le sert et le relance | `src/kernel/bureau.rs`, sur le fil « desktop » |
+
+**Ce que le noyau garde** : l'écran et la carte graphique, les processus et les surfaces des applications, les fichiers, l'historique, et tout ce que la personne confirme (questions, choix d'un fichier, installation, mot de passe). Ces panneaux sont dessinés par le noyau.
+
+**Ce que le programme ne peut pas faire :**
+
+- ouvrir un fichier, une connexion ou un autre processus : son seul appel est `BUREAU`, réservé à ce programme et à son premier fil ;
+- lire une touche pendant une question ou l'écran de mot de passe : son unique fil attend alors le noyau ;
+- répondre à une question à la place de la personne : il faut un nouvel appui de la souris, là où le noyau voit le pointeur, ou la touche que le noyau vient de donner ;
+- modifier la surface d'une application : il la reçoit en lecture seule.
+
+**S'il tombe**, il repart et retrouve les fenêtres. S'il n'appelle plus le noyau pendant 20 secondes, il est arrêté puis relancé. À la quatrième chute en une minute, les applications se ferment et les essais s'espacent.
+
+**Limites :**
+
+- Il partage le tampon de l'écran : un bureau compromis pourrait dessiner un faux panneau ou recouvrir un vrai. Il ne pourrait pas y répondre.
+- Il voit ce que les applications affichent et ce que la personne tape hors des panneaux du noyau : c'est son rôle.
+- Le fond peint par la carte graphique n'est plus recalculé point par point par la vérification du laboratoire : elle compte ces points à part (`points_non_verifies`).
+- Des sources de `src/gui` que seul le programme utilise se compilent encore avec le noyau ; l'éditeur de liens les retire.
+
+Preuve sur le Trigkey (`ac061654`) : 99 à 102 images/s avec le fond animé, 24 % d'un cœur ; programme tué avec le Terminal ouvert, revenu dans la même seconde, contenu intact, clavier rendu.

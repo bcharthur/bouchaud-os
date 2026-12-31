@@ -15,6 +15,7 @@ pub mod installation;
 pub mod trigkey;
 pub mod physical_diag;
 pub mod chien_fch;
+pub mod decor;
 pub mod ecran_faute;
 /// Banc de charge d'entree-sortie, derriere son drapeau : voir `banc_io.rs`.
 #[cfg(feature = "banc-io")]

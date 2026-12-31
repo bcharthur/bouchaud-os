@@ -75,6 +75,8 @@ static DERNIER_BACKEND: core::sync::atomic::AtomicU8 =
     core::sync::atomic::AtomicU8::new(0);
 
 pub(crate) fn presentation_backend() -> &'static str {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| ["CPU+SDMA", "CPU", "VIRGL"].into_iter().find(|b| *b == v.compose_gpu).unwrap_or("N/A")) { return v; }
     match DERNIER_BACKEND.load(core::sync::atomic::Ordering::Relaxed) {
         // Dessin par le processeur, copie vers l'ecran par le moteur SDMA.
         1 if crate::drivers::amd::sdma::en_service() => "CPU+SDMA",
@@ -96,6 +98,8 @@ pub fn note_trame(dessin_ns: u64, presentation_ns: u64, backend_virgl: Option<bo
 
 /// Number of desktop frames and upper bounds of the presentation histogram buckets.
 pub(crate) fn presentation_stats() -> (u64, [Option<u64>; 3]) {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| v.presentations) { return v; }
     let histogram = HISTO_PRESENTATION.instantane();
     (TRAMES_BUREAU.load(Ordering::Relaxed), [50, 95, 99].map(|p| cg::centile_us(&histogram, p)))
 }

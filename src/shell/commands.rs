@@ -814,8 +814,9 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
             }
         }
         "connecte" if argc > 2 => {
-            let mdp = if argc > 3 { Some(argv[3].as_bytes()) } else { None };
-            match pilote::connecte(argv[2].as_bytes(), mdp) {
+            let ssid = argv[2].as_bytes();
+            let pmk = if argc > 3 { pilote::derive(ssid, argv[3].as_bytes()).map(Some) } else { Ok(None) };
+            match pmk.and_then(|p| pilote::connecte_pmk(ssid, p)) {
                 Ok(m) => { println!("{}", m); 0 }
                 Err(e) => { println!("wifi: connexion : {}", e); 1 }
             }

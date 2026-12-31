@@ -45,6 +45,8 @@ pub fn regle_luminosite(v: u8) -> bool {
     }
     let materiel = crate::drivers::dcn_couleur::applique(v);
     LUMINOSITE_DCN.store(materiel, Ordering::Relaxed);
+    #[cfg(bureau_ring3)]
+    miroir();
     crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE luminosite={} materiel={}", v, materiel);
     true
 }
@@ -80,6 +82,21 @@ pub fn regle_accent(accent: Option<super::couleur::Couleur>) -> bool {
     true
 }
 
+/// Le noyau publie les reglages (`/proc/bouchaud/apparence`) et dessine le mot de passe :
+/// il suit les choix que le bureau applique.
+#[cfg(bureau_ring3)]
+fn miroir() {
+    crate::appel::reglages_miroir(personnalisation(), ACCENT.load(Ordering::Relaxed), luminosite());
+}
+
+/// Ce que `/bin/bureau` vient d'appliquer.
+#[cfg(not(bureau_ring3))]
+pub fn suit(texte: &str, accent: u32, luminosite: u8) {
+    ACCENT.store(accent, Ordering::Relaxed);
+    LUMINOSITE.store(luminosite.clamp(20, 100), Ordering::Relaxed);
+    pose_tous(texte);
+}
+
 /// Les deux palettes, d'apres le fond et les choix de la personne.
 fn refait_palettes() {
     let c = choix();
@@ -101,6 +118,8 @@ fn refait_palettes() {
         [super::theme::renforcee(neuves[0], Apparence::Claire), super::theme::renforcee(neuves[1], Apparence::Sombre)]
     } else { neuves };
     *PALETTES.lock() = neuves;
+    #[cfg(bureau_ring3)]
+    miroir();
     crate::serial_println!("BOUCHAUD_ATELIER_ACCENT fond={:06x} clair={:06x} sombre={:06x}",
         code & 0xffffff, neuves[0].accent, neuves[1].accent);
 }
@@ -116,7 +135,6 @@ static CHOIX: crate::kernel::sync::SpinLock<super::personnalisation::Choix> =
 /// Date (ms) a laquelle ecrire les choix ; 0 : rien a ecrire.
 static A_ECRIRE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static RELUS: AtomicBool = AtomicBool::new(false);
-const FICHIER: &str = "personnalisation";
 
 pub fn choix() -> super::personnalisation::Choix { *CHOIX.lock() }
 
@@ -155,7 +173,18 @@ fn applique_choix() {
 
 /// Ecrire les choix une seconde apres le dernier : un curseur tire en change
 /// cent d'affilee.
-fn retiens() { A_ECRIRE.store(crate::kernel::timer::monotonic_ms() + 1_000, Ordering::Relaxed); }
+/// Prend les reglages d'un texte « cle=valeur ». Rend le nombre de lignes comprises.
+pub fn pose_tous(texte: &str) -> usize {
+    let lues = texte.lines().filter_map(|l| l.split_once('=')).filter(|(c, v)| pose(c, v)).count();
+    applique_choix();
+    lues
+}
+
+fn retiens() {
+    #[cfg(bureau_ring3)]
+    miroir();
+    A_ECRIRE.store(crate::kernel::timer::monotonic_ms() + 1_000, Ordering::Relaxed);
+}
 
 /// Une demande « cle=valeur » de l'application Personnalisation. Vrai : tout
 /// l'ecran est a repeindre.
@@ -178,27 +207,16 @@ pub fn tour_choix(maintenant_ms: u64) -> bool {
     let quand = A_ECRIRE.load(Ordering::Relaxed);
     let a_lire = !RELUS.load(Ordering::Relaxed);
     if !(a_lire || quand != 0 && maintenant_ms >= quand) || !crate::fs::atelier::pret() { return false; }
-    let mut fs = crate::fs::ramfs::fs();
-    let Some(racine) = fs.resolve(crate::fs::atelier::RACINE, 0) else { return false };
-    let dossier = fs.resolve(".config", racine);
     if a_lire {
         RELUS.store(true, Ordering::Relaxed);
-        let Some(noeud) = dossier.and_then(|d| fs.resolve(FICHIER, d)) else { return false };
-        drop(fs);
-        let Some(octets) = crate::fs::backing::contenu(noeud) else { return false };
+        let Some(texte) = crate::gui::reglages_disque::lus() else { return false };
         let avant = personnalisation();
-        let texte = alloc::string::String::from_utf8_lossy(&octets);
-        let lues = texte.lines().filter_map(|l| l.split_once('=')).filter(|(c, v)| pose(c, v)).count();
+        let lues = pose_tous(&texte);
         crate::serial_println!("BOUCHAUD_PERSONNALISATION relue lignes={}", lues);
-        applique_choix();
         return avant != personnalisation();
     }
     A_ECRIRE.store(0, Ordering::Relaxed);
-    let dossier = match dossier { Some(d) => Ok(d), None => fs.mkdir_at(racine, ".config") };
-    let noeud = dossier.and_then(|d| fs.touch_at(d, FICHIER));
-    drop(fs);
-    let ecrit = noeud.is_ok_and(|n| crate::fs::atelier::rend_modifiable(n)
-        && crate::fs::ramfs::fs().write_node_bytes(n, personnalisation().as_bytes()));
+    let ecrit = crate::gui::reglages_disque::ecrits(&personnalisation());
     crate::serial_println!("BOUCHAUD_PERSONNALISATION gardee={}", ecrit as u8);
     false
 }

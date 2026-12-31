@@ -45,7 +45,7 @@ pub enum Famille {
     Mono,
 }
 
-/// Une police reellement embarquee ET installee.
+/// Une police reellement police_brute ET installee.
 pub struct Police {
     pub famille: Famille,
     pub graisse: Graisse,
@@ -60,19 +60,45 @@ pub struct Police {
 pub enum Octets {
     Bruts(&'static [u8]),
     Compresses(&'static [u8]),
+    /// `/bin/bureau` lit celles que le noyau a deposees.
+    #[cfg(bureau_ring3)]
+    Deposees,
 }
+
+#[cfg(not(bureau_ring3))]
+macro_rules! police_brute { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }
+#[cfg(not(bureau_ring3))]
+macro_rules! police_comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }
+#[cfg(not(bureau_ring3))]
+macro_rules! base { () => { Octets::Bruts(crate::gui::font::FONT_DATA) }; }
+#[cfg(bureau_ring3)]
+macro_rules! police_brute { ($f:literal) => { Octets::Deposees }; }
+#[cfg(bureau_ring3)]
+macro_rules! police_comprimee { ($f:literal) => { Octets::Deposees }; }
+#[cfg(bureau_ring3)]
+macro_rules! base { () => { Octets::Deposees }; }
 
 impl Police {
     /// Le fichier de police. Vide, et dit au journal, s'il ne se decode pas.
     pub fn fichier_complet(&self) -> Cow<'static, [u8]> {
         match self.octets {
             Octets::Bruts(o) => Cow::Borrowed(o),
+            #[cfg(bureau_ring3)]
+            Octets::Deposees => Cow::Owned(deposee(self.fichier)),
             Octets::Compresses(o) => Cow::Owned(crate::net::encoding::inflate::inflate(o, 4 << 20).unwrap_or_else(|_| {
                 crate::serial_println!("BOUCHAUD_POLICE_ILLISIBLE fichier={}", self.fichier);
                 Vec::new()
             })),
         }
     }
+}
+
+#[cfg(bureau_ring3)]
+pub fn deposee(fichier: &str) -> Vec<u8> {
+    crate::appel::contenu(alloc::format!("{REPERTOIRE}/{fichier}"), 0, usize::MAX).unwrap_or_else(|| {
+        crate::serial_println!("BOUCHAUD_POLICE_ILLISIBLE fichier={}", fichier);
+        Vec::new()
+    })
 }
 
 /// Les polices du systeme. Ajouter une ligne suppose d'ajouter le fichier :
@@ -84,37 +110,37 @@ pub fn manifeste() -> [Police; 6] {
             famille: Famille::Interface,
             graisse: Graisse::Normale,
             fichier: "Selawik.ttf",
-            octets: Octets::Bruts(include_bytes!("../assets/fonts/Selawik.ttf")),
+            octets: police_brute!("../assets/fonts/Selawik.ttf"),
         },
         Police {
             famille: Famille::Interface,
             graisse: Graisse::Grasse,
             fichier: "Selawik-Semibold.ttf",
-            octets: Octets::Bruts(include_bytes!("../assets/fonts/Selawik-Semibold.ttf")),
+            octets: police_brute!("../assets/fonts/Selawik-Semibold.ttf"),
         },
         Police {
             famille: Famille::Sans,
             graisse: Graisse::Normale,
             fichier: "DejaVuSans.ttf",
-            octets: Octets::Bruts(crate::gui::font::FONT_DATA),
+            octets: base!(),
         },
         Police {
             famille: Famille::Sans,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSans-Bold.ttf",
-            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSans-Bold.ttf.deflate"))),
+            octets: police_comprimee!("/DejaVuSans-Bold.ttf.deflate"),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Normale,
             fichier: "DejaVuSansMono.ttf",
-            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSansMono.ttf.deflate"))),
+            octets: police_comprimee!("/DejaVuSansMono.ttf.deflate"),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSansMono-Bold.ttf",
-            octets: Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), "/DejaVuSansMono-Bold.ttf.deflate"))),
+            octets: police_comprimee!("/DejaVuSansMono-Bold.ttf.deflate"),
         },
     ]
 }

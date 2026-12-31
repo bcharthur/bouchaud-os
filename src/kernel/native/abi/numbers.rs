@@ -128,6 +128,8 @@ pub const SERVICE_ADRESSE: u64 = NATIVE_BASE + 0xC4;
 /// BOUCHAUD_SON_NATIF_V1 (ABI 1.16).
 pub const SON_JOUE: u64 = NATIVE_BASE + 0xC5;
 pub const SON_RESTE: u64 = NATIVE_BASE + 0xC6;
+/// BOUCHAUD_BUREAU_RING3_V1 : reserve a `/bin/bureau` (`kernel::bureau::appel`).
+pub const BUREAU: u64 = NATIVE_BASE + 0xC7;
 
 #[inline]
 pub const fn is_native(number: u64) -> bool {
@@ -202,6 +204,7 @@ pub const fn name(number: u64) -> &'static str {
         SERVICE_ADRESSE => "bo_service_adresse",
         SON_JOUE => "bo_son_joue",
         SON_RESTE => "bo_son_reste",
+        BUREAU => "bo_bureau",
         _ => "bo_unknown",
     }
 }

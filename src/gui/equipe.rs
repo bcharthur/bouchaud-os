@@ -96,7 +96,7 @@ impl Partage {
     }
 }
 
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", bureau_ring3))]
 mod noyau {
     use super::*;
     use crate::kernel::sync::WaitQueue;
@@ -142,5 +142,5 @@ mod noyau {
 
     pub fn lots_aides() -> usize { PARTAGE.aides.load(Relaxed) }
 }
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", bureau_ring3))]
 pub use noyau::{abandonne, demarre, lots_aides, par_lots};

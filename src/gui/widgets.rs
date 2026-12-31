@@ -2048,6 +2048,8 @@ fn draw_recherche(mx: i32, my: i32) {
             }
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
+            crate::gui::recherche::Quoi::Reglage(..) =>
+                (crate::gui::icones::pour_kind(crate::gui::window::KIND_SERVICES), "Réglage"),
             crate::gui::recherche::Quoi::Installee(exec) => {
                 if let Some(app) = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == *exec) {
                     icone_installee(app, (c.x + 10) as usize, (c.y + 6) as usize, 28);
@@ -2305,9 +2307,9 @@ static VERSION: crate::kernel::sync::SpinLock<CacheVersion> =
     crate::kernel::sync::SpinLock::new(CacheVersion { releve_ms: 0, releve: None, invalide: true });
 
 fn lit_texte(chemin: &str) -> String {
-    let fs = ramfs::fs();
-    fs.resolve(chemin, 0)
-        .map(|i| String::from_utf8_lossy(&fs.nodes[i].content).into_owned())
+    let noeud = ramfs::fs().resolve(chemin, 0);
+    noeud.and_then(crate::fs::backing::contenu)
+        .map(|o| String::from_utf8_lossy(&o).into_owned())
         .unwrap_or_default()
 }
 

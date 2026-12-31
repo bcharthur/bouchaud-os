@@ -8,7 +8,6 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-use super::carte::Horloge;
 use super::proto::CommandeOwned;
 
 pub const LEGACY: u8 = 0;
@@ -30,7 +29,6 @@ pub const SOC_CONFIGURATION_CMD: u8 = 0x01;
 const BT_COEX_WIFI: u32 = 0x3;
 const MCC_SOURCE_GET_CURRENT: u8 = 0x10;
 const SCAN_PRIORITY_EXT_6: u32 = 6;
-const SOC_FLAGS_DISCRETE: u32 = 1;
 
 pub const NB_CANAUX_MAX: usize = 67;
 pub const TAILLE_PROBE_BUF: usize = 512;
@@ -51,11 +49,8 @@ pub fn bt_config() -> CommandeOwned {
     cmd(LEGACY, BT_CONFIG, c)
 }
 
-/// `SOC_CONFIGURATION_CMD` (groupe SYSTEM) : le delai LTR va dans les bits 2 et 3, comme
-/// le dit la structure du firmware (OpenBSD le masque sans le decaler, donc l'omet).
-pub fn soc_config(integree: Option<Horloge>) -> CommandeOwned {
-    let flags = integree.map_or(SOC_FLAGS_DISCRETE, |h| (h.ltr & 3) << 2 | (h.faible_latence as u32) << 1);
-    let latence_xtal = integree.map_or(0, |h| h.latence_us);
+/// `SOC_CONFIGURATION_CMD` (groupe SYSTEM), d'apres `carte::soc`.
+pub fn soc_config((flags, latence_xtal): (u32, u32)) -> CommandeOwned {
     let mut c = Vec::with_capacity(8);
     c.extend_from_slice(&u32le(flags));
     c.extend_from_slice(&u32le(latence_xtal));

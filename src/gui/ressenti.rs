@@ -147,9 +147,15 @@ static GARDES: [[AtomicU64; 4]; GARDEES] = [const { [const { AtomicU64::new(0) }
 static PUBLIES: AtomicU64 = AtomicU64::new(0);
 
 pub fn publie(r: &Releve) {
-    let n = PUBLIES.load(Relaxed);
     let mots = [r.t_ms, r.indice as u64 | (r.cause as u64) << 8 | (r.gestes as u64) << 16,
         r.trames as u64 | (r.avances as u64) << 16 | (r.trou_us as u64) << 32, r.main_us as u64 | (r.main_max_us as u64) << 32];
+    #[cfg(bureau_ring3)]
+    crate::appel::ressenti(mots);
+    garde(mots);
+}
+
+pub fn garde(mots: [u64; 4]) {
+    let n = PUBLIES.load(Relaxed);
     for (g, m) in GARDES[n as usize % GARDEES].iter().zip(mots) { g.store(m, Relaxed); }
     PUBLIES.store(n + 1, Release);
 }

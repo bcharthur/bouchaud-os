@@ -4,7 +4,7 @@ Ce document est un inventaire mesuré au 18 novembre 2026, branche de la PR « b
 
 - **Périmètre :** l'interface graphique, les fenêtres, le bureau, les applications et les services non privilégiés.
 - **Hors périmètre :** les pilotes, les interruptions, la mémoire, l'ordonnanceur et les primitives IPC, qui restent dans le noyau.
-- **Volume en jeu :** `src/gui/` compte 21 723 lignes, toutes exécutées en anneau 0.
+- **Volume en jeu :** `src/gui/` comptait 21 723 lignes, toutes exécutées en anneau 0. Depuis le 31 décembre 2026, le bureau est [un programme](FENETRES_RING3_PLAN.md#5-binbureau-bouchaud_bureau_ring3_v1) ; restent dans le noyau les panneaux de confirmation, le mot de passe et le début et la fin de session.
 
 ## Ce qui existe déjà hors du noyau (et sert de chemin de migration)
 

@@ -21,6 +21,7 @@ mod net {
 mod png;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(bureau_ring3)");
     println!("cargo:rustc-check-cfg=cfg(volume_rr)");
     println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
     println!("cargo:rustc-check-cfg=cfg(volume_rr_rust)");
@@ -111,7 +112,7 @@ fn main() {
 
     images_embarquees(&output);
     commandes_de_fichiers(&output);
-    service_bluetooth(&output);
+    for nom in ["bluetoothd", "wifid", "bureau"] { service(nom, &output); }
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -186,11 +187,12 @@ fn commandes_de_fichiers(output: &std::path::Path) {
 }
 
 /// BOUCHAUD_BLUETOOTHD_V1 : le Bluetooth, un programme que le noyau porte et confine.
-fn service_bluetooth(output: &std::path::Path) {
+fn service(nom: &str, output: &std::path::Path) {
     let ici = env::current_dir().expect("depot");
-    let projet = ici.join("userland/services/bluetoothd");
-    println!("cargo:rerun-if-changed=userland/services/bluetoothd");
-    let cible = output.join("bluetoothd");
+    let projet = ici.join("userland/services").join(nom);
+    println!("cargo:rerun-if-changed=userland/services/{nom}");
+    println!("cargo:rerun-if-changed=userland/services/commun");
+    let cible = output.join(nom);
     let mut cargo = std::process::Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     // Les reglages du noyau (`target`, `RUSTFLAGS`) ne sont pas les siens. Depuis la
     // racine, son `.cargo/config.toml` ne s'applique pas.
@@ -199,13 +201,24 @@ fn service_bluetooth(output: &std::path::Path) {
         if nom.starts_with("CARGO_") && nom != "CARGO_HOME" && nom != "CARGO_NET_OFFLINE" || nom.starts_with("RUSTC") || nom == "RUSTFLAGS" { cargo.env_remove(nom); }
     }
     if let Some(rustc) = env::var_os("RUSTC") { cargo.env("RUSTC", rustc); }
-    let etat = cargo.current_dir("/").args(["build", "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
+    // Le bureau est fait des sources du noyau, avec ses images et ses variantes.
+    cargo.env("BOUCHAUD_BUREAU_IMAGES", output);
+    let options: Vec<&str> = [("BO_RR_INDEX", "volume_rr"), ("BO_RR_RUST_INDEX", "volume_rr_rust")].into_iter().filter(|(v, _)| env::var_os(v).is_some()).map(|(_, c)| c).collect();
+    cargo.env("BOUCHAUD_BUREAU_CFG", options.join(","));
+    let mut variantes_du_noyau = String::new();
+    if nom == "bureau" {
+        let variantes: Vec<&str> = [("REFERENCE_DESKTOP", "reference-desktop"), ("INSTALLATEUR", "installateur"), ("BANC_GPU_PERTE_SCANOUT", "banc-gpu-perte-scanout")]
+            .into_iter().filter(|(v, _)| env::var_os(format!("CARGO_FEATURE_{v}")).is_some()).map(|(_, f)| f).collect();
+        variantes_du_noyau = variantes.join(",");
+        for sources in ["src", "assets"] { println!("cargo:rerun-if-changed={sources}"); }
+    }
+    let etat = cargo.current_dir("/").args(["build", "--features", &variantes_du_noyau, "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
         .arg(projet.join("Cargo.toml")).arg("--target-dir").arg(&cible)
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--remap-path-prefix={}=.", ici.display()))
         .status().expect("lancer cargo");
-    assert!(etat.success(), "bluetoothd ne se construit pas");
-    embarque(&cible.join("x86_64-unknown-linux-musl/release/bluetoothd"), &output.join("bluetoothd.deflate"));
+    assert!(etat.success(), "{nom} ne se construit pas");
+    embarque(&cible.join("x86_64-unknown-linux-musl/release").join(nom), &output.join(format!("{nom}.deflate")));
 }
 
 fn embarque(programme: &std::path::Path, sortie: &std::path::Path) {

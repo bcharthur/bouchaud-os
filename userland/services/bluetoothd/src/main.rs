@@ -13,6 +13,8 @@ mod hci;
 mod intel;
 mod l2cap;
 mod lien;
+#[path = "../../commun/messages.rs"]
+mod messages;
 mod protocole;
 mod sbc;
 mod smp;
@@ -22,7 +24,8 @@ use std::io::{Read, Write};
 
 use enceinte::{Enceinte, Envoi, Etat};
 use hci::{execute, Remontage, Transport};
-use protocole::{de, message, vers, Lecteur};
+use messages::{message, Lecteur};
+use protocole::{de, vers};
 
 const PROFONDEUR: usize = 64;
 const FIRMWARE_MAX: usize = 4 << 20;
