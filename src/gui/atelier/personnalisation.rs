@@ -67,12 +67,16 @@ pub struct Choix {
     pub widgets: [bool; 3],
     /// BOUCHAUD_MAJ_APPLICATIONS_V1 : le systeme tient les applications a jour.
     pub maj_applications: bool,
+    /// BOUCHAUD_LOUPE_V1 : rang dans `loupe::NIVEAUX`.
+    pub zoom: u8,
+    /// Textes, traits et panneaux au contraste le plus fort.
+    pub contraste: bool,
     pub barre: Barre,
 }
 
 pub const ORIGINE: Choix = Choix {
     accent: None, verre: 62, flou: 1, ombres: 100, contour: 1, coins: 100, souple: true, vitesse: 1,
-    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: [true; 3], maj_applications: true,
+    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: [true; 3], maj_applications: true, zoom: 0, contraste: false,
     // Nautile, Commande, Fichiers, Notes, Calculatrice, Moniteur, Journal,
     // Fonds d'ecran, Reglages.
     barre: Barre::de(&[6, 0, 1, 9, 4, 3, 7, 16, 8]),
@@ -115,6 +119,8 @@ impl Choix {
             "calendrier" => oui(valeur, &mut self.widgets[1]),
             "machine" => oui(valeur, &mut self.widgets[2]),
             "maj" => oui(valeur, &mut self.maj_applications),
+            "zoom" => nombre(valeur, 0, 5, &mut self.zoom),
+            "contraste" => oui(valeur, &mut self.contraste),
             // Un choix ecrit quand les trois n'en faisaient qu'un.
             "widgets" => {
                 let mut tous = false;
@@ -129,10 +135,10 @@ impl Choix {
         let accent = self.accent.map_or(String::from("fond"), |c| format!("{:06x}", c));
         let barre: alloc::vec::Vec<String> = self.barre.kinds().iter().map(|k| format!("{}", k)).collect();
         format!("accent={}\nverre={}\nflou={}\nombres={}\ncontour={}\ncoins={}\nsouple={}\nvitesse={}\nloupe={}\n\
-            bond={}\nprocesseur={}\nmemoire={}\ndate={}\ncontrole={}\ncalendrier={}\nmachine={}\nmaj={}\nbarre={}\n",
+            bond={}\nprocesseur={}\nmemoire={}\ndate={}\ncontrole={}\ncalendrier={}\nmachine={}\nmaj={}\nzoom={}\ncontraste={}\nbarre={}\n",
             accent, self.verre, self.flou, self.ombres, self.contour, self.coins, self.souple as u8, self.vitesse,
             self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8,
-            self.widgets[0] as u8, self.widgets[1] as u8, self.widgets[2] as u8, self.maj_applications as u8,
+            self.widgets[0] as u8, self.widgets[1] as u8, self.widgets[2] as u8, self.maj_applications as u8, self.zoom, self.contraste as u8,
             barre.join(","))
     }
 

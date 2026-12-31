@@ -33,6 +33,10 @@ mod ilots;
 mod ressort;
 #[path = "../../src/gui/atelier/ombre.rs"]
 mod ombre;
+#[path = "../../src/gui/atelier/loupe.rs"]
+mod loupe;
+#[path = "../../src/gui/atelier/theme.rs"]
+mod theme;
 #[path = "../../src/gui/atelier/personnalisation.rs"]
 mod personnalisation;
 #[path = "../../src/gui/atelier/animations.rs"]
@@ -1647,5 +1651,29 @@ fn chaque_ressort_part_de_zero_et_se_pose() {
         // Le retrait ne depasse jamais : rien ne doit rebondir en partant.
         let pic = (0..pose).map(|ms| r.avance(ms)).max().unwrap();
         if r.zeta >= 1.0 { assert!(pic <= PLEIN as u32, "{nom}"); } else { assert!(pic > PLEIN as u32 && pic < 1200, "{nom} : {pic}"); }
+    }
+}
+
+/// Rapport de contraste WCAG.
+fn rapport(a: u32, b: u32) -> f64 {
+    let l = |c: u32| {
+        let k = |v: u32| { let v = (v & 0xff) as f64 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * k(c >> 16) + 0.7152 * k(c >> 8) + 0.0722 * k(c)
+    };
+    let (a, b) = (l(a), l(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn le_contraste_renforce_se_lit() {
+    for (p, a) in [(theme::CLAIRE, theme::Apparence::Claire), (theme::SOMBRE, theme::Apparence::Sombre)] {
+        let r = theme::renforcee(p, a);
+        for texte in [r.encre, r.encre_douce, r.encre_tenue] {
+            for fond in [r.verre, r.verre_bas, r.contenu, r.lateral, r.champ] {
+                assert!(rapport(texte, fond) >= 7.0, "{texte:06x} sur {fond:06x} : {:.1}", rapport(texte, fond));
+            }
+        }
+        // Un trait se voit : 3 pour 1.
+        for trait_ in [r.bordure_fenetre, r.separateur] { assert!(rapport(trait_, r.contenu) >= 3.0); }
     }
 }

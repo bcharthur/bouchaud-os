@@ -272,7 +272,8 @@ mod materiel {
             let aire = |t: &Retard| t.zones().iter().map(|z| (z.2 - z.0) as u64 * (z.3 - z.1) as u64).sum();
             cible(lue.unwrap_or(0), e.soumise, [aire(&e.retards[0]), aire(&e.retards[1]), aire(&e.retards[2])])
         };
-        if !arret && !panne {
+        // Sous la loupe, l'image vient du processeur.
+        if !arret && !panne && !crate::gui::atelier::loupe::active() {
             let a = MC + PLACES[i];
             let reg = (SEG + ADRESSE) as u32;
             if crate::drivers::amd::sdma::presente(a, e.retards[i].zones(), couches, [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {

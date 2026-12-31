@@ -25,6 +25,7 @@
 //!   * [`effets`]    composition de l'ouverture et de la fermeture des fenetres ;
 //!   * [`fichiers`]  geometrie, cibles et modele purs de l'application Fichiers ;
 //!   * [`theme`]     palettes des apparences claire et sombre (Atelier 2), pures ;
+//!   * [`loupe`]     l'ecran entier agrandi au dernier moment, pur ;
 //!   * [`toile`]     pont vers vibe-gfx (rendu hors ecran : fond, icones agrandies).
 //!
 //! `jetons`, `mouvement`, `notification`, `dock`, `centre`, `animations` et `fichiers` ne connaissent ni le framebuffer ni l'allocateur : les
@@ -60,6 +61,7 @@ pub mod composants;
 pub mod assets;
 pub mod echelle;
 pub mod centre;
+pub mod loupe;
 pub mod reglages;
 pub mod animations;
 pub mod effets;

@@ -21,10 +21,10 @@ static struct { const char *cle; char v[40]; } choix[] = {
     { "sombre", "1" }, { "animations", "0" }, { "accent", "fond" }, { "verre", "62" }, { "flou", "1" },
     { "ombres", "100" }, { "contour", "1" }, { "coins", "100" }, { "souple", "1" }, { "vitesse", "1" },
     { "loupe", "100" }, { "bond", "1" }, { "processeur", "1" }, { "memoire", "1" }, { "date", "1" },
-    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "maj", "1" }, { "barre", "" },
+    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "maj", "1" }, { "zoom", "0" }, { "contraste", "0" }, { "barre", "" },
 };
 
-static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Applications" };
+static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Accessibilité", "Applications" };
 #define BARRE_MAX 12 /* `personnalisation::Barre::MAX` */
 static struct { int kind; char nom[32]; } apps[40];
 static int n_apps;
@@ -104,12 +104,14 @@ static void libelle(int y, const char *nom, const char *detail)
 
 static void trait(int y) { at_pave(cg_toile(), COLONNE + MARGE + 16, y, droite - COLONNE - MARGE - 16, 1, 0, AT_VOILE, 20); }
 
-static void segments(int y, const char *cle, const char *const *textes, int n)
+static void segments_de(int y, const char *cle, const char *const *textes, int n, int large)
 {
-    int l = n * 92, x = droite - l;
+    int l = n * large, x = droite - l;
     at_segments(cg_toile(), &cg_p12, x, y + 12, l, 28, textes, n, entier(cle));
     for (int i = 0; i < n; i++) retiens(VALEUR, cle, x + l * i / n, y + 12, l / n, 28, i, 0);
 }
+
+static void segments(int y, const char *cle, const char *const *textes, int n) { segments_de(y, cle, textes, n, 92); }
 
 static void interrupteur(int x, int y, int oui)
 {
@@ -249,6 +251,20 @@ static void page_barre(int y)
     libelle(y, "État de la machine", 0); bascule(y, "machine");
 }
 
+static void page_accessibilite(int y)
+{
+    static const char *const zoom[] = { "Non", "125 %", "150 %", "200 %", "300 %", "400 %" };
+    static const char *const mode[] = { "Complètes", "Réduites", "Aucune" };
+    int x = COLONNE + MARGE;
+    titre(y, "Voir");
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 162);
+    y += 25;
+    libelle(y, "Loupe", "Tout l'écran, autour du pointeur"); segments_de(y, "zoom", zoom, 6, 58); trait(y += 54);
+    libelle(y, "Contraste renforcé", "Textes et traits plus nets, panneaux opaques"); bascule(y, "contraste"); trait(y += 54);
+    libelle(y, "Animations", 0); segments(y, "animations", mode, 3);
+    cg_texte(&cg_p12, x + 2, y + 66, "Au clavier, partout : Ctrl+Alt et + agrandit, Ctrl+Alt et - réduit, Ctrl+Alt et 0 revient à la taille normale.", AT_DOUCE, 0, droite + 16);
+}
+
 /* La place de l'application dans la barre, ou -1 ; `*n` : combien y sont. */
 static int place(int kind, int *n)
 {
@@ -321,6 +337,7 @@ static void dessine(uint32_t l, uint32_t h)
     case 1: page_verre(20); break;
     case 2: page_mouvement(20); break;
     case 3: page_barre(20); break;
+    case 4: page_accessibilite(20); break;
     default: page_applications(20);
     }
     at_bouton(t, &cg_p12, 12, H - 46, COLONNE - 24, 30, confirme ? "Confirmer ?" : "Remettre d'origine", confirme ? AT_DESTRUCTIF : AT_NORMAL);

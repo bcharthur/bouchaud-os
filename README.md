@@ -144,6 +144,7 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Bouchaud Commande : demander en français, chercher une commande avec `/`, ouvrir ou fermer une application, interroger l'Assistant | ✅ | Machine réelle |
 | Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
 | L'Assistant agit : « passe le bureau en mode sombre », « baisse le son », « ouvre la calculatrice » ; le système demande l'accord | ✅ | Machine réelle pour l'apparence, émulateur pour le reste |
+| Loupe d'écran de 125 à 400 % et contraste renforcé, dans toutes les applications | ✅ | Émulateur |
 | Permissions par application : réseau, documents, clés USB, carte graphique | ✅ [limites](docs/current/KNOWN_LIMITATIONS.md) | Machine réelle pour la carte graphique ; les quatre sous émulateur |
 | `diagnostic` : dire en français ce qui ralentit ou chauffe | ✅ | Machine réelle |
 | Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
