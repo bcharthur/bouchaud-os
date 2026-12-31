@@ -214,23 +214,31 @@ MODIFICATIONS = {
         return Gfx::FloatRect { a.x(), a.y(), b.x() - a.x(), b.y() - a.y() };
     };
     {
-        Vector<int, 16> decoupes; // par sauvegarde ouverte dans la liste
-        int ouvertes = 0;
+        // Les decoupes ouvertes dans la liste (le lecteur en pose une autour de l'image),
+        // a l'ecran ; vide : elle n'est pas un rectangle droit.
+        Vector<Optional<Gfx::FloatRect>, 16> decoupes;
+        Vector<size_t, 16> sauvegardes;
         DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes payload) {
             if (first_is_one_of(header.type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer)) {
-                decoupes.append(0);
+                sauvegardes.append(decoupes.size());
             } else if (header.type == DisplayListCommandType::Restore) {
-                if (!decoupes.is_empty())
-                    ouvertes -= decoupes.take_last();
+                if (!sauvegardes.is_empty())
+                    decoupes.shrink(sauvegardes.take_last());
+            } else if (header.type == DisplayListCommandType::AddClipRect) {
+                decoupes.append(a_l_ecran(read_display_list_command_payload<AddClipRect>(payload).rect, header.context_index));
             } else if (header.is_clip) {
-                ++ouvertes;
-                if (!decoupes.is_empty())
-                    ++decoupes.last();
+                decoupes.append({});
             }
-            if (header.type != DisplayListCommandType::DrawVideoFrame || ouvertes != 0 || header.context_geometry_only || backface_culled[header.context_index.value()])
+            if (header.type != DisplayListCommandType::DrawVideoFrame || header.context_geometry_only || backface_culled[header.context_index.value()])
                 return;
             auto const video = read_display_list_command_payload<DrawVideoFrame>(payload);
             auto visible = a_l_ecran(video.dst_rect.to_type<float>(), header.context_index);
+            for (auto const& decoupe : decoupes) {
+                if (!decoupe.has_value())
+                    return;
+                if (visible.has_value())
+                    visible->intersect(*decoupe);
+            }
             for (auto index = nearest_frame_node[header.context_index.value()]; visible.has_value() && index != VISUAL_VIEWPORT_NODE_INDEX;
                 index = nearest_frame_node[visual_context_tree.node_at(index).parent_index.value()]) {
                 auto const* clip = visual_context_tree.node_at(index).data.get_pointer<ClipData>();
