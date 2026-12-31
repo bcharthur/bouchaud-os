@@ -1382,6 +1382,8 @@ impl Client {
             crate::gui::services::sortie_courtier(self.pid, code, self.fermeture_volontaire);
             self.etat = Etat::Termine;
             self.sorti_seul = (!self.fermeture_volontaire && !self.fermeture_demandee).then_some(code);
+            // Fermee, elle sort souvent d'elle-meme avant que `termine` ne passe.
+            if self.sorti_seul.is_none() { self.valide_sa_version(); }
             let arbre = task::arbre_de(self.pid);
             // BOUCHAUD_BUREAU_RING3_MORT_ISOLEE_V1 : la mort d'UN client
             // n'arrete que SON arbre. Avant, `services::arrete()` tuait ici,
@@ -1418,6 +1420,12 @@ impl Client {
         }
     }
 
+    /// La personne la ferme, et elle s'etait ouverte : sa mise a jour est bonne
+    /// (BOUCHAUD_EPREUVE_V1).
+    fn valide_sa_version(&self) {
+        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) && self.protocole_actif() { crate::gui::epreuve::reussie(&self.image); }
+    }
+
     pub fn termine(&mut self) {
         // BOUCHAUD_P0_REMOTE_CONTROL_V1_2_IDEMPOTENT_TERMINE
         // `wins.retain` detruit le Client et son Drop rappelle termine(). Le
@@ -1427,8 +1435,7 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
-        // La personne la ferme, et elle s'etait ouverte (BOUCHAUD_EPREUVE_V1).
-        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) && self.protocole_actif() { crate::gui::epreuve::reussie(&self.image); }
+        self.valide_sa_version();
         RACINES.lock().retain(|r| r.0 != self.pid);
         // Le navigateur a une seule instance et son propre arret : immediat.
         if crate::gui::services::racine() == self.pid {
