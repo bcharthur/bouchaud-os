@@ -931,6 +931,8 @@ fn boucle() {
     // barre du haut. Exclusif avec le menu Applications.
     let mut centre_ouvert = false;
     let mut loupe_ouverte = false;
+    let mut pointeur_clavier = crate::gui::pointeur_clavier::PointeurClavier::neuf();
+    let mut source_clavier: Option<usize> = None;
     // Le curseur tenu depuis l'appui ; `Some(None)` : l'appui etait ailleurs.
     let mut curseur_tenu: Option<Option<crate::gui::atelier::centre::Action>> = None;
     let mut releve_centre = 0u64;
@@ -1303,6 +1305,22 @@ fn boucle() {
                 continue;
             }
             super_seule &= !evenement.appui;
+            // BOUCHAUD_POINTEUR_CLAVIER_V1 : le clavier conduit le pointeur. La source
+            // se reserve au premier geste : les autres souris gardent les leurs.
+            {
+                use crate::gui::pointeur_clavier::Touche;
+                let (m, touche) = (evenement.modificateurs, match k {
+                    Key::Up => Touche::Haut, Key::Down => Touche::Bas, Key::Left => Touche::Gauche, Key::Right => Touche::Droite,
+                    Key::Enter => Touche::Clic, Key::PageUp => Touche::DefileHaut, Key::PageDown => Touche::DefileBas, _ => Touche::Autre,
+                });
+                if let Some(r) = pointeur_clavier.touche(touche, evenement.appui, m.ctrl && m.alt, m.shift, maintenant) {
+                    let source = *source_clavier.get_or_insert_with(crate::drivers::mouse::reserve_source_souris);
+                    crate::drivers::mouse::inject_usb_report(source, r.boutons, r.dx, r.dy, r.molette);
+                    TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                    derniere_activite = maintenant;
+                    continue;
+                }
+            }
             // Echap ferme le menu, puis la fenetre du dessus, puis le bureau —
             // sauf quand un client a le focus. Un navigateur a besoin d'Echap
             // (arreter un chargement, fermer une boite de dialogue) et le lui

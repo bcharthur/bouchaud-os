@@ -137,6 +137,26 @@ class Banc(BancUtilisable):
         # Cliquer sous la loupe tombe juste.
         self.choisit("zoom", 2, "zoom=2")
 
+    def sans_souris(self):
+        """BOUCHAUD_POINTEUR_CLAVIER_V1 : la souris ne sert plus ; des fleches menent a
+        l'interrupteur du contraste, Entree le bascule."""
+        _, _, x, y, l, h = self.zone("contraste")
+        self.mon.va(self.ox + x + l // 2 - 40, self.oy + y + h // 2 + 40)
+        time.sleep(0.5)
+        depuis = self.taille()
+        self.mon.cmd("sendkey ret")
+        time.sleep(0.6)
+        self.exige("BOUCHAUD_PERSONNALISATION" not in self.texte()[depuis:], "Entree seule ne clique pas")
+        for touche in ("right", "up"):
+            for _ in range(10):
+                self.mon.cmd(f"sendkey ctrl-alt-{touche} 60")
+                time.sleep(0.25)
+        for demande in ("contraste=0", "contraste=1"):
+            depuis = self.taille()
+            self.mon.cmd("sendkey ctrl-alt-ret")
+            self.accepte(demande, depuis)
+            time.sleep(0.4)
+
     def joue(self):
         if not self.ouverte():
             return
@@ -179,6 +199,7 @@ class Banc(BancUtilisable):
         self.choisit("contraste", None, "contraste=1")
         time.sleep(0.8)
         self.capture("08b-contraste")
+        self.sans_souris()
         self.loupe()
         self.page(5)
         self.choisit("barre", 11, "barre=6,0,1,9,4,3,7,16,8,11")

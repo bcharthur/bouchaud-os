@@ -41,6 +41,7 @@ pub mod demarrage_navigateur;
 pub mod services;
 #[cfg(volume_rr_rust)]
 pub(crate) mod connexion;
+pub mod pointeur_clavier;
 pub mod power_screen;
 pub mod accueil;
 pub mod verrou;

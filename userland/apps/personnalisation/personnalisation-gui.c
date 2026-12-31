@@ -263,6 +263,12 @@ static void page_accessibilite(int y)
     libelle(y, "Contraste renforcé", "Textes et traits plus nets, panneaux opaques"); bascule(y, "contraste"); trait(y += 54);
     libelle(y, "Animations", 0); segments(y, "animations", mode, 3);
     cg_texte(&cg_p12, x + 2, y + 66, "Au clavier, partout : Ctrl+Alt et + agrandit, Ctrl+Alt et - réduit, Ctrl+Alt et 0 revient à la taille normale.", AT_DOUCE, 0, droite + 16);
+    titre(y += 108, "Sans souris");
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 162);
+    y += 25;
+    libelle(y, "Déplacer le pointeur", "Ctrl+Alt et les flèches ; tenues, il va plus vite"); trait(y += 54);
+    libelle(y, "Cliquer", "Ctrl+Alt et Entrée ; avec Maj, le bouton droit ; Entrée tenue, glisser"); trait(y += 54);
+    libelle(y, "Faire défiler", "Ctrl+Alt et Page haut ou Page bas");
 }
 
 /* La place de l'application dans la barre, ou -1 ; `*n` : combien y sont. */
