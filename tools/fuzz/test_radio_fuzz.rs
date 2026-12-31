@@ -32,6 +32,8 @@ mod fw;
 mod cmd;
 #[path = "../../src/drivers/network/iwx/proto.rs"]
 mod proto;
+#[path = "../../src/drivers/network/iwx/carte.rs"]
+mod carte;
 #[path = "../../src/drivers/network/iwx/scan.rs"]
 mod scan;
 #[path = "../../src/drivers/network/iwx/assoc.rs"]
@@ -166,13 +168,15 @@ fn une_enceinte_hostile_ne_bloque_ni_ne_remplit_la_machine() {
             }
             let honnete = genereuse || a.oui(3);
             if a.oui(3) {
-                let mut m = match a.sous(9) {
+                let mut m = match a.sous(10) {
                     0 | 1 => evt(0x03, [&[0, 0x2A, 0][..], &FIL, &[1, 0]].concat()),
                     2 => evt(0x06, vec![if honnete { 0 } else { a.octet() }, 0x2A, 0]),
                     3 => evt(0x08, vec![0, 0x2A, 0, 1]),
                     4 => evt(0x13, vec![1, 0x2A, 0, a.octet(), a.octet()]),
                     5 => evt(0x17, FIL.to_vec()),
                     6 => evt(0x18, [&FIL[..], &a.octets(17)].concat()),
+                    // Le controleur, lui, est honnete ou ment sur la taille de la cle.
+                    8 => evt(0x0E, vec![1, 0x08, 0x14, 0, 0x2A, 0, if honnete { 16 } else { a.octet() }]),
                     7 => evt(0x33, [&FIL[..], &a.octets(4)].concat()),
                     _ => { let n = a.octet(); let c = a.au_plus(40); evt(n, c) }
                 };

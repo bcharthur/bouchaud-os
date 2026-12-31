@@ -23,6 +23,8 @@ pub mod fw;
 pub mod cmd;
 #[path = "../../../../src/drivers/network/iwx/proto.rs"]
 pub mod proto;
+#[path = "../../../../src/drivers/network/iwx/carte.rs"]
+pub mod carte;
 #[path = "../../../../src/drivers/network/iwx/scan.rs"]
 pub mod scan;
 #[path = "../../../../src/drivers/network/iwx/assoc.rs"]
