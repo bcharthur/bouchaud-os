@@ -9,6 +9,8 @@ minutes, les compteurs cumules du rendu une fois par heure (rien ne leur echappe
 entre deux journaux). Les criteres sont dans `juge`, fixes avant l'essai.
 """
 import argparse
+import fcntl
+import math
 import json
 import re
 import statistics
@@ -125,13 +127,37 @@ def main() -> int:
     p.add_argument("--heures", type=float, default=24.0)
     p.add_argument("--programme", action="append", default=[], help="morceau du chemin d'un programme qui doit rester vivant")
     p.add_argument("--sortie", type=Path, required=True)
+    p.add_argument("--reprendre", action="store_true", help="reprendre le dernier point atomique du meme essai")
     a = p.parse_args()
-    (a.sortie / "serie").mkdir(parents=True)
+    if not math.isfinite(a.heures) or a.heures <= 0:
+        p.error("duree invalide")
+    a.sortie.mkdir(parents=True, exist_ok=True)
+    with (a.sortie / "endurance.lock").open("a") as verrou:
+        fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return mesure(a)
+
+
+def mesure(a) -> int:
+    point = a.sortie / "etat.json"
+    contrat = {"heures": a.heures, "programmes": a.programme}
+    if not a.reprendre:
+        (a.sortie / "serie").mkdir()
     duree = a.heures * 3600
     releves, journaux, rendus, debut, prochain, perdu = [], [], [], time.time(), 0.0, 0
     build = None
+    if a.reprendre:
+        etat = json.loads(point.read_text())
+        if etat["contrat"] != contrat:
+            raise ValueError("duree ou programmes modifies")
+        if etat["termine"]:
+            print("ENDURANCE", json.dumps(etat["verdict"]), flush=True)
+            return 0 if etat["verdict"]["verdict"] == "PASS" else 1
+        releves, journaux, rendus = etat["releves"], etat["journaux"], etat["rendus"]
+        debut, prochain, perdu, build = (etat[k] for k in ("debut", "prochain", "perdu", "build"))
+        if time.time() < releves[-1]["t"]:
+            raise ValueError("horloge revenue en arriere")
     # Un releve de plus que la duree : la couverture se mesure entre releves.
-    while time.time() - debut < duree + 120:
+    while True:
         t = time.time()
         vu = bplab.interroge("update-status", "status")
         r = {"t": t, "update": vu.get("update-status"), "status": vu.get("status")}
@@ -152,11 +178,30 @@ def main() -> int:
                 with (a.sortie / "rendus.jsonl").open("a") as f:
                     f.write(json.dumps({"t": t, **gfx}) + "\n")
         v = juge(releves, journaux, rendus, a.programme, duree)
-        bplab.ecrit_json(a.sortie / "rapport.json", {"build": build, "niveau": "PHYSICAL", "programmes": a.programme, **v})
+
         # Une machine muette depuis une heure ne reviendra pas seule.
         perdu = 0 if vu else perdu + 1
         demarrages = {x["update"].get("boot_id") for x in releves if x.get("update")}
-        if perdu >= 60 or len(demarrages) > 1:
+        versions = {x["update"].get("build_commit") for x in releves if x.get("update")}
+        motifs = []
+        if len(versions) > 1 or (versions and not all(versions)):
+            motifs.append("version_absente_ou_modifiee")
+        if len(demarrages) > 1:
+            motifs.append("redemarrage")
+        if perdu >= 60:
+            motifs.append("machine_muette")
+        if len(releves) > 1 and t - releves[-2]["t"] > TROU_MAX_S:
+            motifs.append("interruption")
+        termine = bool(motifs) or t - debut >= duree + 60
+        if termine and (motifs or v["verdict"] == "INCOMPLET"):
+            v["verdict"] = "FAIL"
+            v["echecs"].extend(motifs or ["couverture_insuffisante"])
+        bplab.ecrit_json(point, dict(contrat=contrat, termine=termine, verdict=v, debut=debut,
+                                    prochain=prochain, perdu=perdu, build=build, releves=releves,
+                                    journaux=journaux, rendus=rendus))
+        bplab.ecrit_json(a.sortie / "rapport.json", {"build": build, "niveau": "PHYSICAL",
+                         "programmes": a.programme, "termine": termine, **v})
+        if termine:
             break
         time.sleep(max(0.0, 60 - (time.time() - t)))
     print("ENDURANCE", json.dumps(v, ensure_ascii=False), flush=True)
