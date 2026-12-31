@@ -3,7 +3,7 @@
 
 Releve sur le Trigkey (YouTube, 1080p60 en accelere, 2026-12-31) : Compositor
 a deux coeurs, fil de la page occupe a 85 %, son en avance sur l'image au
-depart, clics en attente. Neuf causes, neuf corrections :
+depart, clics en attente. Dix causes, dix corrections :
 
 1. Plus d'images que l'oeil n'en suit (110 par seconde) etaient toutes peintes.
    Au-dela de 77 par seconde sur un ecran rapide, une image sur deux battements.
@@ -27,6 +27,8 @@ depart, clics en attente. Neuf causes, neuf corrections :
 9. Un film dont la premiere image est a 33 ms (H.264 a images B) restait noir ou
    ne partait pas, selon un arrondi. Au debut, une seconde d'ecart est admise,
    comme dans Chrome.
+10. `getVideoPlaybackQuality()` manquait : un site ne pouvait pas savoir que des
+   images se perdent, ni baisser la qualite de lui-meme.
 
 S'applique apres prepare-fluidite.py, prepare-mse-retrait.py et
 prepare-video-rapide.py.
@@ -311,6 +313,100 @@ bool MediaSource::is_type_supported(Utf16View type)
     }
 """)],
 
+    # 10. Les images montrees et perdues, par la page partagee avec le Compositor.
+    "Libraries/LibMedia/VideoPresentation/PresentedFramePage.h": [(
+        "#include <AK/Error.h>\n", "#include <AK/Atomic.h>\n#include <AK/Error.h>\n"), (
+        "class PresentedFramePage {\npublic:\n",
+        """// BOUCHAUD_VIDEO_TENUE_V1 : l'image montree, et le compte de celles d'avant.
+struct PresentedFrameContents {
+    SeqLock<VideoFrameHandle> handle;
+    Atomic<u32> presented { 0 };
+    Atomic<u32> dropped { 0 };
+};
+
+class PresentedFramePage {
+public:
+"""), (
+        "create_with_size(sizeof(SeqLock<VideoFrameHandle>)));\n        auto* seqlock = new (buffer.data<void>()) SeqLock<VideoFrameHandle>;\n        return PresentedFramePage { move(buffer), seqlock };",
+        "create_with_size(sizeof(PresentedFrameContents)));\n        auto* contents = new (buffer.data<void>()) PresentedFrameContents;\n        return PresentedFramePage { move(buffer), contents };"), (
+        "buffer.size() < sizeof(SeqLock<VideoFrameHandle>))", "buffer.size() < sizeof(PresentedFrameContents))"), (
+        "        auto* seqlock = reinterpret_cast<SeqLock<VideoFrameHandle>*>(buffer.data<void>());\n        return PresentedFramePage { move(buffer), seqlock };",
+        "        auto* contents = reinterpret_cast<PresentedFrameContents*>(buffer.data<void>());\n        return PresentedFramePage { move(buffer), contents };"), (
+        "    void store(VideoFrameHandle handle) { m_seqlock->store(handle); }\n",
+        "    void store(VideoFrameHandle handle) { m_contents->handle.store(handle); }\n"
+        "    void count_presented() { m_contents->presented.fetch_add(1, AK::MemoryOrder::memory_order_relaxed); }\n"
+        "    void count_dropped() { m_contents->dropped.fetch_add(1, AK::MemoryOrder::memory_order_relaxed); }\n"), (
+        "    Optional<VideoFrameHandle> read() const { return m_seqlock->read(); }\n",
+        "    Optional<VideoFrameHandle> read() const { return m_contents->handle.read(); }\n"
+        "    u32 presented() const { return m_contents->presented.load(AK::MemoryOrder::memory_order_relaxed); }\n"
+        "    u32 dropped() const { return m_contents->dropped.load(AK::MemoryOrder::memory_order_relaxed); }\n"), (
+        "    PresentedFramePage(Core::AnonymousBuffer buffer, SeqLock<VideoFrameHandle>* seqlock)\n        : m_buffer(move(buffer))\n        , m_seqlock(seqlock)\n",
+        "    PresentedFramePage(Core::AnonymousBuffer buffer, PresentedFrameContents* contents)\n        : m_buffer(move(buffer))\n        , m_contents(contents)\n"), (
+        "    SeqLock<VideoFrameHandle>* m_seqlock { nullptr };\n", "    PresentedFrameContents* m_contents { nullptr };\n")],
+    "Libraries/LibMedia/Sinks/VideoSink.h": [(
+        "    virtual RefPtr<VideoFrame> current_frame() const = 0;\n",
+        """    virtual RefPtr<VideoFrame> current_frame() const = 0;
+    // BOUCHAUD_VIDEO_TENUE_V1 : images montrees, images arrivees trop tard.
+    struct FrameCounts {
+        u32 presented { 0 };
+        u32 dropped { 0 };
+    };
+    virtual FrameCounts frame_counts() const { return {}; }
+""")],
+    "Libraries/LibMedia/Sinks/RemoteVideoSink.h": [(
+        "    virtual RefPtr<VideoFrame> current_frame() const override;\n",
+        "    virtual RefPtr<VideoFrame> current_frame() const override;\n    virtual FrameCounts frame_counts() const override; // BOUCHAUD_VIDEO_TENUE_V1\n")],
+    "Libraries/LibMedia/Sinks/RemoteVideoSink.cpp": [(
+        "RefPtr<VideoFrame> RemoteVideoSink::current_frame() const { return m_thread_data->current_frame(); }\n",
+        "RefPtr<VideoFrame> RemoteVideoSink::current_frame() const { return m_thread_data->current_frame(); }\n"
+        "// BOUCHAUD_VIDEO_TENUE_V1\n"
+        "VideoSink::FrameCounts RemoteVideoSink::frame_counts() const { return { presented_frame_page().presented(), presented_frame_page().dropped() }; }\n")],
+    "Libraries/LibWeb/HTML/HTMLMediaElement.h": [(
+        "    RefPtr<Media::VideoFrame> current_presented_frame() const;\n",
+        "    RefPtr<Media::VideoFrame> current_presented_frame() const;\n    Media::VideoSink::FrameCounts video_frame_counts() const; // BOUCHAUD_VIDEO_TENUE_V1\n"), (
+        "#include <LibMedia/Forward.h>\n", "#include <LibMedia/Forward.h>\n#include <LibMedia/Sinks/VideoSink.h>\n")],
+    "Libraries/LibWeb/HTML/HTMLMediaElement.cpp": [(
+        "RefPtr<Media::VideoFrame> HTMLMediaElement::current_presented_frame() const\n{\n",
+        """// BOUCHAUD_VIDEO_TENUE_V1
+Media::VideoSink::FrameCounts HTMLMediaElement::video_frame_counts() const
+{
+    auto handle = video_sink_handle();
+    if (!m_playback_manager || !handle.has_value())
+        return {};
+    return Media::PlaybackManager::frame_counts(*handle);
+}
+
+RefPtr<Media::VideoFrame> HTMLMediaElement::current_presented_frame() const
+{
+""")],
+    "Libraries/LibWeb/HTML/HTMLVideoElement.idl": [(
+        "    [CEReactions, Reflect=playsinline] attribute boolean playsInline;\n",
+        """    [CEReactions, Reflect=playsinline] attribute boolean playsInline;
+
+    // BOUCHAUD_VIDEO_TENUE_V1 : https://w3c.github.io/media-playback-quality/
+    object getVideoPlaybackQuality();
+""")],
+    "Libraries/LibWeb/HTML/HTMLVideoElement.h": [(
+        "    u32 video_height() const;\n",
+        "    u32 video_height() const;\n    GC::Ref<JS::Object> get_video_playback_quality(JS::Object& global) const; // BOUCHAUD_VIDEO_TENUE_V1\n")],
+    "Libraries/LibWeb/HTML/HTMLVideoElement.cpp": [(
+        "HTMLVideoElement::~HTMLVideoElement() = default;\n",
+        """HTMLVideoElement::~HTMLVideoElement() = default;
+
+// BOUCHAUD_VIDEO_TENUE_V1 : https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality
+GC::Ref<JS::Object> HTMLVideoElement::get_video_playback_quality(JS::Object& global) const
+{
+    auto& realm = global.shape().realm();
+    auto const comptes = video_frame_counts();
+    auto object = JS::Object::create(realm, realm.intrinsics().object_prototype());
+    MUST(object->create_data_property("creationTime"_utf16_fly_string, JS::Value(HighResolutionTime::current_high_resolution_time(global))));
+    MUST(object->create_data_property("totalVideoFrames"_utf16_fly_string, JS::Value(comptes.presented + comptes.dropped)));
+    MUST(object->create_data_property("droppedVideoFrames"_utf16_fly_string, JS::Value(comptes.dropped)));
+    MUST(object->create_data_property("corruptedVideoFrames"_utf16_fly_string, JS::Value(0)));
+    return object;
+}
+""")],
+
     # 3. IntersectionObserver.
     "Libraries/LibWeb/DOM/Document.h": [(
         "    GC::WeakHashSet<IntersectionObserver::IntersectionObserver> m_intersection_observers;\n",
@@ -380,8 +476,22 @@ bool MediaSource::is_type_supported(Utf16View type)
     "Libraries/LibMedia/PlaybackManager.h": [(
         "    PipelineStatus combined_pipeline_status() const;\n",
         "    PipelineStatus combined_pipeline_status() const;\n"
-        "    bool a_de_l_avance() const; // BOUCHAUD_VIDEO_TENUE_V1\n")],
+        "    bool a_de_l_avance() const; // BOUCHAUD_VIDEO_TENUE_V1\n"), (
+        "    static RefPtr<VideoFrame> current_presented_frame(VideoSinkHandle);\n",
+        "    static RefPtr<VideoFrame> current_presented_frame(VideoSinkHandle);\n    static VideoSink::FrameCounts frame_counts(VideoSinkHandle);\n")],
     "Libraries/LibMedia/PlaybackManager.cpp": [(
+        "void PlaybackManager::release_video_edge(VideoSinkHandle handle)\n",
+        """VideoSink::FrameCounts PlaybackManager::frame_counts(VideoSinkHandle handle)
+{
+    auto* manager = video_sink_registrations().get(handle).value_or(nullptr);
+    if (!manager)
+        return {};
+    auto& track_data = manager->get_video_data_for_handle(handle);
+    return track_data.video_sink ? track_data.video_sink->frame_counts() : VideoSink::FrameCounts {};
+}
+
+void PlaybackManager::release_video_edge(VideoSinkHandle handle)
+"""), (
         "TimeRanges PlaybackManager::buffered_time_ranges() const\n{\n",
         """// BOUCHAUD_VIDEO_TENUE_V1 : une seconde de donnees devant la lecture, ou la fin.
 bool PlaybackManager::a_de_l_avance() const
@@ -475,6 +585,12 @@ void BufferingStateHandler::on_pipeline_status_changed(PipelineStatus status)
     Optional<MonotonicTime> m_dernier_retard;
 """)],
     "Libraries/LibMedia/Sinks/DisplayingVideoSink.cpp": [(
+        "                    m_next_frame = move(next.frame);\n                    m_input->consume();\n",
+        "                    m_next_frame = move(next.frame);\n                    m_input->consume();\n"
+        "                    if (m_presented_frame_page.has_value())\n                        m_presented_frame_page->count_dropped();\n"), (
+        "        m_current_frame = m_next_frame.release_nonnull();\n",
+        "        m_current_frame = m_next_frame.release_nonnull();\n"
+        "        if (m_presented_frame_page.has_value())\n            m_presented_frame_page->count_presented();\n"), (
         "    if (last_status == PipelineStatus::Suspended) {\n        m_next_frame = nullptr;\n        m_seek_status = SeekStatus::InProgress;\n",
         """    // BOUCHAUD_VIDEO_TENUE_V1 : le decodeur ne suit plus. Se declarer bloque arrete
     // l'horloge, donc le son, jusqu'a ce que l'image l'ait rattrape.
