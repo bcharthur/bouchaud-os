@@ -149,12 +149,12 @@ for jeton, pourquoi in (
 # La palette doit rester celle du noyau : un ecart de teinte au passage de
 # relais se verrait comme un clignotement au milieu de l'amorcage.
 faute = (ROOT / "src/platform/pc/ecran_faute.rs").read_text(encoding="utf-8")
-if "0D1117" not in faute.replace("_", ""):
-    erreurs.append("ecran_faute.rs: la teinte de fond a change")
+decor = (ROOT / "src/platform/pc/decor.rs").read_text(encoding="utf-8")
+if "0D1117" not in decor.replace("_", "") or "FOND_DEMARRAGE" not in faute:
+    erreurs.append("decor.rs: la teinte de fond a change")
 # L'arrivee et le depart du bureau reprennent le decor du demarrage, pas une
 # copie : memes fonctions pour le degrade, la marque et la jauge.
 accueil = (ROOT / "src/gui/accueil.rs").read_text(encoding="utf-8")
-decor = (ROOT / "src/platform/pc/decor.rs").read_text(encoding="utf-8")
 for commun in ("fond_a", "place_marque", "place_jauge"):
     if f"pub fn {commun}(" not in decor or commun not in faute or accueil.count(commun) < 2:
         erreurs.append(f"accueil.rs: {commun} n'est plus partage avec l'ecran de demarrage")
