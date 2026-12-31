@@ -35,7 +35,9 @@ impl Registres for Controleur {
 
 /// Une fois au plus : une machine n'a qu'un pave.
 pub fn demarre(p: Prise) {
-    if PRISE.lock().replace(p).is_none() && !task::spawn_noyau_volume(fil, "pave-tactile") {
+    // Le verrou est rendu avant de creer le fil.
+    let premier = PRISE.lock().replace(p).is_none();
+    if premier && !task::spawn_noyau_volume(fil, "pave-tactile") {
         crate::serial_println!("BOUCHAUD_PAVE etat=sans-fil");
     }
 }
