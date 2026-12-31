@@ -182,27 +182,37 @@ pub enum Erreur {
     Refus(u16, u8),
 }
 
+/// Lit les evenements jusqu'a `silences` attentes vides. Un evenement n'use pas
+/// l'attente : la ou beaucoup d'appareils s'annoncent, la reponse attendue passe
+/// apres des centaines d'annonces. `RECUS_MAX` borne un controleur qui n'arrete plus.
+pub fn lit_jusqu_au_silence<T: Transport + ?Sized, R>(t: &mut T, silences: u32, mut vu: impl FnMut(&[u8]) -> Option<R>) -> Option<R> {
+    const RECUS_MAX: u32 = 20_000;
+    let (mut vides, mut recus) = (0, 0);
+    while vides < silences && recus < RECUS_MAX {
+        let Some(brut) = t.lit_evenement() else { vides += 1; continue };
+        recus += 1;
+        if let Some(r) = vu(&brut) { return Some(r); }
+    }
+    None
+}
+
 /// Envoie `opcode` et attend son Command Complete ; rend les parametres de retour.
 pub fn execute<T: Transport>(t: &mut T, opcode: u16, params: &[u8], tentatives: u32) -> Result<Vec<u8>, Erreur> {
     if !t.envoie_commande(&commande(opcode, params)) {
         return Err(Erreur::Transport);
     }
-    for _ in 0..tentatives {
-        let Some(brut) = t.lit_evenement() else { continue };
-        let Some(evts) = decode(&brut) else { continue };
-        for e in evts {
-            match e {
-                Evenement::CommandComplete { opcode: o, statut, retour } if o == opcode => {
-                    return if statut == 0 { Ok(retour) } else { Err(Erreur::Refus(opcode, statut)) };
-                }
-                Evenement::CommandStatus { opcode: o, statut } if o == opcode && statut != 0 => {
-                    return Err(Erreur::Refus(opcode, statut));
-                }
-                _ => {}
+    lit_jusqu_au_silence(t, tentatives, |brut| {
+        decode(brut)?.into_iter().find_map(|e| match e {
+            Evenement::CommandComplete { opcode: o, statut, retour } if o == opcode => {
+                Some(if statut == 0 { Ok(retour) } else { Err(Erreur::Refus(opcode, statut)) })
             }
-        }
-    }
-    Err(Erreur::Delai(opcode))
+            Evenement::CommandStatus { opcode: o, statut } if o == opcode && statut != 0 => {
+                Some(Err(Erreur::Refus(opcode, statut)))
+            }
+            _ => None,
+        })
+    })
+    .unwrap_or(Err(Erreur::Delai(opcode)))
 }
 
 /// Amorce : reset, masque d'evenements, version locale, adresse.
@@ -230,10 +240,8 @@ pub fn scanne<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<Vu>, Erreu
     execute(t, OP_LE_PARAMS_SCAN, &[0x01, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00], tentatives)?;
     execute(t, OP_LE_ACTIVE_SCAN, &[0x01, 0x00], tentatives)?;
     let mut vus: Vec<Vu> = Vec::new();
-    for _ in 0..tentatives {
-        let Some(brut) = t.lit_evenement() else { continue };
-        let Some(evts) = decode(&brut) else { continue };
-        for e in evts {
+    lit_jusqu_au_silence(t, tentatives, |brut| {
+        for e in decode(brut)? {
             if let Evenement::Annonce { adresse, type_adresse, rssi, donnees } = e {
                 let nom = nom_annonce(&donnees);
                 match vus.iter_mut().find(|v| v.adresse == adresse) {
@@ -245,7 +253,8 @@ pub fn scanne<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<Vu>, Erreu
                 }
             }
         }
-    }
+        None::<()>
+    });
     execute(t, OP_LE_ACTIVE_SCAN, &[0x00, 0x00], tentatives)?;
     Ok(vus)
 }
