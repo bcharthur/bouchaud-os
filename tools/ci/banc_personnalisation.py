@@ -136,6 +136,11 @@ class Banc(BancUtilisable):
         self.exige(nets > 8 and egaux >= len(points) * 0.99, f"l'ecran est agrandi autour du pointeur ({egaux}/{len(points)}, {nets} couleurs)")
         # Cliquer sous la loupe tombe juste.
         self.choisit("zoom", 2, "zoom=2")
+        depuis = self.taille()
+        self.mon.cmd("sendkey ctrl-alt-0")  # « à », sans Maj, sur un clavier francais
+        self.accepte("zoom=0", depuis)
+        time.sleep(0.6)
+        self.choisit("zoom", 2, "zoom=2")
 
     def sans_souris(self):
         """BOUCHAUD_POINTEUR_CLAVIER_V1 : la souris ne sert plus ; des fleches menent a

@@ -1392,6 +1392,8 @@ fn boucle() {
                     Key::Char(b'+' | b'=') => Some(zoom.saturating_add(1).min(5)),
                     Key::Char(b'-' | b'6') => Some(zoom.saturating_sub(1)),
                     Key::Char(b'0') => Some(0),
+                    // La touche 0 d'un clavier francais, sans Maj.
+                    _ if evenement.unicode == 'à' as u32 => Some(0),
                     _ => None,
                 };
                 if let Some(neuf) = neuf {
