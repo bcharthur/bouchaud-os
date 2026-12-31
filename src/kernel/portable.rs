@@ -284,6 +284,7 @@ fn duree(minutes: Option<u32>) -> String {
 }
 
 fn fil() -> ! {
+    crate::kernel::task::si_panique(fil);
     let mut p = ouvre();
     acpi_s5::ecoute_bouton();
     let mut relire = 0;

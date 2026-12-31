@@ -69,6 +69,7 @@ fn injecte(source: usize, g: Geste) {
 fn prise() -> Option<Prise> { *PRISE.lock() }
 
 fn fil() -> ! {
+    crate::kernel::task::si_panique(fil);
     let Some(p) = prise() else { task::exit_current(0) };
     let mut essai = 0;
     let (mut a, mut pave) = loop {

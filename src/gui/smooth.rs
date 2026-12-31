@@ -51,7 +51,7 @@ static DISPOSITION: SpinLock<Option<Disposition>> = SpinLock::new(None);
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
 
 /// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau est tombe en la tenant.
-pub fn image_tenue() -> bool { IMAGE.est_tenu() }
+pub fn image_a_moi() -> bool { IMAGE.est_a_moi() }
 /// # Safety
 /// Voir `SleepMutex::rend_abandonne`.
 pub unsafe fn rend_image() { IMAGE.rend_abandonne() }

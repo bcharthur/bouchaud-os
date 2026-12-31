@@ -2,12 +2,15 @@
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::WaitQueue;
+use crate::kernel::task::{self, Dette};
 
 pub struct SleepMutex<T: ?Sized> {
     locked: AtomicBool,
+    /// BOUCHAUD_NOYAU_RELEVE_V1 : le fil qui le tient (0 : aucun).
+    porteur: AtomicUsize,
     waiters: WaitQueue,
     value: UnsafeCell<T>,
 }
@@ -19,6 +22,7 @@ impl<T> SleepMutex<T> {
     pub const fn new(value: T) -> Self {
         Self {
             locked: AtomicBool::new(false),
+            porteur: AtomicUsize::new(0),
             waiters: WaitQueue::new(),
             value: UnsafeCell::new(value),
         }
@@ -37,7 +41,7 @@ impl<T: ?Sized> SleepMutex<T> {
                 .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
                 .is_ok()
             {
-                return SleepMutexGuard { mutex: self, bureau: crate::kernel::task::note_mutex_du_bureau() };
+                return self.garde();
             }
             let ticket = self.waiters.ticket();
             if self.locked.load(Ordering::Acquire) {
@@ -50,24 +54,39 @@ impl<T: ?Sized> SleepMutex<T> {
         self.locked
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()
-            .map(|_| SleepMutexGuard { mutex: self, bureau: crate::kernel::task::note_mutex_du_bureau() })
+            .map(|_| self.garde())
     }
 
-    pub fn est_tenu(&self) -> bool { self.locked.load(Ordering::Acquire) }
+    fn garde(&self) -> SleepMutexGuard<'_, T> {
+        let dette = Dette::prend();
+        self.porteur.store(dette.porteur(), Ordering::Relaxed);
+        SleepMutexGuard { mutex: self, _dette: dette }
+    }
 
-    /// Rend ce verrou a la place de son porteur (BOUCHAUD_BUREAU_RELEVE_V1).
+    /// Le fil appelant le tient-il ?
+    pub fn est_a_moi(&self) -> bool {
+        let moi = task::moi();
+        moi != 0 && self.porteur.load(Ordering::Relaxed) == moi
+    }
+
+    /// S'il est au fil appelant, rend ce verrou a la place de son garde.
     ///
     /// # Safety
-    /// Le porteur est l'appelant, son garde a ete abandonne et ne servira plus.
+    /// Ce garde a ete abandonne et ne servira plus.
     pub unsafe fn rend_abandonne(&self) {
-        if self.locked.swap(false, Ordering::Release) { self.waiters.wake_one(); }
+        if self.est_a_moi() { self.libere(); }
+    }
+
+    fn libere(&self) {
+        self.porteur.store(0, Ordering::Relaxed);
+        self.locked.store(false, Ordering::Release);
+        self.waiters.wake_one();
     }
 }
 
 pub struct SleepMutexGuard<'a, T: ?Sized> {
     mutex: &'a SleepMutex<T>,
-    /// Pris par le fil du bureau : compte pour sa releve.
-    bureau: bool,
+    _dette: Dette,
 }
 
 impl<T: ?Sized> Deref for SleepMutexGuard<'_, T> {
@@ -85,8 +104,6 @@ impl<T: ?Sized> DerefMut for SleepMutexGuard<'_, T> {
 
 impl<T: ?Sized> Drop for SleepMutexGuard<'_, T> {
     fn drop(&mut self) {
-        if self.bureau { crate::kernel::task::rend_mutex_du_bureau(); }
-        self.mutex.locked.store(false, Ordering::Release);
-        self.mutex.waiters.wake_one();
+        self.mutex.libere();
     }
 }

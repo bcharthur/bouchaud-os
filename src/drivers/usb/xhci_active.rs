@@ -511,6 +511,31 @@ fn nombre_controleurs() -> usize {
 struct JetonCtl {
     garde: crate::drivers::cellule_controleur::Garde<'static, Controller>,
     ic: usize,
+    _dette: crate::kernel::task::Dette,
+}
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : le fil qui tient chaque controleur (0 : aucun).
+static PORTEURS: [AtomicUsize; MAX_CONTROLEURS] = [const { AtomicUsize::new(0) }; MAX_CONTROLEURS];
+
+fn jeton(garde: crate::drivers::cellule_controleur::Garde<'static, Controller>, ic: usize) -> JetonCtl {
+    let dette = crate::kernel::task::Dette::prend();
+    PORTEURS[ic].store(dette.porteur(), Ordering::Relaxed);
+    JetonCtl { garde, ic, _dette: dette }
+}
+
+fn les_miens() -> impl Iterator<Item = usize> {
+    let moi = crate::kernel::task::moi();
+    (0..MAX_CONTROLEURS).filter(move |&ic| moi != 0 && PORTEURS[ic].load(Ordering::Relaxed) == moi)
+}
+pub fn controleurs_a_moi() -> u32 { les_miens().count() as u32 }
+/// # Safety
+/// Les jetons du fil appelant ont ete abandonnes et ne serviront plus.
+pub unsafe fn rend_controleurs() {
+    for ic in les_miens() {
+        PORTEURS[ic].store(0, Ordering::Relaxed);
+        VERROUS[ic].note_liberation(crate::kernel::timer::monotonic_ns());
+        if let Some(c) = runtime().and_then(|r| r.controllers.get(ic)) { c.rend_abandonnee(); }
+    }
 }
 
 impl core::ops::Deref for JetonCtl {
@@ -524,6 +549,7 @@ impl core::ops::DerefMut for JetonCtl {
 
 impl Drop for JetonCtl {
     fn drop(&mut self) {
+        PORTEURS[self.ic].store(0, Ordering::Relaxed);
         VERROUS[self.ic].note_liberation(crate::kernel::timer::monotonic_ns());
     }
 }
@@ -557,7 +583,7 @@ fn prends_controleur(qui: Proprietaire, ic: usize) -> Option<JetonCtl> {
     if qui == Proprietaire::Hid {
         TOURNIQUET.libere();
     }
-    Some(JetonCtl { garde, ic })
+    Some(jeton(garde, ic))
 }
 
 /// Attend le controleur `ic`, au plus `budget_ns`, SANS rien tenir d'autre :
@@ -581,7 +607,7 @@ fn attends_controleur(qui: Proprietaire, ic: usize, budget_ns: u64) -> Option<Je
                 if qui == Proprietaire::Hid {
                     TOURNIQUET.libere();
                 }
-                return Some(JetonCtl { garde, ic });
+                return Some(jeton(garde, ic));
             }
         }
         if premier {
@@ -7061,6 +7087,7 @@ pub fn fil_hid_tours() -> u64 {
 }
 
 fn fil_hid() -> ! {
+    crate::kernel::task::si_panique(fil_hid);
     // T0 DU PREMIER TOUR : l'echeance qu'on n'a pas encore armee.
     //
     // Le premier tour n'a pas dormi, donc il n'a aucun retard a expliquer.
@@ -7205,6 +7232,7 @@ enum TourRepli {
 /// pas un compromis : c'est le meme travail, sorti du chemin ou il coutait
 /// cher.
 fn fil_repli_ep0() -> ! {
+    crate::kernel::task::si_panique(fil_repli_ep0);
     loop {
         REPLI_TOURS.fetch_add(1, Ordering::Relaxed);
         // RIEN A SERVIR N'EST PAS UNE RAISON DE RECOMMENCER TOUT DE SUITE.
@@ -7340,6 +7368,7 @@ consequence=clavier-muet-sans-transport"
 /// compositeur ne doit pas payer le formatage de quatre echantillons toutes
 /// les 250 ms, si peu qu'il coute.
 fn fil_blackbox() -> ! {
+    crate::kernel::task::si_panique(fil_blackbox);
     loop {
         // LA CADENCE NE VARIE PLUS, PARCE QUE RIEN NE PEUT PLUS LA FAIRE
         // RENONCER.
@@ -7522,6 +7551,7 @@ fn poll_interne(mesure: Option<u64>) {
                     }
                     continue;
                 };
+                crate::kernel::releve::essai("usb-hid");
                 if _corps.is_none() {
                     EQUITE_HID.succes();
                     let t2 = crate::kernel::timer::monotonic_ns();

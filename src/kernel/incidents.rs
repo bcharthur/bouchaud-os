@@ -61,6 +61,18 @@ pub fn bureau(trace: &str, ouvert_ms: u64, gardees: bool) {
     if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
 }
 
+/// BOUCHAUD_NOYAU_RELEVE_V1 : un service du noyau est tombe, et repart.
+pub fn service(nom: &str, trace: &str, repart: bool) {
+    let cause = String::from("il est tombé sur un cas qu'il ne savait pas traiter");
+    crate::kernel::historique::note(&alloc::format!("{nom} : une erreur du système, rattrapée"), &majuscule(&cause), "incident", "");
+    charge();
+    REGISTRE.lock().ajoute(Incident { quand_s: maintenant_s(), application: nom.into(), cause, duree_s: 0, trace: trace.into() });
+    pose(Icone::Alerte, &alloc::format!("{nom} : une erreur du système"),
+        if repart { "Il s'est relancé. Vos applications sont restées ouvertes." } else { "L'erreur revient : redémarrez quand vous pourrez." }, Cible::Aucune);
+    A_ENREGISTRER.store(true, Release);
+    if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+}
+
 fn majuscule(t: &str) -> String {
     let mut c = t.chars();
     c.next().map_or(String::new(), |p| p.to_uppercase().chain(c).collect())

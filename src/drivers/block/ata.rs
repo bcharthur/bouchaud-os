@@ -132,7 +132,7 @@ const ATTENTE_LONGUE_NS: u64 = 100_000_000;
 static ATTENTES_LONGUES: AtomicU64 = AtomicU64::new(0);
 
 /// Le controleur est a nous tant que cette garde vit.
-struct GardeControleur;
+struct GardeControleur(#[allow(dead_code)] crate::kernel::task::Dette);
 
 impl Drop for GardeControleur {
     fn drop(&mut self) {
@@ -219,7 +219,7 @@ fn lock_controller_mesure() -> (GardeControleur, u64) {
     CONTROLLER_ACQUIRES.fetch_add(1, Ordering::Relaxed);
     CONTROLLER_WAIT_NS.fetch_add(waited, Ordering::Relaxed);
     CONTROLLER_MAX_WAIT_NS.fetch_max(waited, Ordering::Relaxed);
-    (GardeControleur, waited)
+    (GardeControleur(crate::kernel::task::Dette::prend()), waited)
 }
 
 /// Etat instantane du verrou du controleur, pour l'echantillonneur :

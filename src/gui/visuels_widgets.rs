@@ -45,8 +45,8 @@ const fn dispose(gardees: [bool; 3]) -> [(i32, i32, u32, u32); 3] {
 fn gardees() -> [bool; 3] { crate::gui::atelier::reglages::choix().widgets }
 
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
-/// BOUCHAUD_BUREAU_RELEVE_V1 : voir `smooth::image_tenue`.
-pub fn images_tenues() -> u32 { IMAGE.est_tenu() as u32 + SOURCE.est_tenu() as u32 }
+/// BOUCHAUD_BUREAU_RELEVE_V1 : voir `smooth::image_a_moi`.
+pub fn images_a_moi() -> u32 { IMAGE.est_a_moi() as u32 + SOURCE.est_a_moi() as u32 }
 /// # Safety
 /// Voir `SleepMutex::rend_abandonne`.
 pub unsafe fn rend_images() { IMAGE.rend_abandonne(); SOURCE.rend_abandonne() }

@@ -40,6 +40,8 @@ impl Task {
             in_kernel: DrapeauAtomique::neuf(false),
             en_appel_systeme: DrapeauAtomique::neuf(false),
             attente_signalable: DrapeauAtomique::neuf(false),
+            dettes: core::sync::atomic::AtomicU32::new(0),
+            suite_panique: core::sync::atomic::AtomicUsize::new(0),
             echeance_reservation_ns: EcheanceAtomique::neuf(0),
             context_switches: EcheanceAtomique::neuf(0),
             migrations: EcheanceAtomique::neuf(0),

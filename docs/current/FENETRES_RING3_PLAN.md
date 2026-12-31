@@ -147,16 +147,26 @@ serveur ne manipulerait que des **identifiants de surface** et des
 Chaque tranche se qualifie comme les autres (CI TCG + KVM, bancs au pixel,
 non-régression DOOM et Navigateur) avant la suivante.
 
-## 4. Le bureau tombe, la machine reste
+## 4. Un morceau du noyau tombe, la machine reste
 
-`BOUCHAUD_BUREAU_RELEVE_V1`, preuve KVM (`tools/ci/banc_releve.py`, cinq démarrages) ; sur le Trigkey : `NOT_RUN`.
+`BOUCHAUD_NOYAU_RELEVE_V1` (`src/kernel/releve.rs`), preuve KVM (`tools/ci/banc_releve.py`, un démarrage par cas) ; sur le Trigkey : `NOT_RUN`.
 
-En attendant que la boucle du bureau quitte le noyau, sa panique n'arrête plus la machine. Son fil repart du haut de sa pile, reprend les fenêtres ouvertes, relance la barre et les widgets, et une notification le dit (« Pourquoi ? » en garde la trace). Les applications sont des processus : elles n'ont rien vu.
+En attendant que le bureau et les pilotes quittent le noyau, leur panique n'arrête plus la machine. Le fil qui tombe abandonne ce qu'il faisait et repart du haut de sa pile :
 
-- **Seulement si rien n'est resté derrière** : aucun verrou tournant, aucune lecture du registre, aucune interruption en cours (les compteurs de la préemption), et comme verrous dormants les seules images de la barre et des widgets, que l'on sait rendre. Sinon la machine s'arrête, comme avant.
-- **Une session protégée revient verrouillée.** Avant que le mot de passe du démarrage ait été demandé, il n'y a pas de relève.
+| Qui tombe | Ce qui se passe |
+|---|---|
+| Le bureau | il repart avec ses fenêtres ; une session protégée revient verrouillée |
+| Le noyau au service d'un programme | ce programme seul s'arrête, comme s'il avait fauté lui-même |
+| L'USB, le réseau, le son, le pavé tactile | le fil reprend sa boucle |
+| Le Wi‑Fi, le Bluetooth | leurs verrous sont rendus, puis la carte est réinitialisée |
+| Une commande du Terminal | elle répond une erreur, la suivante marche |
+
+Une notification le dit, et « Pourquoi ? » en garde la trace.
+
+- **Seulement si rien n'est resté derrière** : aucun verrou tournant, aucune lecture du registre, aucune interruption en cours. Les verrous dormants se comptent (`task::Dette`) ; seuls ceux d'un pilote que l'on sait remettre en état se rendent. Sinon la machine s'arrête, comme avant.
 - **Une mise à jour en essai n'en profite pas** : tant que le système n'est pas jugé sain, sa panique l'arrête, et la version d'avant revient.
-- **Elle n'insiste pas** : la troisième panique en une minute ferme les fenêtres, la quatrième arrête la machine.
-- Ce que le bureau avait réservé en mémoire au moment de tomber n'est pas rendu.
+- **Il n'insiste pas** : la troisième panique en une minute ferme les fenêtres, ou laisse la carte arrêtée ; la quatrième arrête la machine.
+- Ce que le fil avait réservé en mémoire n'est pas rendu.
+- Un fil qui n'a pas dit où reprendre (`task::si_panique`) arrête encore la machine.
 
-`panic-test bureau [ms] [fois] [verrou|image]` (root) la provoque.
+`panic-test LIEU [ms] [fois] [verrou|image]` (root) la provoque : `bureau`, `usb-hid`, `net-lien`, `wifi`, ou le nom d'un programme.
