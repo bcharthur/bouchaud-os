@@ -115,7 +115,7 @@ fn transaction_a(d: &mut Disque, voulu: &BTreeMap<String, Vec<u8>>, mut budget: 
     let mut cases = [Avant::default(); AVANT_MAX];
     cases[..jours.len()].copy_from_slice(&jours);
     let (place, generation) = avant.map_or((0, 1), |(i, s, _)| (1 - i, s.generation + 1));
-    let s = Superbloc { generation, table_lba: lba, table_octets: t.len() as u32, entrees: es.len() as u32, somme_table: somme(&t), date, avant: cases };
+    let s = Superbloc { generation, table_lba: lba, table_octets: t.len() as u32, entrees: es.len() as u32, somme_table: somme(&t), date, chiffree: false, avant: cases };
     ecrit(d, EMPLACEMENTS[place], &s.encode(), &mut budget)
 }
 
@@ -154,7 +154,7 @@ fn coupure_a_chaque_ecriture() {
 
 #[test]
 fn superblocs() {
-    let s = |generation| Superbloc { generation, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 8, avant: [Avant::default(); AVANT_MAX] };
+    let s = |generation| Superbloc { generation, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 8, chiffree: false, avant: [Avant::default(); AVANT_MAX] };
     let (vide, a, b) = ([0; SECTEUR], s(4).encode(), s(5).encode());
     assert_eq!(etat(&vide, &vide), Etat::Neuf);
     assert_eq!(etat(&[0x55; SECTEUR], &vide), Etat::Neuf);
@@ -219,7 +219,7 @@ fn quels_etats_d_avant_on_garde() {
 #[test]
 fn un_noyau_d_avant_relit_la_zone() {
     // Il ecrivait des zeros la ou vont les etats d'avant, et n'y regarde pas.
-    let s = Superbloc { generation: 1, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 0, avant: [Avant::default(); AVANT_MAX] };
+    let s = Superbloc { generation: 1, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 0, chiffree: false, avant: [Avant::default(); AVANT_MAX] };
     assert!(s.encode()[36..SECTEUR - 4].iter().all(|o| *o == 0));
     let mut plein = s;
     plein.avant = core::array::from_fn(|i| Avant { date: i as u64 + 1, table_lba: 16 + 8 * i as u64, table_octets: 5, entrees: 2, somme_table: 9 });

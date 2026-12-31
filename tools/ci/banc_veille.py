@@ -137,7 +137,7 @@ class Banc(BancPerso):
         if not self.ouverte():
             return
         self.exige(self.attend(r"SONDE_GEL n=[1-9]\d*[\s\S]*SONDE_GEL", 10) is not None, "la sonde compte")
-        self.page(5)
+        self.page(6)
         time.sleep(0.5)
         self.capture("01-reglage")
         self.choisit("veille", 1, "veille=1")
