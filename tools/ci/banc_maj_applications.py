@@ -97,6 +97,13 @@ class Banc(banc_reseau_sur.Banc):
         time.sleep(0.8)
         self.clique(int(g.group(1)) + 1 + x + l // 2, int(g.group(2)) + 33 + y + h // 2)
 
+    def ferme(self, titre: str):
+        # Commande recouvre Outil : le lanceur le ramene devant, sans le relancer.
+        if titre == "Outil":
+            self.lance(titre)
+            time.sleep(0.8)
+        super().ferme(titre)
+
     def patiente(self, quoi, delai: float = 40) -> bool:
         fin = time.monotonic() + delai
         while not quoi() and time.monotonic() < fin:

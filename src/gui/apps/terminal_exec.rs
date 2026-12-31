@@ -120,8 +120,9 @@ fn repond(tube: FileDesc, sortie: &str, code: i32, cwd: usize) {
 /// la sienne. Une ligne vide ne demande que le dossier et les variables.
 ///
 /// Le bout d'ecriture du tube QUITTE la table de la fenetre : il est au noyau, et
-/// sa fermeture est la fin de la reponse.
-pub(crate) fn demande(pid: u32, charge: &[u8]) -> bool {
+/// sa fermeture est la fin de la reponse. Un refus (`permis` faux : la fenetre a
+/// perdu le foyer entre-temps) repond donc aussi, sinon elle attendrait toujours.
+pub(crate) fn demande(pid: u32, charge: &[u8], permis: bool) -> bool {
     if charge.is_empty() {
         let sienne = SERVIE.load(Ordering::Acquire) == pid;
         if sienne { interromps() }
@@ -146,6 +147,10 @@ pub(crate) fn demande(pid: u32, charge: &[u8]) -> bool {
         fs.resolve(dossier, 0).filter(|&i| fs.nodes[i].kind == crate::fs::ramfs::NodeKind::Dir)
     }.unwrap_or(0);
     let ligne = ligne.trim();
+    if !permis {
+        repond(tube, "La fenêtre n'était plus au premier plan : la commande n'a pas été lancée.", 1, cwd);
+        return false;
+    }
     if ligne.is_empty() {
         repond(tube, "", 0, cwd);
     } else if du_shell_texte(ligne) {
