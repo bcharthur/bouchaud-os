@@ -124,6 +124,12 @@ pub enum Genre {
     /// Insights demarre ou arrete Nautile (`demarre`, `arrete`). Le bureau
     /// n'obeit qu'a `/bin/insights-gui`, qui a le foyer.
     Navigateur = 22,
+    /// Catalogue : vide, il demande ce qui est installe (reponse `EtatBureau`,
+    /// `nom TAB version` par ligne) ; `installe TAB fichier.bo` propose un fichier
+    /// de son dossier prive ; `ouvre TAB nom` ouvre une application installee. Le
+    /// bureau n'obeit qu'au Catalogue du systeme, et c'est la personne qui
+    /// installe (BOUCHAUD_CATALOGUE_V1).
+    Catalogue = 23,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -180,6 +186,7 @@ impl Genre {
             20 => Genre::DemandeGeste,
             21 => Genre::Commande,
             22 => Genre::Navigateur,
+            23 => Genre::Catalogue,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

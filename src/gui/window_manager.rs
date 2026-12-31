@@ -3815,6 +3815,8 @@ pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 /// (`userland/apps/commande`). Lui seul demande une commande du shell
 /// (`terminal_exec::demande`).
 pub(crate) const CHEMIN_COMMANDE: &str = "/bin/commande-gui";
+/// Le seul programme qui propose des applications a installer.
+pub(crate) const CHEMIN_CATALOGUE: &str = "/usr/share/bouchaud/applications/Catalogue.bo";
 const ZONE_COMMANDE: (i32, i32) = (896, 564);
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";

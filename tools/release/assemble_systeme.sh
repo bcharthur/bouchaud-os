@@ -75,6 +75,7 @@ tools/release/build_application.sh userland/apps/relais "$SORTIE/usr/share/bouch
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 tools/release/build_application.sh userland/apps/meteo "$SORTIE/usr/share/bouchaud/applications/Météo.bo" >/dev/null
 tools/release/build_application.sh userland/apps/minuteur "$SORTIE/usr/share/bouchaud/applications/Minuteur.bo" >/dev/null
+tools/release/build_application.sh userland/apps/catalogue "$SORTIE/usr/share/bouchaud/applications/Catalogue.bo" >/dev/null
 
 # BOUCHAUD_CLE_RETIREE_V1 : les cles d'editeur auxquelles ne plus se fier.
 install -Dm644 system/editeurs-retires "$SORTIE/usr/share/bouchaud/editeurs-retires"

@@ -1043,6 +1043,32 @@ impl Client {
                 crate::serial_println!("BOUCHAUD_NAVIGATEUR_DEMANDE action={} acceptee={}", action, acceptee as u8);
                 false
             }
+            Genre::Catalogue => {
+                use crate::gui::{bibliotheque as b, window_manager::CHEMIN_CATALOGUE};
+                let demande = core::str::from_utf8(charge).unwrap_or("?");
+                if self.image != CHEMIN_CATALOGUE {
+                    crate::serial_println!("BOUCHAUD_CATALOGUE acceptee=0 image={}", self.image);
+                } else if demande.is_empty() {
+                    let mut t = String::new();
+                    for (n, chemin) in b::programmes_natifs() {
+                        let Ok(Some(m)) = crate::kernel::exec::manifeste(n) else { continue };
+                        let ligne = alloc::format!("{}\t{}\n", b::nom_natif(&chemin), m.version);
+                        if t.len() + ligne.len() > proto::CHARGE_MAX as usize { break; }
+                        t.push_str(&ligne);
+                    }
+                    self.envoie_etat_bureau(&t);
+                } else {
+                    let chemin = match demande.split_once('\t').filter(|_| self.a_le_focus) {
+                        Some(("installe", f)) if f.ends_with(b::NATIVE) => crate::kernel::native::stockage::fichier_du_catalogue(f),
+                        Some(("ouvre", nom)) => b::programmes_natifs().into_iter().map(|p| p.1).find(|c| b::nom_natif(c) == nom),
+                        _ => None,
+                    };
+                    crate::serial_println!("BOUCHAUD_CATALOGUE acceptee={}", chemin.is_some() as u8);
+                    // `ouvre_native` examine le fichier, puis pose la question.
+                    if let Some(c) = chemin { crate::gui::apps::demande_native(c); }
+                }
+                false
+            }
             Genre::Commande => {
                 let permis = self.image == crate::gui::window_manager::CHEMIN_COMMANDE
                     // Le premier echange precede le foyer ; il ne demande rien a executer.
