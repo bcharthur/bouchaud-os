@@ -116,14 +116,18 @@ pub fn ouvre(chemin: &str) -> bool {
     let designes = designes();
     oublie_les_morts(&designes);
     if jours.iter().filter(|j| j.ouvert).count() >= OUVERTS_MAX {
-        // Plutot un etat ou personne ne se trouve.
+        // Seulement des etats ou personne ne se trouve : refermer celui ou un
+        // programme se tient lui retirerait son dossier. S'ils sont tous occupes,
+        // celui-ci s'ouvre en plus, et le suivant refermera les deux.
         let occupes: Vec<usize> = {
             let systeme = fs();
             jours.iter().filter(|j| j.ouvert && designes.iter().any(|&d| systeme.nodes.get(d).is_some_and(|n| n.used) && systeme.est_sous(d, j.noeud)))
                 .map(|j| j.noeud).collect()
         };
-        let i = jours.iter().position(|j| j.ouvert && !occupes.contains(&j.noeud)).or_else(|| jours.iter().position(|j| j.ouvert));
-        if let Some(i) = i { referme(&mut jours[i]); }
+        while jours.iter().filter(|j| j.ouvert).count() >= OUVERTS_MAX {
+            let Some(i) = jours.iter().position(|j| j.ouvert && !occupes.contains(&j.noeud)) else { break };
+            referme(&mut jours[i]);
+        }
     }
     let (etat, noeud) = (jours[i].etat, jours[i].noeud);
     let debut = crate::kernel::timer::monotonic_ms();
