@@ -126,7 +126,12 @@ class WEB_API DisplayListRecordingContext {
     };
     NumerosDeContexte numeros_de_contexte() const { return { m_accumulated_visual_context_index, m_accumulated_visual_context_for_descendants_index, m_own_scroll_node_index }; }
     // Rend vrai s'ils etaient deja poses.
-    bool pose_contextes() { return exchange(m_contextes_poses, true); }
+    bool pose_contextes()
+    {
+        bool const avant = m_contextes_poses;
+        m_contextes_poses = true;
+        return avant;
+    }
 """),
         ("    bool m_inline : 1 { false };\n", "    bool m_inline : 1 { false };\n    bool m_contextes_poses : 1 { false }; // " + MARQUE + "\n"),
         ("    Optional<CachedCommandRange> valid_cached_commands(PaintPhase, u64 source_display_list_id, bool phase_has_empty_effective_clip) const;\n",
