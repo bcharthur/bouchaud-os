@@ -48,6 +48,36 @@ racine = Path(sys.argv[1])
 MARQUE = "BOUCHAUD_PEINTURE_BLOCS_V1"
 P = "Libraries/LibWeb/Painting/"
 
+# Les deux structures que l'arbre visuel passe aux descendants, sorties de sa fonction.
+NOEUDS_LOCAUX = """    // Nearest ancestor scroll node resolved along the containing block chain, drilled down alongside
+    // the visual context indices. A fixed-position ancestor decouples its subtree from all outer
+    // scrollers, but sticky boxes must still reference a scrollport through fixed-position ancestors
+    // for their sticky offset computation, so both resolutions are carried.
+    struct NearestScrollNodeIndices {
+        VisualContextIndex stopping_at_fixed_position_ancestors;
+        VisualContextIndex continuing_through_fixed_position_ancestors;
+    };
+
+    struct DescendantVisualContexts {
+        VisualContextIndex normal;
+        VisualContextIndex absolute_position;
+        VisualContextIndex fixed_position;
+        NearestScrollNodeIndices normal_nearest_scroll_nodes;
+        NearestScrollNodeIndices absolute_position_nearest_scroll_nodes;
+        NearestScrollNodeIndices fixed_position_nearest_scroll_nodes;
+        VisualContextIndex normal_plane_root;
+        VisualContextIndex absolute_position_plane_root;
+        VisualContextIndex fixed_position_plane_root;
+        bool flattens_inherited_transform { false };
+    };
+
+"""
+
+
+def DEDENTE(texte):
+    return "".join(ligne[4:] if ligne.startswith("    ") else ligne for ligne in texte.splitlines(True))
+
+
 MODIFICATIONS = {
     P + "DisplayListRecordingContext.h": [
         ("namespace Web {\n\nclass WEB_API DisplayListRecordingContext {\n",
@@ -208,14 +238,23 @@ void Paintable::perime_blocs() const
          "    // " + MARQUE + " : change quand un arbre visuel n'a plus la meme forme, ou les memes numeros.\n"
          "    u64 constructions_arbre_visuel() const { return m_arbres_visuels_differents; }\n"
          "    void contexte_a_refaire(Paintable& boite) { m_contextes_a_refaire.append(boite); }\n"
-         "    void contextes_renumerotes() { m_contextes_renumerotes = true; }\n"),
+         "    void contextes_renumerotes() { m_contextes_renumerotes = true; }\n"
+         "    // Recompose, a leur place, les contextes de cette seule boite et de ce qu'elle contient.\n"
+         "    // Faux : l'arbre entier est a refaire.\n"
+         "    bool refait_contextes_sous(Layout::Box const&);\n"
+         "    AccumulatedVisualContextTree prend_arbre_visuel() { return m_visual_context_tree.release_value(); }\n"
+         "    bool est_racine_refaite(Layout::NodeWithStyle const& boite) const { return !m_racines_refaites.is_empty() && m_racines_refaites.contains(&boite); }\n"
+         "    Vector<RacineDeContextes>& racines_de_contextes() { return m_racines_de_contextes; }\n"),
         ("    void build_stacking_context_tree();\n",
          "    void build_stacking_context_tree(bool perime = true);\n"
          "    bool refait_contexte(Paintable&);\n"
          "    void range_les_descendants(Paintable&, bool perime);\n"
          "    Vector<WeakPtr<Paintable>> m_contextes_a_refaire;\n"
          "    u64 m_arbres_visuels_differents { 0 };\n"
-         "    bool m_contextes_renumerotes { false };\n"),
+         "    bool m_contextes_renumerotes { false };\n"
+         "    // Les boites deja refaites seules ; des adresses, jamais suivies.\n"
+         "    HashTable<Layout::NodeWithStyle const*> m_racines_refaites;\n"
+         "    Vector<RacineDeContextes> m_racines_de_contextes;\n"),
     ],
     P + "ViewportPaintable.cpp": [
         ("    if (stacking_context())\n        return;\n    build_stacking_context_tree();\n}\n\n"
@@ -290,7 +329,38 @@ void ViewportPaintable::range_les_descendants(Paintable& racine, bool perime)
          "    for (auto* block : blocks_with_inline_box_pieces)\n        block->assign_fragment_ownership();\n}\n"),
         ("    auto visual_context_tree = build_accumulated_visual_context_tree(*this);\n",
          "    m_contextes_renumerotes = false; // " + MARQUE + "\n"
+         "    m_racines_de_contextes.clear_with_capacity();\n"
          "    auto visual_context_tree = build_accumulated_visual_context_tree(*this);\n"),
+        ("bool ViewportPaintable::update_accumulated_visual_context_values(Paintable& paintable_box)\n{\n",
+         """bool ViewportPaintable::refait_contextes_sous(Layout::Box const& boite)
+{
+    if (m_racines_refaites.size() >= 256)
+        m_racines_refaites.clear();
+    m_racines_refaites.set(&boite);
+    auto peinte = boite.paintable_box();
+    auto const racine = m_racines_de_contextes.find_if([&](auto const& r) { return r.boite == &boite; });
+    if (!peinte || racine.is_end() || !m_visual_context_tree.has_value() || m_force_incompatible_visual_context_tree_rebuild_for_testing)
+        return false;
+    m_contextes_renumerotes = false;
+    bool tient = true;
+    m_visual_context_tree = recompose_contextes(*this, const_cast<Paintable&>(*peinte), *racine, tient);
+    if (!tient || m_contextes_renumerotes)
+        return false;
+    m_visual_context_tree_needs_compositor_update = true;
+    if (Core::Environment::has("LADYBIRD_VERIFY_DISPLAY_LIST_CACHE"sv)) [[unlikely]] {
+        auto const formes = m_arbres_visuels_differents;
+        assign_accumulated_visual_contexts();
+        VERIFY(formes == m_arbres_visuels_differents);
+    }
+    return true;
+}
+
+bool ViewportPaintable::update_accumulated_visual_context_values(Paintable& paintable_box)
+{
+"""),
+        ("AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable&);\n",
+         "AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable&);\n"
+         "AccumulatedVisualContextTree recompose_contextes(ViewportPaintable&, Paintable&, RacineDeContextes const&, bool& tient);\n"),
         ("    if (is_compatible) {\n        visual_context_tree.reuse_version_from(",
          "    if (!is_compatible || m_contextes_renumerotes)\n        ++m_arbres_visuels_differents;\n"
          "    if (is_compatible) {\n        visual_context_tree.reuse_version_from("),
@@ -303,11 +373,112 @@ void ViewportPaintable::range_les_descendants(Paintable& racine, bool perime)
          "        paintable_box.set_enclosing_scroll_node_index({});\n"),
         ("        paintable_box.set_visual_context_node_range(first_visual_context_node_index, visual_context_tree.nodes().size());\n"
          "        auto absolute_position_nearest_scroll_nodes",
-         "        paintable_box.set_visual_context_node_range(first_visual_context_node_index, visual_context_tree.nodes().size());\n"
+         "        paintable_box.set_visual_context_node_range(first_visual_context_node_index, position());\n"
          "        // Une boite que la mise en page vient de refaire n'etait dans aucun bloc.\n"
          "        if (paintable_box.pose_contextes() && paintable_box.numeros_de_contexte() != numeros)\n"
          "            viewport_paintable.contextes_renumerotes();\n"
          "        auto absolute_position_nearest_scroll_nodes"),
+        # Une mise en page partielle (une barre de lecture qui avance) refaisait les
+        # contextes de toute la page, soixante fois par seconde. Ceux de la boite
+        # refaite se recomposent a leur place, tant que leur forme n'a pas change.
+        ("AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable& viewport_paintable)\n{\n",
+         "static AccumulatedVisualContextTree compose_contextes(ViewportPaintable& viewport_paintable, Paintable* refaite, RacineDeContextes const* place, bool& tient)\n{\n"),
+        ("    auto visual_context_tree = AccumulatedVisualContextTree::create(visual_viewport_transform_data(document));\n    auto pixel_ratio",
+         "    auto visual_context_tree = refaite ? viewport_paintable.prend_arbre_visuel() : AccumulatedVisualContextTree::create(visual_viewport_transform_data(document));\n"
+         "    size_t prochain = place ? place->debut : 0;\n"
+         "    auto position = [&] { return refaite ? prochain : visual_context_tree.nodes().size(); };\n"
+         "    auto pixel_ratio"),
+        ("        return visual_context_tree.append(move(data), parent_index);\n    };\n\n    auto visual_viewport_context_index",
+         "        if (!refaite)\n            return visual_context_tree.append(move(data), parent_index);\n"
+         "        // Un noeud de defilement est aussi inscrit ailleurs : il ne se recompose pas ici.\n"
+         "        tient = tient && prochain < place->fin && !data.has<ScrollData>() && visual_context_tree.remplace(VisualContextIndex { prochain }, move(data), parent_index);\n"
+         "        return tient ? VisualContextIndex { prochain++ } : parent_index;\n"
+         "    };\n\n    auto visual_viewport_context_index"),
+        ("    viewport_paintable.set_enclosing_scroll_node_index({});\n    auto viewport_state_for_descendants = append_node(",
+         "    VisualContextIndex viewport_state_for_descendants;\n"
+         "    if (!refaite) {\n"
+         "    viewport_paintable.set_enclosing_scroll_node_index({});\n    viewport_state_for_descendants = append_node("),
+        ("    viewport_paintable.set_accumulated_visual_context_for_descendants(viewport_state_for_descendants);\n",
+         "    viewport_paintable.set_accumulated_visual_context_for_descendants(viewport_state_for_descendants);\n    }\n"),
+        (NOEUDS_LOCAUX, ""),
+        ("        auto first_visual_context_node_index = visual_context_tree.nodes().size();\n",
+         "        auto first_visual_context_node_index = position();\n"),
+        ("            viewport_paintable.register_sticky_node(visual_context_tree, ",
+         "            if (tient)\n                viewport_paintable.register_sticky_node(visual_context_tree, "),
+        ("            viewport_paintable.register_scroll_node(visual_context_tree, scroll_node_index, ",
+         "            if (tient)\n                viewport_paintable.register_scroll_node(visual_context_tree, scroll_node_index, "),
+        ("        while (!stack.is_empty()) {\n            auto pending = stack.take_last();\n",
+         "        struct Ouverte {\n            size_t racine;\n            size_t hauteur;\n        };\n"
+         "        Vector<Ouverte> ouvertes; // les racines dont le sous-arbre est en cours\n"
+         "        auto& racines = viewport_paintable.racines_de_contextes();\n"
+         "        while (!stack.is_empty() && tient) {\n            auto pending = stack.take_last();\n"
+         "            while (!ouvertes.is_empty() && stack.size() < ouvertes.last().hauteur)\n"
+         "                racines[ouvertes.take_last().racine].fin = position();\n"),
+        ("                deferred_anchor_positioned_paintables.append(pending);\n",
+         "                // Ses noeuds viendront plus tard : rien de ce qui l'entoure n'est d'un seul tenant.\n"
+         "                for (auto const& ouverte : ouvertes)\n                    racines[ouverte.racine].boite = nullptr;\n"
+         "                if (refaite)\n                    tient = false;\n"
+         "                deferred_anchor_positioned_paintables.append(pending);\n"),
+        ("            auto child_contexts = build_paintable_box(",
+         "            if (!refaite && viewport_paintable.est_racine_refaite(pending.paintable->layout_node())) {\n"
+         "                ouvertes.append({ racines.size(), stack.size() });\n"
+         "                racines.append({ &pending.paintable->layout_node(), pending.inherited_contexts, pending.may_be_root_element, position(), 0 });\n"
+         "            }\n"
+         "            auto child_contexts = build_paintable_box("),
+        ("                stack.append({ child, child_contexts, false });\n        }\n    };\n",
+         "                stack.append({ child, child_contexts, false });\n        }\n"
+         "        for (auto const& ouverte : ouvertes)\n            racines[ouverte.racine].fin = position();\n    };\n"),
+        ("    Vector<PendingPaintable, 64> pending_paintables;\n",
+         "    Vector<PendingPaintable, 64> pending_paintables;\n"
+         "    if (refaite) {\n"
+         "        pending_paintables.append({ refaite, place->herites, place->peut_etre_la_racine });\n"
+         "        build_paintables_deferring_anchor_positioned(pending_paintables, nullptr);\n"
+         "        tient = tient && prochain == place->fin;\n"
+         "        return visual_context_tree;\n"
+         "    }\n"),
+        ("    return visual_context_tree;\n}\n\nstatic void build_nested_svg_visual_context_tree_for_subtree(",
+         "    return visual_context_tree;\n}\n\n"
+         "AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable& viewport_paintable)\n{\n"
+         "    bool tient = true;\n    return compose_contextes(viewport_paintable, nullptr, nullptr, tient);\n}\n\n"
+         "AccumulatedVisualContextTree recompose_contextes(ViewportPaintable& viewport_paintable, Paintable& refaite, RacineDeContextes const& place, bool& tient)\n{\n"
+         "    return compose_contextes(viewport_paintable, &refaite, &place, tient);\n}\n\n"
+         "static void build_nested_svg_visual_context_tree_for_subtree("),
+        ("VisualContextIndex AccumulatedVisualContextTree::append(VisualContextData data, VisualContextIndex parent_index)\n{\n",
+         "bool AccumulatedVisualContextTree::remplace(VisualContextIndex index, VisualContextData data, VisualContextIndex parent_index)\n{\n"
+         "    auto& noeud = m_nodes[index.value()];\n"
+         "    if (noeud.parent_index != parent_index || noeud.data.index() != data.index()\n"
+         "        || noeud.has_empty_effective_clip != cache_tout(m_nodes[parent_index.value()], data))\n        return false;\n"
+         "    noeud.data = move(data);\n    return true;\n}\n\n"
+         "VisualContextIndex AccumulatedVisualContextTree::append(VisualContextData data, VisualContextIndex parent_index)\n{\n"),
+        ("    bool empty_clip = false;\n    if (m_nodes[parent_index.value()].has_empty_effective_clip) {\n        empty_clip = true;\n"
+         "    } else if (data.has<ClipData>()) {\n        empty_clip = data.get<ClipData>().rect.is_empty();\n"
+         "    } else if (data.has<ClipPathData>()) {\n        empty_clip = data.get<ClipPathData>().path.bounding_box().is_empty();\n"
+         "    } else if (data.has<MaskData>()) {\n        empty_clip = data.get<MaskData>().rect.is_empty();\n    }\n",
+         "    bool const empty_clip = cache_tout(m_nodes[parent_index.value()], data);\n"),
+        ("static Atomic<u64> s_next_accumulated_visual_context_tree_version { 1 };\n",
+         "static Atomic<u64> s_next_accumulated_visual_context_tree_version { 1 };\n\n"
+         "static bool cache_tout(AccumulatedVisualContextNode const& parent, VisualContextData const& data)\n{\n"
+         "    if (parent.has_empty_effective_clip)\n        return true;\n"
+         "    if (auto const* rectangle = data.get_pointer<ClipData>())\n        return rectangle->rect.is_empty();\n"
+         "    if (auto const* trace = data.get_pointer<ClipPathData>())\n        return trace->path.bounding_box().is_empty();\n"
+         "    if (auto const* masque = data.get_pointer<MaskData>())\n        return masque->rect.is_empty();\n"
+         "    return false;\n}\n"),
+    ],
+    P + "AccumulatedVisualContext.h": [
+        ("    WEB_API VisualContextIndex append(VisualContextData data, VisualContextIndex parent_index);\n",
+         "    WEB_API VisualContextIndex append(VisualContextData data, VisualContextIndex parent_index);\n"
+         "    // " + MARQUE + " : faux, et rien ne change, si le noeud n'avait pas cette forme.\n"
+         "    bool remplace(VisualContextIndex, VisualContextData, VisualContextIndex parent_index);\n"),
+        ("class AccumulatedVisualContextTree {\npublic:\n",
+         DEDENTE(NOEUDS_LOCAUX) + "// " + MARQUE + " : ou une boite deja refaite seule a ses contextes, et ce dont elle herite.\n"
+         "struct RacineDeContextes {\n"
+         "    void const* boite { nullptr };\n"
+         "    DescendantVisualContexts herites;\n"
+         "    bool peut_etre_la_racine { false };\n"
+         "    size_t debut { 0 };\n"
+         "    size_t fin { 0 };\n"
+         "};\n\n"
+         "class AccumulatedVisualContextTree {\npublic:\n"),
     ],
     "Libraries/LibWeb/Layout/LayoutRustBridge.cpp": [
         ("    root.document().invalidate_stacking_context_tree();\n",
@@ -443,7 +614,9 @@ void StackingContext::parcourt_descendants(DisplayListRecordingContext& context,
          "    void perime_autour(Layout::Box const& racine);\n"),
         ("    void set_needs_repaint(InvalidateDisplayList = InvalidateDisplayList::Yes);\n",
          "    void set_needs_repaint(InvalidateDisplayList = InvalidateDisplayList::Yes);\n"
-         "    u64 m_repeintures_sans_element { 1 };\n"),
+         "    u64 m_repeintures_sans_element { 1 };\n"
+         "    Vector<WeakPtr<Layout::Box const>> m_boites_refaites; // seules, depuis la derniere mise a jour des contextes\n"
+         "    bool m_contraintes_collantes_a_relire { false };\n"),
     ],
     "Libraries/LibWeb/DOM/Document.cpp": [
         ("void Document::set_needs_to_record_display_list()\n{\n",
@@ -460,6 +633,7 @@ void Document::repeint_un_element(Badge<Painting::Paintable>, InvalidateDisplayL
 // refaire que dans le contexte qui l'entoure, et seuls ses ancetres la contiennent.
 void Document::perime_autour(Layout::Box const& racine)
 {
+    m_boites_refaites.append(racine);
     auto vue = unsafe_paintable();
     if (!vue || !vue->stacking_context())
         return; // tout est deja a refaire
@@ -490,6 +664,36 @@ void Document::set_needs_to_record_display_list()
          "    m_document->set_needs_repaint();\n"
          "    if (layout_tree_changed == LayoutTreeChanged::No)\n        m_repeintures_sans_element = repeintures;\n"
          "}\n\nstatic void propagate_scrollbar_width_to_viewport("),
+        ("    set_needs_accumulated_visual_contexts_update(true);\n\n    // Selection state lives on",
+         "    if (layout_tree_changed == LayoutTreeChanged::Yes || m_boites_refaites.is_empty())\n"
+         "        set_needs_accumulated_visual_contexts_update(true);\n\n    // Selection state lives on"),
+        ("    if (derived_structure_updates == ScrollableOverflowDerivedStructureUpdates::HandledByAfterLayoutCommit)\n        return;\n\n    // Nothing derived",
+         "    // Hors des boites refaites, un ancetre peut s'etre mis a defiler, ou ne plus.\n"
+         "    if (any_has_scrollable_overflow_flipped)\n        m_needs_accumulated_visual_contexts_update = true;\n"
+         "    m_contraintes_collantes_a_relire |= any_overflow_changed;\n"
+         "    if (derived_structure_updates == ScrollableOverflowDerivedStructureUpdates::HandledByAfterLayoutCommit)\n        return;\n\n    // Nothing derived"),
+        ("    } else if (!m_needs_accumulated_visual_contexts_update) {\n        // Sticky insets only",
+         "    } else if (!m_needs_accumulated_visual_contexts_update && m_boites_refaites.is_empty()) {\n        // Sticky insets only"),
+        ("    // NB: Called during paint property resolution.\n    if (m_needs_accumulated_visual_contexts_update) {\n",
+         "    // NB: Called during paint property resolution.\n"
+         "    auto const boites_refaites = move(m_boites_refaites); // " + MARQUE + "\n"
+         "    m_boites_refaites.clear();\n"
+         "    if (auto vue = this->unsafe_paintable(); vue && !boites_refaites.is_empty()) {\n"
+         "        // Toutes, meme apres un refus : chacune y est notee pour la fois suivante.\n"
+         "        bool tient = !m_needs_accumulated_visual_contexts_update;\n"
+         "        for (auto const& faible : boites_refaites) {\n"
+         "            auto const boite = faible.strong_ref();\n"
+         "            tient &= boite && vue->refait_contextes_sous(*boite);\n"
+         "        }\n"
+         "        if (!tient)\n            m_needs_accumulated_visual_contexts_update = true;\n"
+         "        else if (m_contraintes_collantes_a_relire)\n            vue->refresh_sticky_constraints();\n"
+         "    }\n"
+         "    m_contraintes_collantes_a_relire = false;\n"
+         "    if (m_needs_accumulated_visual_contexts_update) {\n"),
+        ("                auto paintable_box = weak_paintable_box.strong_ref();\n",
+         "                auto paintable_box = weak_paintable_box.strong_ref();\n"
+         "                // Remplacee par la mise en page partielle, qui vient de recomposer ses contextes.\n"
+         "                if (!paintable_box && !boites_refaites.is_empty())\n                    continue;\n"),
         # Les boites collantes se cherchaient dans tout l'arbre de mise en page, a
         # chaque reconstruction : l'arbre peint le sait sans lire aucun style.
         ("static void rebuild_sticky_insets(Layout::Node const& root)\n{\n    root.for_each_in_inclusive_subtree([&](auto& layout_node) {\n"
