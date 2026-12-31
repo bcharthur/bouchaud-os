@@ -98,6 +98,8 @@ macro_rules! champs { ($t:ty { $($c:ident),+ $(,)? }) => { impl Paquet for $t {
 macro_rules! rangs { ($t:ty { $($c:ident),+ $(,)? }) => { impl Paquet for $t {
     fn met(&self, s: &mut Vec<u8>) {
         const TOUS: &[$t] = &[$(<$t>::$c),+];
+        // Une variante oubliee ici ne compile pas : elle partait en silence.
+        match self { $(<$t>::$c => {})+ }
         s.push(TOUS.iter().position(|v| v == self).unwrap_or(255) as u8);
     }
     fn lit(l: &mut Lu) -> Option<Self> {

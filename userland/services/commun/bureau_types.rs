@@ -10,7 +10,7 @@ use crate::gui::verrou::protege::Demande;
 
 champs!(R { x, y, l, h });
 champs!(Rect { x, y, largeur, hauteur });
-rangs!(Demande { MotDePasse, Chiffrer, Retirer });
+rangs!(Demande { MotDePasse, Chiffrer, Retirer, Deplacer });
 
 impl Paquet for Icone {
     fn met(&self, s: &mut Vec<u8>) {

@@ -111,7 +111,7 @@ pub mod verrou {
     use alloc::vec::Vec;
     pub mod protege {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum Demande { MotDePasse, Chiffrer, Retirer }
+        pub enum Demande { MotDePasse, Chiffrer, Retirer, Deplacer }
         pub fn montre(d: Demande) { crate::appel::protege(d) }
     }
 }

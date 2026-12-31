@@ -9,7 +9,7 @@ use super::*;
 use crate::fs::atelier;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Demande { MotDePasse, Chiffrer, Retirer }
+pub enum Demande { MotDePasse, Chiffrer, Retirer, Deplacer }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Etape { Actuel, Nouveau, Encore, Secours, Fin }
@@ -33,7 +33,7 @@ impl Vue {
             (Etape::Encore, _) => ("Encore une fois", "Pour être sûr de sa frappe", "Continuer"),
             (Etape::Secours, _) => ("Votre clé de secours", "Recopiez-la sur papier, maintenant", "Je l'ai recopiée"),
             (Etape::Fin, Demande::MotDePasse) => ("C'est fait", "Il sera demandé à chaque démarrage", "Fermer"),
-            (Etape::Fin, Demande::Retirer) => ("C'est fait", "Cet ordinateur s'ouvre sans mot de passe", "Fermer"),
+            (Etape::Fin, Demande::Retirer | Demande::Deplacer) => ("C'est fait", "Cet ordinateur s'ouvre sans mot de passe", "Fermer"),
             (Etape::Fin, Demande::Chiffrer) => ("Le chiffrement avance", "Vous pouvez travailler, et même éteindre", "Fermer"),
         }
     }
@@ -58,6 +58,7 @@ impl Vue {
                     match self.demande {
                         Demande::MotDePasse => { efface(&mut self.saisie); self.etape = Etape::Nouveau; }
                         Demande::Chiffrer => { self.mot = core::mem::take(&mut self.saisie); self.chiffre(); }
+                        Demande::Deplacer => return true,
                         Demande::Retirer => match users::retire_tous_facteurs(COMPTE).and_then(|()| users::identifiants::persiste()) {
                             Ok(()) => {
                                 crate::kernel::historique::note("L'ordinateur s'ouvre sans mot de passe", "Vous, dans les Réglages", "", "");
@@ -163,6 +164,8 @@ fn dessine(v: &Vue, curseur: (usize, usize)) {
 
 /// Modal, comme l'ecran de session. Echap ou « Annuler » ne change rien.
 pub fn montre(demande: Demande) {
+    // Celle-ci n'a rien a demander : le travail se fait a cote (BOUCHAUD_DEMENAGEMENT_V1).
+    if demande == Demande::Deplacer { crate::fs::demenagement::lance(); return; }
     let pose = a_un_mot_de_passe();
     if fb::width() == 0 || demande == Demande::Retirer && !pose || demande == Demande::Chiffrer && !atelier::chiffrable() { return; }
     let maintenant = crate::kernel::timer::monotonic_ms();

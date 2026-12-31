@@ -257,7 +257,7 @@ pub const INTERNES: &[&str] = &[
     "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cat", "cd", "chmod",
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
     "cp", "cpuinfo", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
-    "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
+    "disques-internes", "dmesg", "dns", "dnsdiag", "dossiers", "echo", "edit", "elfinfo", "env", "ethinfo",
     "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free",
     "git", "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
     "gui", "gui-surface", "halt", "head", "help", "historique", "history", "http", "hwinfo", "hwtest",
@@ -284,7 +284,7 @@ pub const COMMANDS: &[&str] = &[
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
-    "userdel", "passwd", "su", "pwd", "ls", "tree", "cd", "mkdir", "touch", "cat",
+    "userdel", "passwd", "su", "pwd", "ls", "tree", "cd", "mkdir", "touch", "cat", "dossiers",
     "write", "append", "nano", "edit", "rm", "rmdir", "cp", "mv", "stat", "chmod", "chown",
     "echo", "date", "expr-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
     "ip", "route", "arp", "dhcp", "dns", "mount", "df", "sync",
@@ -2180,6 +2180,18 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "bluetooth" => c::bluetooth(argc, &argv),
         "nice" => c::nice(argc, &argv),
         "lspci" => { crate::arch::x86_64::pci::print_devices(); 0 }
+        // Ou vivent les dossiers personnels ; `dossiers deplace` leur donne le grand volume.
+        "dossiers" => {
+            if argc > 1 && argv[1] == "deplace" {
+                println!("{}", if crate::fs::demenagement::lance() { "Le déplacement commence." } else { "Il est déjà en cours." });
+            }
+            match crate::fs::demenagement::reste() {
+                Some((n, o)) => println!("{} fichier(s), {} Kio, encore sur le petit espace (dossiers deplace).", n, o >> 10),
+                None => println!("Aucun fichier sur le petit espace."),
+            }
+            crate::serial_println!("BOUCHAUD_DOSSIERS etat={} reste={}", crate::fs::demenagement::etat(), crate::fs::demenagement::reste().map_or(0, |r| r.0));
+            0
+        }
         // L'arbre USB, concentrateurs compris. « Le clavier ne marche pas »
         // commence par « a-t-il ete vu ? » -- deux enquetes differentes selon
         // la reponse, et rien d'autre ne permet de les distinguer.

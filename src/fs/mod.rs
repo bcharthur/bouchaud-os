@@ -29,6 +29,7 @@ pub mod contenu;
 pub mod inotify;
 pub mod navigateur;
 pub mod inotify_core;
+pub mod demenagement;
 pub mod dossiers;
 pub mod durabilite;
 pub mod dossiers_politique;

@@ -30,13 +30,10 @@ pub fn suit(chemin: String) -> String {
 /// (`gui::client`) ; « Telechargements » du dossier personnel y mene. Documents,
 /// Images et la corbeille aussi (BOUCHAUD_AVANT_V1) : 64 Gio au lieu de 64 Mio, et
 /// leurs etats d'avant. Appele au montage de ce volume. Un dossier qui contient
-/// deja quelque chose reste ou il est : rien n'est deplace sans la personne.
+/// deja quelque chose reste ou il est, jusqu'a ce qu'elle le demande
+/// (`demenagement`) : rien n'est deplace sans la personne.
 pub fn relie_au_grand_volume() {
-    for (nom, dossier) in [(SOUS_DOSSIERS[2], TELECHARGEMENTS_DU_NAVIGATEUR), (SOUS_DOSSIERS[0], SOUS_DOSSIERS[0]),
-        (SOUS_DOSSIERS[1], SOUS_DOSSIERS[1]), (".corbeille", ".corbeille")]
-    {
-        relie(nom, dossier);
-    }
+    for (nom, dossier) in AU_GRAND_VOLUME { relie(nom, dossier); }
 }
 
 fn relie(nom: &str, dossier: &str) {
@@ -66,6 +63,10 @@ fn relie(nom: &str, dossier: &str) {
     };
     crate::serial_println!("{} etat={} vers={}", if dossier == TELECHARGEMENTS_DU_NAVIGATEUR { "BOUCHAUD_TELECHARGEMENTS" } else { "BOUCHAUD_GRAND_VOLUME" }, etat, vrai);
 }
+
+/// Dans le dossier personnel, puis dans le grand volume.
+pub const AU_GRAND_VOLUME: [(&str, &str); 4] = [(SOUS_DOSSIERS[2], TELECHARGEMENTS_DU_NAVIGATEUR), (SOUS_DOSSIERS[0], SOUS_DOSSIERS[0]),
+    (SOUS_DOSSIERS[1], SOUS_DOSSIERS[1]), (".corbeille", ".corbeille")];
 
 /// Sous la racine du grand volume.
 pub const TELECHARGEMENTS_DU_NAVIGATEUR: &str = "Downloads";

@@ -70,6 +70,9 @@ jobs:
       - name: Un morceau du noyau tombe, la machine reste (KVM)
         if: ${{ !cancelled() }}
         run: python3 tools/ci/banc_releve.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-releve --accel kvm
+      - name: Déplacer ses dossiers, machine coupée en route
+        if: ${{ !cancelled() }}
+        run: python3 tools/ci/banc_demenagement.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-demenagement
       - name: Catalogue (KVM)
         if: ${{ !cancelled() }}
         run: |

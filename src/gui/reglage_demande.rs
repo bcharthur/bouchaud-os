@@ -89,7 +89,7 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "panneau" => Some(Reglage::Panneau { bluetooth: v != 0 }),
         "protege" => {
             use crate::gui::verrou::protege::Demande;
-            [Demande::MotDePasse, Demande::Chiffrer, Demande::Retirer].get(v as usize).map(|&d| Reglage::Protege(d))
+            [Demande::MotDePasse, Demande::Chiffrer, Demande::Retirer, Demande::Deplacer].get(v as usize).map(|&d| Reglage::Protege(d))
         }
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,

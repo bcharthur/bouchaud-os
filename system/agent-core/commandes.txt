@@ -87,6 +87,7 @@ nano | fichiers | action | <fichier> | Modifier un fichier dans Notes
 edit | fichiers | action | <fichier> | Modifier un fichier dans Notes
 touch | fichiers | action | <fichier> | Créer un fichier vide
 mkdir | fichiers | action | <dossier> | Créer un dossier
+dossiers | fichiers | action | [deplace] | Où vivent mes dossiers ; deplace leur donne le grand volume
 write | fichiers | danger | <fichier> <texte> | Remplacer le contenu d'un fichier
 append | fichiers | action | <fichier> <texte> | Ajouter une ligne à la fin d'un fichier
 cp | fichiers | action | <source> <destination> | Copier un fichier

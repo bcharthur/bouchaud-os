@@ -31,7 +31,7 @@ pub const RACINE: &str = "/home/atelier";
 const RESERVE_PERSIST: u64 = 262_144;
 /// La table entiere est reecrite a chaque commit : plus de calme que `/persist`.
 const CALME_MS: u64 = 3_000;
-const PLAFOND_MS: u64 = 30_000;
+const PLAFOND_MS: u64 = crate::fs::ecriture_differee::PLAFOND_MS;
 /// Reste copie en memoire SOUS le verrou du RAMFS (quelques millisecondes) :
 /// la transaction aboutit meme si des fichiers changent sans arret.
 const COPIE_SOUS_VERROU: usize = 32 << 20;

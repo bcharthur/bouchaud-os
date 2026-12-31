@@ -812,6 +812,20 @@ aj::Page page_donnees() {
         else if (disque == "en_cours") l.push_back(ligne(L"Chiffrement de vos fichiers", entier(nombre("protection.chiffre"), L" %"), L"Vous pouvez travailler, et même éteindre"));
         else if (disque == "oui") l.push_back(ligne(L"Vos fichiers sont chiffrés", L"Oui", L"Votre mot de passe, ou la clé de secours, les ouvre"));
         p.groups.push_back(groupe(L"Protection", l));
+
+        // BOUCHAUD_DEMENAGEMENT_V1 : ce qui est encore sur le petit espace.
+        double reste = nombre("place.fichiers");
+        auto e = g_etat.find("place.etat");
+        std::string etat = e == g_etat.end() ? "" : e->second;
+        std::vector<aj::Row> place;
+        if (etat == "en_cours") place.push_back(ligne(L"Vos fichiers changent d'espace", L"En cours", L"Vous pouvez travailler, et même éteindre"));
+        else if (reste > 0) {
+            std::wstring combien = entier(reste, reste > 1 ? L" fichiers" : L" fichier");
+            place.push_back(bouton(L"Donner plus de place à mes fichiers", L"64 Go au lieu de 64 Mo, avec leurs versions d'avant", L"Déplacer", 3));
+            place.push_back(ligne(L"À déplacer", combien, etat == "ouvert" ? L"Un fichier est encore ouvert : fermez-le, puis recommencez"
+                : etat == "echec" ? L"Le déplacement n'a pas pu se faire ; rien n'a changé" : L"Ils garderont la même place pour vous"));
+        } else if (etat == "fait") place.push_back(ligne(L"Vos fichiers ont tout l'espace", L"64 Go", L"Avec leurs versions d'avant"));
+        if (!place.empty()) p.groups.push_back(groupe(L"Place", place));
     }
     if (!g_efface) {
         aj::Row b;

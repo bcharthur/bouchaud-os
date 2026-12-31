@@ -88,6 +88,10 @@ fn systeme(t: &mut String) {
         (true, Some(p)) => writeln!(t, "protection.disque=en_cours\nprotection.chiffre={p}"),
         _ => writeln!(t, "protection.disque={}", if crate::fs::atelier::chiffrable() { "possible" } else { "non" }),
     };
+    let _ = writeln!(t, "place.etat={}", crate::fs::demenagement::etat());
+    if let Some((fichiers, octets)) = crate::fs::demenagement::reste() {
+        let _ = writeln!(t, "place.fichiers={fichiers}\nplace.mo={}", octets.div_ceil(1 << 20));
+    }
     let _ = writeln!(t, "ecran.trames={}", m.desktop_frames);
     let _ = writeln!(t, "processus.nombre={}", crate::kernel::process::count());
 }
