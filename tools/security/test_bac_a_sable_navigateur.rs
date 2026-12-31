@@ -627,12 +627,16 @@ fn le_profil_persistant_n_ouvre_rien_d_autre() {
 /// BOUCHAUD_SECRETS_V1 : les chemins fermes a une application installee.
 #[test]
 fn les_identifiants_et_le_systeme_sont_nommes() {
-    for path in ["/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
+    for path in ["/home/atelier/.secrets/wifi", "/home/atelier/.pourquoi", "/avant/2026-12-30 23h40/.secrets/bluetooth", "/avant/2026-12-30 23h40/.pourquoi",
+        "/avant/2026-12-30 23h40/.navigateur-bouchaud/ladybird/data/cookies", "/persist/.bouchaud/wifi",
+        "/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
         "/home/atelier/.config/gh/hosts.yml", "/home/atelier/x/gh/hosts.yml", "/persist/home/root/.git-credentials",
         "/persist/.bouchaud/wifi", "/home/atelier/.donnees/Carnet.bo/lignes", "/persist/.donnees/Autre/a", "/persist/.donnees",
         "/home/atelier/.avant", "/home/atelier/.avant/Carnet.bo/donnees/lignes", "/persist/.avant/Carnet.bo/programme", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",
         "/tmp/.X11-unix/X64", "/tmp/xfb/64/Xvfb_screen0", "/tmp/xfb/99.verrou", "/tmp/xfb/99999999999", "/home/atelier/.ash_history",
-        "/home/atelier/.ssh", "/home/autre/.ssh/known_hosts", "/home/atelier/.cargo/credentials.toml"] {
+        "/home/atelier/.ssh", "/home/autre/.ssh/known_hosts", "/home/atelier/.cargo/credentials.toml",
+        "/avant/2026-12-30 23h40/.donnees/Carnet/notes", "/avant/2026-12-30 23h40/.avant/Carnet/notes", "/avant/2026-12-30 23h40/.ssh/id",
+    ] {
         assert!(chemins::secret(path), "{path}");
     }
     for path in ["/home/atelier", "/home/atelier/.config", "/home/atelier/.config/putty/x", "/home/atelier/.wine/system.reg",
@@ -654,4 +658,5 @@ fn les_identifiants_et_le_systeme_sont_nommes() {
         "/tmp/.wine-0/x", "/var/cache/fontconfig/x", "/home/atelier/Documents/x", "/usrx/y"] {
         assert!(!chemins::reserve_au_systeme(path), "{path}");
     }
+    assert!(chemins::fige("/avant") && chemins::fige("/avant/2026-12-30 23h40/a") && !chemins::fige("/avantage") && !chemins::fige("/home/avant"));
 }

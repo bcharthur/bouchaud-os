@@ -278,10 +278,21 @@ fil_body = function_body(wm, "fn fil_bureau()")
 req(fil_body, "fil_bureau introuvable")
 req("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER" in fil_body,
     "preuve d'entree dans le fil desktop absente")
-req("boucle();" in fil_body,
-    "fil_bureau ne lance pas la boucle du WM")
-req("task::exit_current(0)" in fil_body,
-    "fil_bureau ne termine pas via task::exit_current")
+# BOUCHAUD_BUREAU_RELEVE_V1 : le demarrage et la releve finissent par le meme
+# corps, `vit`, qui seul lance la boucle et seul termine le fil.
+releve_body = function_body(wm, "pub fn fil_bureau_releve()")
+req(releve_body, "fil_bureau_releve introuvable")
+for nom, corps in (("fil_bureau", fil_body), ("fil_bureau_releve", releve_body)):
+    req(corps.rstrip(" \n}").endswith("vit()"),
+        f"{nom} ne finit pas par vit()")
+    req("boucle();" not in corps,
+        f"{nom} lance la boucle du WM sans passer par vit()")
+vit_body = function_body(wm, "fn vit()")
+req(vit_body, "vit introuvable")
+req("boucle();" in vit_body,
+    "le fil du bureau ne lance pas la boucle du WM")
+req("task::exit_current(0)" in vit_body,
+    "le fil du bureau ne termine pas via task::exit_current")
 
 for token in (
     "BOUCHAUD_STAGE2_WINDOW_MANAGER_READY",
@@ -399,22 +410,15 @@ req("PRESENTS_COPIES.fetch_add" in gfx
     "accounting GOP damage incomplet")
 
 # --- Contrat de cloture Stage 2 : shell graphique robuste --------------------
-req("BOUCHAUD_STAGE2_TREE_LOCK_SAFE" in commands and "BOUCHAUD_TREE_ITERATIF_V1" in commands,
-    "correctif tree/VFS absent")
-# BOUCHAUD_TREE_ITERATIF_V1 remplace la recursion par un parcours pur et
-# iteratif ; l'invariant garde est le meme, renforce : le verrou VFS est pris
-# UNE fois, dans un bloc, pour un instantane, et rendu AVANT toute impression.
-tree_body = function_body(commands, "pub fn tree(")
-req(tree_body, "tree introuvable")
-debut = tree_body.find("let resultat = {")
-fin = tree_body.find("\n    };", debut)
-req(debut >= 0 and fin > debut and "lignes_arbre(" in tree_body[debut:fin],
-    "tree ne releve pas son instantane sous un seul verrou")
-req(tree_body.count("ramfs::fs()") == 1 and "ramfs::fs()" in tree_body[debut:fin],
-    "tree reprend le verrou VFS hors du bloc d'instantane")
-req("println!" not in tree_body[debut:fin] and "print!" not in tree_body[debut:fin],
-    "tree imprime sous le verrou VFS")
-req("fn tree_rec(" not in commands, "tree redevenu recursif")
+# `tree` et `find` ne tiennent plus le verrou du VFS : ils sont hors du noyau, et
+# leur parcours y reste iteratif et borne.
+parcours_outils = read("userland/apps/outils/parcours.rs")
+req("fn tree" not in commands and "fn find" not in commands and "c::outils(line, *cwd)" in read("src/shell/mod.rs")
+    and "BOUCHAUD_TREE_ITERATIF_V1" in parcours_outils and "INDENTATION_MAX" in parcours_outils,
+    "tree/find de retour dans le noyau, ou parcours non borne")
+# BOUCHAUD_TREE_ITERATIF_V1 remplace la recursion par un parcours pur et iteratif,
+# hors du noyau : aucun chemin du shell ne peut plus imprimer sous le verrou VFS.
+req("fn tree_rec(" not in commands + parcours_outils, "tree redevenu recursif")
 
 
 # --- Contrat Stage 2 FINAL V2 : image et runner Ladybird ---------------------

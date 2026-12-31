@@ -31,8 +31,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOTS = ROOT / "src" / "net" / "security" / "tls" / "roots.rs"
-VALIDATE = ROOT / "src" / "net" / "security" / "tls" / "validate.rs"
+ROOTS = ROOT / "system" / "tls-core" / "src" / "roots.rs"
+VALIDATE = ROOT / "system" / "tls-core" / "src" / "validate.rs"
 
 
 def fail(msg: str) -> None:

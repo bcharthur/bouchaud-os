@@ -63,10 +63,10 @@ class Banc(BancUtilisable):
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
 
     def joue(self):
-        atlas = self.attend(r"BOUCHAUD_ATLAS_POLICE tailles=(\d+)", self.o.attente_boot)
+        atlas = self.attend(r"BOUCHAUD_ATLAS_POLICE tailles=(\d+) \S+ mono=(\d+)", self.o.attente_boot)
         lance = self.attend(r"BOUCHAUD_APP_LAUNCH chemin=/bin/notes-gui pid=(\d+)", 60)
         prete = self.attend(r"NOTES_GUI_PRETE pid=(\d+) fichier=(\S+) durable=(\d) octets=(\d+) police=(\d)", 60)
-        self.exige(atlas is not None and int(atlas.group(1)) == 5, "le noyau publie l'atlas de police d'Atelier (5 tailles)")
+        self.exige(atlas is not None and int(atlas.group(1)) == 5 and int(atlas.group(2)) > 0, "le noyau publie l'atlas de police d'Atelier (5 tailles, et celle du Terminal)")
         self.exige(lance is not None and prete is not None and lance.group(1) == prete.group(1),
                    "le bureau ouvre Notes : le processus ring 3 /bin/notes-gui")
         if not prete:

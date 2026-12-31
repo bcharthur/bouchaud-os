@@ -127,6 +127,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/taches-bureau
 
+      - name: Bluetooth hors du noyau -- clavier, enceinte, appareil hostile (fausse cle USB)
+        run: |
+          command -v musl-gcc >/dev/null || sudo apt-get install -y -qq musl-tools
+          python3 tools/ci/banc_bluetooth.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/bluetooth
+
       # BOUCHAUD_USB_GESTIONNAIRE_V1 : clavier puis cles branches a chaud,
       # montage, formatage depuis l'interface, ecriture, ejection, arrachage ;
       # `fsck.fat` et `mtype` jugent l'image de la cle hors de la machine.
@@ -136,6 +143,14 @@ jobs:
           python3 tools/ci/banc_usb_bureau.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/usb-bureau
+
+      # BOUCHAUD_SAUVEGARDE_V1 : sauvegarder ses documents sur la cle, garder les
+      # anciennes versions, refuser ce qui ne tient pas. Meme juge exterieur.
+      - name: Bureau noyau -- sauvegarde sur cle USB (TCG)
+        run: |
+          python3 tools/ci/banc_sauvegarde.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/sauvegarde
 
       # BOUCHAUD_PERMISSIONS_V1 : une application telechargee n'ouvre ni
       # document, ni prise reseau, ni cle sans la reponse de la personne.
@@ -154,6 +169,14 @@ jobs:
           python3 tools/ci/banc_api_native.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
+
+      # BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services dans une application ;
+      # une copie sous un autre nom n'arrete pas le navigateur.
+      - name: Bureau noyau -- Insights (TCG)
+        run: |
+          python3 tools/ci/banc_insights.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/insights-bureau
 
       # BOUCHAUD_PARTAGE_V1 : deux applications se parlent, la personne ayant choisi.
       - name: Bureau noyau -- partager entre applications (TCG)
@@ -197,6 +220,12 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --carte e1000e \
             --sortie target/reseau-sur
+      - name: Bureau noyau -- reseau chiffre, carte Intel a plusieurs files (TCG)
+        run: |
+          python3 tools/ci/banc_reseau_sur.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --carte igb \
+            --sortie target/reseau-sur-igb
 
       # BOUCHAUD_SERVICE_V1 : le reseau local joint une application, si la personne le veut.
       - name: Bureau noyau -- application jointe par le reseau local (TCG)
@@ -230,6 +259,20 @@ jobs:
           python3 tools/ci/banc_reglages.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/reglages
+
+      # BOUCHAUD_HISTORIQUE_V1 : quoi, pourquoi, et « Annuler » ; garde apres un arret brutal.
+      - name: Bureau noyau -- « Pourquoi ? » et « Annuler » (TCG)
+        run: |
+          python3 tools/ci/banc_historique.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/historique
+
+      # BOUCHAUD_POURQUOI_V1 : qui a modifie ce document, qui a utilise Internet.
+      - name: Bureau noyau -- « Pourquoi ce fichier a change ? » (TCG)
+        run: |
+          python3 tools/ci/banc_pourquoi.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/pourquoi
 
       # BOUCHAUD_ASSISTANT_AGIT_V1 : l'accord vient de la personne, jamais du modele.
       - name: Bureau noyau -- l'Assistant agit apres accord (TCG)
@@ -286,6 +329,8 @@ jobs:
             target/taches-bureau/*.png
             target/usb-bureau/serie.log
             target/usb-bureau/*.png
+            target/sauvegarde/serie.log
+            target/sauvegarde/*.png
             target/permissions-bureau/serie.log
             target/permissions-bureau/*.png
             target/journal-bureau/serie.log

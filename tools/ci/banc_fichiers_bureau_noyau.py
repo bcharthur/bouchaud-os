@@ -153,7 +153,7 @@ class Banc(BancUtilisable):
         # devant : le bord gauche de Fichiers depasse, un clic le ramene.
         self.clique_zone(30, 400)
         self.capture("1-ouverture")
-        self.clique_zone(88, 373)  # barre laterale : Temporaire
+        self.clique_zone(88, 402)  # barre laterale : Temporaire, sous Applications
         time.sleep(1)
         self.capture("2-tmp")
         # Clic droit dans le vide : « Nouveau fichier » est la 2e entree.
@@ -187,7 +187,7 @@ class Banc(BancUtilisable):
         self.clique(910, 684)  # l'icone Fichiers de l'ilot des applications
         if not self.ouverte(depuis, 30, "le bureau est vivant et rouvre Fichiers"):
             return
-        self.clique_zone(88, 373)
+        self.clique_zone(88, 402)
         time.sleep(1)
         self.tape("right", "right", "right", "ret")
         notes = self.attend(r"BOUCHAUD_APP_LAUNCH chemin=/bin/notes-gui", 20, depuis)

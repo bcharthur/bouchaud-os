@@ -38,7 +38,7 @@ pub mod net {
     }
 }
 
-#[path = "../../src/gui/png.rs"]
+#[path = "../../userland/libs/image/png.rs"]
 mod png;
 
 /// L'image de reference : un damier avec un degrade d'alpha, choisi pour que

@@ -45,7 +45,8 @@ sed -i -e 's#tools/release/nouvelle_application.sh "Mes courses" ~/courses#./bo 
   -e 's#tools/release/build_application.sh ~/courses "Mes courses.bo"#./bo construit ~/courses "Mes courses.bo"#' \
   -e 's#`build_application.sh`#`./bo construit`#; s#\[NATIVE_ABI.md\](NATIVE_ABI.md)#`docs/current/NATIVE_ABI.md`, dans le dépôt du système#' \
   -e 's#tools/release/signe_application.py --neuve ~/cles/editeur.pem  *\##./bo cle ~/cles/editeur.pem      \##' \
-  -e '/^## Sans ce dépôt/,/^## La première/{/^## La première/!d}' -e '/^Preuve du gabarit/d' "$KIT/GUIDE.md"
+  -e '/^## Sans ce dépôt/,/^## La première/{/^## La première/!d}' -e '/^Preuve du gabarit/d' \
+  -e 's#`tools/release/publie_catalogue.py --cle CLE.pem` les lit#le système les lit#; s# Preuve : `tools/ci/banc_catalogue.py`.*##; s#de ce dépôt, une liste signée#du dépôt du système (github.com/bcharthur/bouchaud-os), une liste signée#' "$KIT/GUIDE.md"
 if grep -q 'tools/release\|tools/ci' "$KIT/GUIDE.md"; then echo "KIT_REFUS le guide renvoie au depot" >&2; exit 1; fi
 if grep -rlF "$RACINE" "$KIT"; then echo "KIT_REFUS un fichier du kit nomme ce depot" >&2; exit 1; fi
 

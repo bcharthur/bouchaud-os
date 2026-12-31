@@ -4,3 +4,5 @@
 # crate x86_64 0.14...). rustup installe automatiquement cette version.
 channel = "nightly-2026-06-01"
 components = ["rust-src", "llvm-tools-preview"]
+# `build.rs` construit `/bin/outils`, un programme ordinaire.
+targets = ["x86_64-unknown-linux-musl"]

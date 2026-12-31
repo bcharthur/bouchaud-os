@@ -44,6 +44,7 @@ class Banc(banc_api_native.Banc):
         subprocess.run(["sh", "userland/apps/visuels/construit.sh", str((scen / "bin/visuels-widgets").resolve())], cwd=RACINE, check=True)
         shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices", dirs_exist_ok=True)
         (scen / "garde-vm-vivante").write_text("")
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True, stdout=subprocess.DEVNULL)
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Chute.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",

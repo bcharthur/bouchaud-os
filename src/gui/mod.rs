@@ -41,9 +41,11 @@ pub mod demarrage_navigateur;
 pub mod services;
 #[cfg(volume_rr_rust)]
 pub(crate) mod connexion;
+pub mod pointeur_clavier;
 pub mod power_screen;
 pub mod accueil;
 pub mod verrou;
+pub mod veille;
 pub mod client;
 pub mod key_queue;
 pub mod chaine;
@@ -136,6 +138,7 @@ pub mod widgets;
 pub mod window;
 pub mod window_manager;
 pub mod recherche;
+pub mod reprise;
 pub mod verif_rendu;
 pub mod windowing;
 pub mod theme;
@@ -144,7 +147,6 @@ pub mod atelier;
 pub mod graphics;
 
 pub mod texte;
-pub mod png;
 pub mod icones;
 pub mod font;
 

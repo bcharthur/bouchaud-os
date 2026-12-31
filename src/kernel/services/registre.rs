@@ -626,11 +626,13 @@ impl Registre {
     /// C'est ce qu'il faut a une barre d'etat : « quelque chose ne va pas, et
     /// voici quoi », sans derouler trente lignes.
     pub fn pire(&self) -> Option<&Entree> {
-        self.entrees[..self.occupees]
-            .iter()
-            .filter(|e| e.etat.problematique())
-            .max_by_key(|e| e.etat)
+        pire_de(self.entrees())
     }
+}
+
+/// La meme question, posee a un instantane.
+pub fn pire_de(entrees: &[Entree]) -> Option<&Entree> {
+    entrees.iter().filter(|e| e.etat.problematique()).max_by_key(|e| e.etat)
 }
 
 // ---------------------------------------------------------------------------

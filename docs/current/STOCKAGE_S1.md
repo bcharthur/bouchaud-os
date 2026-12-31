@@ -55,6 +55,31 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - Notes ouvre et enregistre **n'importe quel chemin**. Sous `/persist`, F2 est une transaction disque immédiate (sémantique `fsync`), et la marque PERSIST suit le fichier réellement édité.
 - La barre d'état de Fichiers indique « Gardé sur le disque » ou « Effacé à l’extinction », selon le dossier courant.
 
+### 5. Les versions d'avant (`BOUCHAUD_AVANT_V1`)
+
+`/home/atelier` (64 Gio, copie sur écriture) garde ses anciens états. `/avant` en montre un dossier par date, que Fichiers ouvre par « Versions d'avant ».
+
+- **Rien de plus à écrire** : l'état qu'un commit remplace est encore entier sur le disque ; il suffit de ne pas rendre sa place. Le superbloc en nomme douze au plus, dans des octets que les noyaux d'avant écrivaient à zéro. Un retour A/B relit donc la même zone et oublie seulement l'historique.
+- **Lesquels** : un par quart d'heure au plus, puis de plus en plus espacés, deux mois au plus (`avant_a_oublier`).
+- **Lecture seule pour tous**, root compris. Aucune commande n'efface un état : un programme qui effacerait ou chiffrerait tout le volume n'atteint pas `/avant`. Quand la place manque, le plus ancien cède la sienne ; remplir le disque reste donc un moyen d'en perdre.
+- **« Remettre à sa place »** recopie l'élément où il était et met d'abord la version actuelle à la corbeille : la reprise se défait aussi.
+- Documents, Images et la corbeille mènent à ce volume **s'ils sont encore vides**, comme Téléchargements. Un dossier déjà rempli reste dans `/persist`, sans versions d'avant : rien n'est déplacé sans la personne.
+- Ce qu'on efface reste lisible dans `/avant` jusqu'à deux mois. « Supprimer toutes mes données » efface aussi les états d'avant. « Effacer » une application dans Permissions, non : ses données d'avant y restent, refusées aux autres applications.
+- Deux dates restent ouvertes en mémoire à la fois. Une troisième en referme une où aucun programme ne se trouve ; s'il y en a partout, le programme délogé voit un dossier vide, jamais le contenu d'une autre date.
+- Une application a besoin de la permission « Mes fichiers » pour lire `/avant` ; les identifiants et les données privées des autres y restent refusés.
+
+### 6. Illisible sans le mot de passe (`BOUCHAUD_CHIFFREMENT_V1`)
+
+Réglages → Données → Protection : « Choisir un mot de passe », puis « Chiffrer mes fichiers ». Rien n'est chiffré sans ce geste.
+
+- **Le chiffre** : AES‑256‑XTS, secteur par secteur (`src/fs/chiffre_format.rs`), par les instructions AES du processeur ; sans elles, le bouton n'existe pas. La clé, tirée au sort, est scellée deux fois (ChaCha20‑Poly1305 sous scrypt) : par le mot de passe, et par une clé de secours de 25 caractères montrée une seule fois.
+- **Pendant qu'on travaille** : le volume se convertit par tranches de 8 Mio, chacune passant d'abord par un journal. Éteindre ou couper le courant n'importe quand ne perd rien ; la suite reprend après le mot de passe. L'espace libre est mis à zéro : ce qu'on y avait effacé part aussi.
+- **Au démarrage**, l'écran demande le mot de passe avant le bureau. Un code court ou un schéma n'ouvrent pas un volume fermé.
+- **Un seul vérificateur** : `/persist` n'est pas chiffré, et l'empreinte du mot de passe qui s'y trouvait s'attaquait bien plus vite que l'en-tête du volume. Elle est retirée du disque, anciennes copies comprises, avant que la conversion ne commence.
+- **Un noyau d'avant** (retour A/B) voit une zone abîmée et n'y écrit rien : les fichiers sont là au retour du nouveau.
+
+Ce que cela ne fait pas : voir [les limites](KNOWN_LIMITATIONS.md) et [le modèle de sécurité](SECURITY_MODEL.md#un-disque-volé).
+
 ## Preuves
 
 | Preuve | Résultat |
@@ -63,6 +88,11 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `run_coupure_persistance.sh` 6 cycles (écrire, fsync, renommer, fsync du dossier, coupure) | `COUPURE_PERSISTANCE_OK`, 0 incohérence, 0 régression, 0 invention |
 | `run_persist_cache.sh` | `PERSIST_CACHE_OK`. L'arbre de cache écarté compte 2103 entrées, soit 2101 fichiers et ses 2 dossiers, qui sont maintenant des entrées. L'assertion reste exacte et l'explication est en commentaire. |
 | `run_faute_persistance.sh` 3 répétitions | `FAUTE_PERSISTANCE_OK`, 0 échec, instantané 64/64 |
+| `tools/ci/run_avant.py` (KVM), 16 jours simulés, QEMU tué chaque jour | `AVANT_OK` : 12 états, chacun rend ce que son jour contenait ; 15 écritures refusées sur 15 ; tout le volume effacé, la veille intacte puis reprise |
+| `tools/ci/run_avant.py --plein` (KVM), les 64 Gio remplis | `AVANT_PLEIN_OK` : les plus anciens états cèdent leur place, l'écriture en cours aboutit |
+| `tools/ci/run_atelier_durable.py` (KVM), 8 coupures | `ATELIER_DURABLE_OK`, 0 contenu abîmé |
+| `tools/ci/banc_chiffrement.py` (KVM) : 896 Mio chiffrés pendant qu'un programme écrit et relit, trois arrêts brutaux en pleine conversion | `BANC_CHIFFREMENT_OK`, 45 contrôles : 56 documents fidèles, mauvais mot de passe refusé, clé de secours acceptée, plus aucun document ni empreinte du mot de passe lisible dans l'image du disque |
+| `tools/fs/test_chiffre_format.rs` (hôte) | 7/7 : vecteurs IEEE 1619 et RFC 7914, OpenSSL sur des secteurs quelconques |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
 
 ## Limites (prochains incréments du chantier stockage)

@@ -7,6 +7,19 @@
 
 use std::{env, fs, path::PathBuf};
 
+extern crate alloc;
+#[allow(dead_code)]
+#[path = "src/net/encoding/inflate.rs"]
+pub mod inflate;
+mod net {
+    pub mod encoding {
+        pub use crate::inflate;
+    }
+}
+#[allow(dead_code)]
+#[path = "userland/libs/image/png.rs"]
+mod png;
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(volume_rr)");
     println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
@@ -96,6 +109,10 @@ fn main() {
             .expect("ecrire la police compressee");
     }
 
+    images_embarquees(&output);
+    commandes_de_fichiers(&output);
+    service_bluetooth(&output);
+
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
         let cell_height = 10 * scale;
@@ -124,6 +141,76 @@ fn main() {
         fs::write(output.join(format!("fault-font-{scale}.bin")), atlas)
             .expect("write exception font atlas");
     }
+}
+
+/// BOUCHAUD_IMAGES_HORS_NOYAU_V1 : les images du bureau, pixels compresses
+/// (`atelier::assets::ouvre`). Le noyau ne lit pas de PNG.
+fn images_embarquees(sortie: &std::path::Path) {
+    println!("cargo:rerun-if-changed=userland/libs/image/png.rs");
+    for dossier in ["apps", "fichiers", "logo", "symboles"] {
+        let source = format!("src/assets/atelier/{dossier}");
+        println!("cargo:rerun-if-changed={source}");
+        let sortie = sortie.join("atelier").join(dossier);
+        fs::create_dir_all(&sortie).expect("dossier des images");
+        for entree in fs::read_dir(&source).expect("images du bureau") {
+            let chemin = entree.expect("image du bureau").path();
+            if chemin.extension().is_none_or(|e| e != "png") { continue; }
+            let image = png::decode(&fs::read(&chemin).expect("lire une image"))
+                .unwrap_or_else(|| panic!("{} illisible", chemin.display()));
+            let cotes = [image.largeur, image.hauteur].map(|c| u16::try_from(c).expect("image trop grande"));
+            let mut octets: Vec<u8> = cotes.iter().flat_map(|c| c.to_le_bytes()).collect();
+            let pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+            octets.extend(miniz_oxide::deflate::compress_to_vec(&pixels, 10));
+            fs::write(sortie.join(chemin.file_stem().unwrap()).with_extension("img"), octets).expect("ecrire une image");
+        }
+    }
+}
+
+/// BOUCHAUD_OUTILS_RING3_V1 : les commandes de fichiers du shell, un programme
+/// de l'anneau 3 range dans le noyau et pose dans `/bin` au demarrage.
+fn commandes_de_fichiers(output: &std::path::Path) {
+    let source = "userland/apps/outils/outils.rs";
+    println!("cargo:rerun-if-changed=userland/apps/outils");
+    let programme = output.join("outils");
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    // Rien de cette machine dans le programme : deux constructions sont identiques.
+    let etat = std::process::Command::new(rustc)
+        .args(["--edition=2021", "--crate-name=outils", "--target=x86_64-unknown-linux-musl", "-Copt-level=s", "-Clto=fat",
+            "-Ccodegen-units=1", "-Cpanic=abort", "-Cstrip=symbols", "-Clinker=rust-lld", "-Dwarnings"])
+        .arg(format!("--remap-path-prefix={}=.", env::current_dir().expect("depot").display()))
+        .arg("-o").arg(&programme).arg(source)
+        .env_remove("RUSTC_WRAPPER").env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .status().expect("lancer rustc");
+    assert!(etat.success(), "{source} ne se construit pas : rustup target add x86_64-unknown-linux-musl");
+    embarque(&programme, &output.join("outils.deflate"));
+}
+
+/// BOUCHAUD_BLUETOOTHD_V1 : le Bluetooth, un programme que le noyau porte et confine.
+fn service_bluetooth(output: &std::path::Path) {
+    let ici = env::current_dir().expect("depot");
+    let projet = ici.join("userland/services/bluetoothd");
+    println!("cargo:rerun-if-changed=userland/services/bluetoothd");
+    let cible = output.join("bluetoothd");
+    let mut cargo = std::process::Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    // Les reglages du noyau (`target`, `RUSTFLAGS`) ne sont pas les siens. Depuis la
+    // racine, son `.cargo/config.toml` ne s'applique pas.
+    for (nom, _) in env::vars_os() {
+        let nom = nom.to_string_lossy().into_owned();
+        if nom.starts_with("CARGO_") && nom != "CARGO_HOME" && nom != "CARGO_NET_OFFLINE" || nom.starts_with("RUSTC") || nom == "RUSTFLAGS" { cargo.env_remove(nom); }
+    }
+    if let Some(rustc) = env::var_os("RUSTC") { cargo.env("RUSTC", rustc); }
+    let etat = cargo.current_dir("/").args(["build", "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
+        .arg(projet.join("Cargo.toml")).arg("--target-dir").arg(&cible)
+        .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
+        .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--remap-path-prefix={}=.", ici.display()))
+        .status().expect("lancer cargo");
+    assert!(etat.success(), "bluetoothd ne se construit pas");
+    embarque(&cible.join("x86_64-unknown-linux-musl/release/bluetoothd"), &output.join("bluetoothd.deflate"));
+}
+
+fn embarque(programme: &std::path::Path, sortie: &std::path::Path) {
+    let octets = fs::read(programme).expect("lire un programme");
+    fs::write(sortie, miniz_oxide::deflate::compress_to_vec(&octets, 10)).expect("ecrire un programme");
 }
 
 /// Le commit court, lu depuis git au moment de la construction.

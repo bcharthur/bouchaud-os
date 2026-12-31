@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC AND BSD-3-Clause
 // Liaison noyau ; sequence derivee d'OpenBSD if_iwx.c (ISC) : voir THIRD_PARTY_LICENSES/.
-//! Liaison noyau du pilote iwx (AX200) : PCI, MMIO, DMA, firmware depuis le
+//! Liaison noyau du pilote iwx (AX200, AX201) : PCI, MMIO, DMA, firmware depuis le
 //! VFS, et sequence de demarrage JUSQU'A « ALIVE » (BOUCHAUD_IWX_PILOTE_V1).
 //!
 //! Chaque etape est journalisee (`BOUCHAUD_IWX etape=... statut=...`) et
@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
 
-use super::ctxt;
+use super::{carte, ctxt};
 use super::fw::Firmware;
 use super::hw::{Bus, ErreurHw, Nic};
 use super::moteur::{Evenement, Memoire, Moteur, Zone};
@@ -25,9 +25,6 @@ use crate::arch::x86_64::pci::{self, Bar};
 use crate::kernel::memory;
 use crate::kernel::sync::SleepMutex;
 
-pub const VENDEUR_INTEL: u16 = 0x8086;
-pub const PERIPHERIQUE_AX200: u16 = 0x2723;
-pub const CHEMIN_FIRMWARE: &str = "/lib/firmware/iwlwifi-cc-a0-77.ucode";
 
 /// Acces MMIO au BAR0.
 pub struct Mmio {
@@ -96,11 +93,11 @@ fn echec(e: Etape, raison: String) {
     ETAT.lock().echec = Some(raison);
 }
 
-/// L'AX200 est-il present ?
+/// Une carte que ce pilote conduit est-elle presente ?
 pub fn present() -> Option<pci::PciDevice> {
     let mut trouve = None;
     pci::parcours(&mut |d| {
-        if d.vendor == VENDEUR_INTEL && d.device == PERIPHERIQUE_AX200 {
+        if carte::connue(d.vendor, d.device) {
             trouve = Some(*d);
             return false;
         }
@@ -276,29 +273,44 @@ fn alloue(taille: usize) -> Option<Dma> {
 
 /// Un seul demarrage a la fois : le fil du boot et la commande `wifi demarre`
 /// ne doivent pas programmer la carte en meme temps.
-static DEMARRAGE_EN_COURS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static DEMARRAGE_EN_COURS: SleepMutex<()> = SleepMutex::new(());
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous du pilote que tient le fil appelant.
+pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + MOTEUR.est_a_moi() as u32 + DEMARRAGE_EN_COURS.est_a_moi() as u32 }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_verrous() {
+    WIFI_CONNECTE.store(false, core::sync::atomic::Ordering::Release);
+    ETAT.rend_abandonne();
+    MOTEUR.rend_abandonne();
+    DEMARRAGE_EN_COURS.rend_abandonne();
+}
+/// `panic-test wifi` : ce fil tombe en tenant la carte.
+pub fn essai_de_releve() {
+    if !crate::kernel::releve::essai_du("wifi") { return; }
+    let (_moteur, _etat) = (MOTEUR.lock(), ETAT.lock());
+    crate::kernel::releve::essai("wifi");
+}
 /// Fil de demarrage automatique : 0 non cree, 1 cree, 2 execute.
 pub static DEMARRAGE_AUTO: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-/// Demarre l'AX200 jusqu'a `Pret`. Rend l'etape atteinte.
+/// Demarre la carte jusqu'a `Pret`. Rend l'etape atteinte.
 pub fn demarre() -> Etape {
     use core::sync::atomic::Ordering;
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else {
         crate::serial_println!("BOUCHAUD_IWX demarrage deja en cours");
         return ETAT.lock().etape;
-    }
+    };
     // L'ancien moteur ne doit plus toucher la carte pendant qu'on la reinitialise.
     WIFI_CONNECTE.store(false, Ordering::Release);
     *MOTEUR.lock() = None;
-    let e = demarre_exclusif();
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
-    e
+    demarre_exclusif()
 }
 
 /// Eteint la radio : la carte n'ecrit plus en memoire, puis repart de zero.
 pub fn eteint() {
     use core::sync::atomic::Ordering;
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return; }
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else { return };
     WIFI_CONNECTE.store(false, Ordering::Release);
     let mut moteur = MOTEUR.lock();
     if let Some(dev) = present() {
@@ -316,16 +328,15 @@ pub fn eteint() {
     *moteur = None;
     drop(moteur);
     etape(Etape::Aucune, "radio eteinte");
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
 }
 
 fn demarre_exclusif() -> Etape {
     ETAT.lock().echec = None;
     let Some(dev) = present() else {
-        echec(Etape::Aucune, String::from("aucun AX200 (8086:2723) sur le bus PCI"));
+        echec(Etape::Aucune, String::from("aucune carte Intel AX200 ou AX201 sur le bus PCI"));
         return Etape::Aucune;
     };
-    etape(Etape::Detecte, &alloc::format!("pci={:02x}:{:02x}.{}", dev.bus, dev.slot, dev.func));
+    etape(Etape::Detecte, &alloc::format!("pci={:02x}:{:02x}.{} produit={:04x}", dev.bus, dev.slot, dev.func, dev.device));
     pci::enable_bus_master(&dev);
     // Comme OpenBSD : RETRY_TIMEOUT (octet 0x41) a zero, pour que les reprises
     // PCI ne genent pas les etats C3 ; ligne INTx coupee, le moteur scrute.
@@ -352,8 +363,15 @@ fn demarre_exclusif() -> Etape {
     let mut nic = Nic::new(Mmio { base });
 
     // Firmware d'abord : on ne reveille pas la carte pour rien.
-    let Some(octets) = lit_firmware(CHEMIN_FIRMWARE) else {
-        echec(Etape::BarMappe, alloc::format!("firmware absent : {}", CHEMIN_FIRMWARE));
+    let (rev, rf) = (nic.bus.lit32(CSR_HW_REV), nic.bus.lit32(CSR_HW_RF_ID));
+    let Some(puce) = carte::identifie(dev.device, rev, rf) else {
+        echec(Etape::BarMappe, alloc::format!("puce inconnue : hw_rev={:#x} rf_id={:#x}", rev, rf));
+        return Etape::BarMappe;
+    };
+    crate::serial_println!("BOUCHAUD_IWX carte={} integree={} rf_id={:#x}", puce.nom, puce.integree.is_some() as u8, rf);
+    nic.integree = puce.integree;
+    let Some(octets) = lit_firmware(puce.firmware) else {
+        echec(Etape::BarMappe, alloc::format!("firmware absent : {}", puce.firmware));
         return Etape::BarMappe;
     };
     let fw = match Firmware::analyse(octets) {
@@ -597,10 +615,10 @@ fn ie_rsn_de_balise(t: &[u8], bssid: &[u8; 6]) -> Option<Vec<u8>> {
 }
 
 /// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable
-/// sous QEMU, ou aucun AX200 n'existe.
+/// sous QEMU, ou aucune de ces cartes n'existe (celui de l'AX200, alors).
 pub fn verifie_firmware() -> Result<String, String> {
-    let octets = lit_firmware(CHEMIN_FIRMWARE)
-        .ok_or_else(|| alloc::format!("firmware absent : {}", CHEMIN_FIRMWARE))?;
+    let ax200 = carte::identifie(carte::AX200, 0, 0).map_or("", |c| c.firmware);
+    let octets = lit_firmware(ax200).ok_or_else(|| alloc::format!("firmware absent : {}", ax200))?;
     let taille = octets.len();
     let fw = Firmware::analyse(octets).map_err(|e| alloc::format!("firmware invalide : {:?}", e))?;
     let d = ctxt::sections_regulieres(&fw);

@@ -130,6 +130,13 @@ pub fn ecran_prive(path: &str) -> bool {
     }))
 }
 
+/// `fs::secrets`, et le journal de `kernel::pourquoi` : des noms de documents.
+const SECRETS_DES_RADIOS: &str = ".secrets";
+const POURQUOI: &str = ".pourquoi";
+/// Le profil du navigateur, dans la table du volume chiffre (`fs::navigateur`) :
+/// un etat d'avant le montre sous ce nom.
+pub const PROFIL_CHIFFRE: &str = ".navigateur-bouchaud";
+
 /// Les identifiants et la vie privee de l'utilisateur.
 pub fn secret(path: &str) -> bool {
     if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
@@ -138,7 +145,12 @@ pub fn secret(path: &str) -> bool {
     // Les donnees d'une application native, et la copie qu'en garde sa mise a jour :
     // ce sont les memes octets.
     if ["/persist/", "/home/atelier/"].iter().filter_map(|b| path.strip_prefix(b))
-        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
+        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT, SECRETS_DES_RADIOS, POURQUOI, PROFIL_CHIFFRE].iter().any(|d| sous_arbre(r, d))) {
+        return true;
+    }
+    // Un etat d'avant garde les memes octets sous `/avant/DATE/`.
+    if path.strip_prefix("/avant/").and_then(|r| r.split_once('/'))
+        .is_some_and(|(_, r)| [DONNEES_PRIVEES, VERSIONS_D_AVANT, SECRETS_DES_RADIOS, POURQUOI, PROFIL_CHIFFRE].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
     if ecran_prive(path) {
@@ -167,6 +179,10 @@ fn programme_installe(path: &str) -> bool {
             || path.strip_prefix(racine).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.starts_with('.'))
     })
 }
+
+/// BOUCHAUD_AVANT_V1 : les etats d'avant ne se modifient pas, qui que l'on soit.
+/// Un programme qui chiffrerait ou effacerait tout ne peut pas les atteindre.
+pub fn fige(path: &str) -> bool { sous_arbre(path, "/avant") }
 
 /// Ce que le systeme et le terminal executent : y ecrire serait agir plus tard
 /// avec les droits d'un autre.

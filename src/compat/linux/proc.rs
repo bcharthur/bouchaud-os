@@ -244,6 +244,7 @@ fn construit_fils(
         temps_recycle: task::TempsRecycle::neuf(),
         appels: task::AppelsSyscall::neuf(),
         natif: core::sync::atomic::AtomicBool::new(parent.natif.load(core::sync::atomic::Ordering::Acquire)),
+        gele: core::sync::atomic::AtomicBool::new(false),
     });
     task::register_process(child.clone());
 

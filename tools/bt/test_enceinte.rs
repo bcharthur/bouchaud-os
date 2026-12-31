@@ -1,13 +1,13 @@
 //! Banc hote de l'enceinte Bluetooth : l'automate complet contre une enceinte
 //! SIMULEE, de la recherche au flux.
 //!     rustc --edition 2021 --test -o /tmp/enceinte tools/bt/test_enceinte.rs && /tmp/enceinte
-#[path = "../../src/drivers/bluetooth/enceinte.rs"]
+#[path = "../../userland/services/bluetoothd/src/enceinte.rs"]
 mod enceinte;
-#[path = "../../src/drivers/bluetooth/hci.rs"]
+#[path = "../../userland/services/bluetoothd/src/hci.rs"]
 mod hci;
-#[path = "../../src/drivers/bluetooth/l2cap.rs"]
+#[path = "../../userland/services/bluetoothd/src/l2cap.rs"]
 mod l2cap;
-#[path = "../../src/drivers/bluetooth/sbc.rs"]
+#[path = "../../userland/services/bluetoothd/src/sbc.rs"]
 mod sbc;
 use enceinte::*;
 
@@ -21,6 +21,7 @@ fn evt(code: u8, c: &[u8]) -> Vec<u8> { [&[code, c.len() as u8], c].concat() }
 struct Fausse {
     retenue: Option<[u8; 16]>,
     refuse_appairage: bool,
+    taille_cle: u8,
     sans_reponse: bool,
     codec: [u8; 4],
     points: Vec<u8>,
@@ -34,7 +35,7 @@ struct Fausse {
 
 impl Fausse {
     fn neuve() -> Self {
-        Fausse { retenue: None, refuse_appairage: false, sans_reponse: false, codec: [0xFF, 0xFF, 2, 53], points: vec![4, 0x08], mtu: 895,
+        Fausse { retenue: None, refuse_appairage: false, taille_cle: 16, sans_reponse: false, codec: [0xFF, 0xFF, 2, 53], points: vec![4, 0x08], mtu: 895,
             sans_accuse: false, paquets: vec![], journal: vec![], canaux: 0x80, recus: l2cap::Reassemblage::new() }
     }
 
@@ -57,6 +58,7 @@ impl Fausse {
             0x042B => { assert_eq!(&m[9..], &[3, 0, 4]); e(vec![evt(0x33, &avec(&[1, 2, 3, 0]))]) }
             0x042C => { self.retenue = Some(CLE); e(vec![evt(0x36, &[&[0][..], &FIL].concat()), evt(0x18, &avec(&[&CLE[..], &[4]].concat())), evt(0x06, &[0, 0x2A, 0])]) }
             0x0413 => e(vec![evt(0x08, &[0, 0x2A, 0, 1])]),
+            0x1408 => e(vec![evt(0x0E, &[1, 0x08, 0x14, 0, 0x2A, 0, self.taille_cle])]),
             _ => vec![],
         }
     }
@@ -159,6 +161,18 @@ fn une_cle_perimee_est_remplacee() {
     let mut f = Fausse::neuve();
     let e = va(&mut f, Some([1; 16]));
     assert_eq!((e.etat, e.cle_neuve, e.cle_perimee), (Etat::Joue, Some(CLE), false));
+}
+
+#[test]
+fn une_cle_trop_courte_arrete_tout_avant_la_premiere_donnee() {
+    for (taille, passe) in [(1, false), (6, false), (7, true), (16, true)] {
+        let mut f = Fausse::neuve();
+        (f.retenue, f.taille_cle) = (Some(CLE), taille);
+        let e = va(&mut f, Some(CLE));
+        assert!(f.journal.contains(&0x1408));
+        assert_eq!(e.etat == Etat::Joue, passe, "{taille} octets : {:?}", e.etat);
+        assert_eq!(f.canaux > 0x80, passe, "aucun canal ne s'ouvre");
+    }
 }
 
 #[test]

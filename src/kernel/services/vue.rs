@@ -535,13 +535,13 @@ pub fn etat_affiche(etat: Etat) -> &'static str {
         // la saute, et le jour ou une vraie valeur y apparait il la saute
         // aussi. Un tiret dit « rien a dire ici » sans occuper le regard.
         Etat::Inconnu => TIRET,
-        Etat::Demarrage => "Demarrage",
+        Etat::Demarrage => "Démarrage",
         Etat::Actif => "Actif",
         Etat::Repos => "Repos",
         Etat::Attente => "Attente",
-        Etat::Degrade => "Degrade",
+        Etat::Degrade => "Dégradé",
         Etat::Reprise => "Reprise",
-        Etat::Arrete => "Arrete",
+        Etat::Arrete => "Arrêté",
         // « Panne » decrit la machine ; « Erreur » decrit ce qu'on vient
         // chercher. Le registre garde son nom interne.
         Etat::Panne => "Erreur",

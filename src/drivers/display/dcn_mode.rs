@@ -385,6 +385,27 @@ mod materiel {
         }
     }
 
+    /// Eteint la sortie : lecture de surface, OTG, emetteur. L'inverse est
+    /// `programme`, qui repasse par ici.
+    fn coupe(r: Registres, a: &mut Acces, m: &Mode, dig: u32) -> Result<(), &'static str> {
+        let mut faute: Result<(), &'static str> = Ok(());
+        let mut note = |e: Result<(), &'static str>| { if faute.is_ok() { faute = e; } };
+        // 1. Plus de lecture de surface.
+        maj(r, HUBP, 1 | 1 << 12, 1 | 1 << 12);
+        if !jusqua(40, || lis(r, HUBP) & 2 != 0) {
+            note(Err("hubp-occupe"));
+        }
+        // 2. OTG arrete en fin de trame, puis generateur vertical.
+        maj(r, OTG_CONTROL, 0x301, 0x300);
+        maj(r, VTG, 1 << 31, 0);
+        if !jusqua(100, || lis(r, OTG_HORLOGE) >> 16 & 1 == 0) {
+            note(Err("otg-ne-s-arrete-pas"));
+        }
+        // 3. Emetteur eteint.
+        note(atom(a, emetteur(m, dig, 0)));
+        faute
+    }
+
     /// La sequence entiere. `origine` : valeurs a remettre au lieu de calculer.
     fn programme(r: Registres, ancien: &Mode, m: &Mode, dig: u32, origine: &Origine, retour: bool)
         -> Result<(), &'static str>
@@ -396,20 +417,10 @@ mod materiel {
         let mut faute: Result<(), &'static str> = Ok(());
         let mut note = |e: Result<(), &'static str>| { if faute.is_ok() { faute = e; } };
 
-        // 1. Plus de lecture de surface.
+        // 1 a 3. Plus d'image, plus de balayage, plus d'emetteur.
         let eteint_ns = monotonic_ns();
-        maj(r, HUBP, 1 | 1 << 12, 1 | 1 << 12);
-        if !jusqua(40, || lis(r, HUBP) & 2 != 0) {
-            note(Err("hubp-occupe"));
-        }
-        // 2. OTG arrete en fin de trame, puis generateur vertical.
-        maj(r, OTG_CONTROL, 0x301, 0x300);
-        maj(r, VTG, 1 << 31, 0);
-        if !jusqua(100, || lis(r, OTG_HORLOGE) >> 16 & 1 == 0) {
-            note(Err("otg-ne-s-arrete-pas"));
-        }
-        // 3. Emetteur eteint, PLL du PHY.
-        note(atom(&mut a, emetteur(ancien, dig_avant, 0)));
+        note(coupe(r, &mut a, ancien, dig_avant));
+        // PLL du PHY.
         note(atom(&mut a, horloge(m, dig)));
         // 4. Timings, OTG arrete.
         if retour {
@@ -574,6 +585,57 @@ mod materiel {
         false
     }
 
+    /// BOUCHAUD_VEILLE_V1 : l'etat a remettre quand la sortie est eteinte dans
+    /// le mode du micrologiciel. En 100 Hz, `BASCULE` le tient deja.
+    static ENDORMIE: SleepMutex<Option<Origine>> = SleepMutex::new(None);
+
+    /// Eteint la sortie video ; l'ecran, sans signal, se met en veille. Une
+    /// erreur AVANT la coupure ne touche a rien : l'image reste seulement noire.
+    pub fn eteint_sortie() -> Result<(), &'static str> {
+        let garde = BASCULE.lock();
+        let r = Registres::ouvre().ok_or("materiel-absent")?;
+        if garde.as_ref().is_some_and(|b| b.limite_ns.is_some()) {
+            return Err("mode-a-confirmer");
+        }
+        let origine = releve_origine(r);
+        let mode = garde.as_ref().map_or(origine.mode, |b| b.mode);
+        conditions(r, &mode)?;
+        if garde.is_none() && (origine.mode.h[0] != 2200 || origine.mode.v[0] != 1125) {
+            return Err("mode-d-origine-inconnu");
+        }
+        let dig = lis(r, DIG_BE) >> 16 & 7;
+        let etat = coupe(r, &mut Acces::neuf(r, false), &mode, dig);
+        crate::serial_println!("BOUCHAUD_ECRAN_VEILLE pixel_khz={} verdict={}", mode.khz, etat.err().unwrap_or("ok"));
+        *ENDORMIE.lock() = Some(origine);
+        Ok(())
+    }
+
+    /// Rallume la sortie dans le mode ou elle etait. Un ecran encore endormi
+    /// peut ne pas repondre tout de suite : le signal est emis quand meme.
+    pub fn rallume_sortie() -> Result<(), &'static str> {
+        let mut garde = BASCULE.lock();
+        let origine = ENDORMIE.lock().take().ok_or("sortie-allumee")?;
+        let r = Registres::ouvre().ok_or("materiel-absent")?;
+        let mut essaie = |mode: &Mode, dig: u32, o: &Origine, retour: bool| {
+            let etat = programme(r, mode, mode, dig, o, retour).and_then(|_| verifie(r, mode));
+            if retour { maj(r, OTG_CONTROL, 0x300, o.otg); }
+            if etat == Err("ecran-perdu") { Ok(()) } else { etat }
+        };
+        let etat = match garde.as_ref() {
+            Some(b) => essaie(&b.mode, HDMI, &b.origine, false),
+            None => essaie(&origine.mode, origine.dig, &origine, true)
+                .or_else(|_| essaie(&origine.mode, origine.dig, &origine, true)),
+        };
+        // Le 100 Hz ne revient pas : le mode du micrologiciel reste le filet.
+        if etat.is_err() && garde.is_some() {
+            retablit(r, &mut garde);
+        }
+        crate::drivers::dcn_echange::ecran_relance();
+        crate::drivers::dcn_cadence::oublie();
+        crate::drivers::dcn_cadence::amorce();
+        etat
+    }
+
     /// BOUCHAUD_ECRAN_NOIR_V1 : changer de mode eteint l'ecran une a deux
     /// secondes. Le bureau attend donc, derriere l'ecran de demarrage, que
     /// `graphismed` ait choisi le mode. Borne : sans service ni reponse, il
@@ -677,7 +739,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{a_confirmer, affame, alterne, avant_le_bureau, delai_depuis_le_bureau, laisse_paraitre, mesure_mhz, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
+pub use materiel::{a_confirmer, affame, alterne, avant_le_bureau, delai_depuis_le_bureau, eteint_sortie, laisse_paraitre, rallume_sortie, mesure_mhz, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
 
 #[cfg(test)]
 mod tests {

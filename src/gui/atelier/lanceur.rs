@@ -19,7 +19,7 @@ const PIED: i32 = 58;
 pub const ECART: i32 = 8;
 pub const RAYON: u32 = 28;
 /// Boutons du bas, de gauche a droite.
-pub const BOUTONS: [&str; 3] = ["Réglages", "Redémarrer", "Éteindre"];
+pub const BOUTONS: [&str; 4] = ["Réglages", "Mettre en veille", "Redémarrer", "Éteindre"];
 
 fn rangees(n: usize, colonnes: i32) -> i32 { (n as i32 + colonnes - 1) / colonnes }
 

@@ -35,7 +35,7 @@
 //! qu'elle ne reconnait pas plutot que de deviner, et `eteint()` rend alors
 //! `false` sans rien ecrire.
 
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, Ordering};
 
 use crate::arch::x86_64::ports::{inw, outw};
 use crate::boot::BootInfo;
@@ -57,6 +57,8 @@ const MAX_TABLE_LEN: usize = 1 << 20;
 const MAX_ROOT_ENTRIES: usize = 64;
 
 static PRET: AtomicBool = AtomicBool::new(false);
+static RSDP: AtomicU64 = AtomicU64::new(0);
+static PM1A_EVT: AtomicU16 = AtomicU16::new(0);
 static PM1A_CNT: AtomicU16 = AtomicU16::new(0);
 static PM1B_CNT: AtomicU16 = AtomicU16::new(0);
 static SLP_TYP_A: AtomicU8 = AtomicU8::new(0);
@@ -94,6 +96,13 @@ unsafe fn longueur(phys: u64) -> Option<usize> {
 
 /// Trouve la FADT depuis le RSDP.
 unsafe fn trouve_fadt(rsdp: u64) -> Option<u64> {
+    let mut fadt = None;
+    parcours(rsdp, &mut |table, nom| { if nom == b"FACP" { fadt = Some(table); } fadt.is_some() })?;
+    fadt
+}
+
+/// Presente chaque table de la racine, jusqu'a ce que `visite` rende vrai.
+unsafe fn parcours(rsdp: u64, visite: &mut dyn FnMut(u64, &[u8; 4]) -> bool) -> Option<()> {
     let mut entete = [0u8; 8];
     for (index, octet) in entete.iter_mut().enumerate() {
         *octet = lit8(rsdp + index as u64);
@@ -120,11 +129,58 @@ unsafe fn trouve_fadt(rsdp: u64) -> Option<u64> {
         } else {
             lit32(pointeur) as u64
         };
-        if table != 0 && &signature(table) == b"FACP" {
-            return Some(table);
+        if table != 0 && visite(table, &signature(table)) { break; }
+    }
+    Some(())
+}
+
+/// Le DSDT, puis les SSDT : les programmes du fabricant (`kernel::portable`).
+/// Une table dont la somme est fausse n'est pas rendue.
+pub fn definitions() -> alloc::vec::Vec<&'static [u8]> {
+    let mut adresses = alloc::vec::Vec::new();
+    let mut trouvees = alloc::vec::Vec::new();
+    let rsdp = RSDP.load(Ordering::Acquire);
+    if rsdp == 0 { return trouvees; }
+    // SAFETY : memes lectures que `prepare` ; le micrologiciel garde ces tables.
+    unsafe {
+        let _ = parcours(rsdp, &mut |table, nom| {
+            if nom == b"FACP" { if let Some(f) = lit_fadt(table) { adresses.insert(0, f.2); } }
+            if nom == b"SSDT" { adresses.push(table); }
+            false
+        });
+        for a in adresses {
+            let Some(n) = longueur(a) else { continue };
+            let table = core::slice::from_raw_parts(crate::kernel::memory::phys_to_virt(a) as *const u8, n);
+            if table.iter().fold(0u8, |s, &o| s.wrapping_add(o)) == 0 { trouvees.push(table); }
+            else { crate::serial_println!("BOUCHAUD_ACPI_TABLE adresse={:#x} octets={} somme=fausse", a, n); }
         }
     }
-    None
+    trouvees
+}
+
+/// Demande au materiel de noter le bouton de marche. Personne n'attend son
+/// interruption : `bouton_presse` relit l'etat.
+pub fn ecoute_bouton() {
+    let port = PM1A_EVT.load(Ordering::Acquire);
+    if port == 0 { return; }
+    // SAFETY : `PM1_EN` suit `PM1_STS`, deux octets plus loin (ACPI 6.5, 4.8.3.1).
+    unsafe { outw(port + 2, inw(port + 2) | BOUTON); }
+    bouton_presse();
+}
+
+/// Bit du bouton, dans `PM1_STS` comme dans `PM1_EN` ; y ecrire un efface le premier.
+const BOUTON: u16 = 1 << 8;
+
+/// Le bouton de marche vient-il d'etre presse ? Le relever l'efface.
+pub fn bouton_presse() -> bool {
+    let port = PM1A_EVT.load(Ordering::Acquire);
+    if port == 0 { return false; }
+    // SAFETY : le port d'evenements que nomme la FADT ; seul ce bit est touche.
+    unsafe {
+        let presse = inw(port) & BOUTON != 0;
+        if presse { outw(port, BOUTON); }
+        presse
+    }
 }
 
 /// Lit dans la FADT le port PM1a/PM1b et l'adresse du DSDT.
@@ -194,10 +250,12 @@ unsafe fn lit_fadt(fadt: u64) -> Option<(u16, u16, u64, u16, u8)> {
 /// systeme est deja en train de s'arreter. Le releve de vol porte ainsi la
 /// preuve que la machine SAIT s'eteindre, bien avant qu'on le lui demande.
 pub fn prepare(boot: &BootInfo) {
-    let Some(rsdp) = boot.rsdp_address else {
+    // Un demarrage BIOS ne la donne pas : elle se cherche.
+    let Some(rsdp) = boot.rsdp_address.or_else(crate::platform::pc::acpi_probe::rsdp_bios) else {
         crate::serial_println!("BOUCHAUD_ACPI_S5 etat=absent raison=pas-de-rsdp");
         return;
     };
+    RSDP.store(rsdp, Ordering::Release);
     unsafe {
         let Some(fadt) = trouve_fadt(rsdp) else {
             crate::serial_println!("BOUCHAUD_ACPI_S5 etat=absent raison=pas-de-fadt");
@@ -224,6 +282,7 @@ pub fn prepare(boot: &BootInfo) {
             );
             return;
         };
+        PM1A_EVT.store(lit32(fadt + 56) as u16, Ordering::Release);
         PM1A_CNT.store(pm1a, Ordering::Release);
         PM1B_CNT.store(pm1b, Ordering::Release);
         SLP_TYP_A.store(typ_a, Ordering::Release);
@@ -244,40 +303,17 @@ pub fn disponible() -> bool {
 }
 
 /// Ecrit la sequence d'extinction S5. Ne rend la main que si elle a echoue.
-///
-/// # Passer ACPI en main du systeme d'abord
-///
-/// Sur une machine demarree en mode ACPI-par-le-firmware, `SCI_EN` est a zero
-/// et le bloc PM1 n'obeit pas encore. Ecrire `ACPI_ENABLE` dans `SMI_CMD`
-/// demande au firmware de rendre la main ; l'attente qui suit est BORNEE, et
-/// les interruptions ne sont pas masquees pendant celle-ci.
 pub fn eteint() -> bool {
     if !PRET.load(Ordering::Acquire) {
         return false;
     }
+    prend_la_main();
     let pm1a = PM1A_CNT.load(Ordering::Acquire);
     let pm1b = PM1B_CNT.load(Ordering::Acquire);
     let typ_a = SLP_TYP_A.load(Ordering::Acquire) as u16;
     let typ_b = SLP_TYP_B.load(Ordering::Acquire) as u16;
-    let smi_cmd = SMI_CMD.load(Ordering::Acquire);
-    let acpi_enable = ACPI_ENABLE.load(Ordering::Acquire);
 
     unsafe {
-        if smi_cmd != 0 && acpi_enable != 0 && inw(pm1a) & SCI_EN == 0 {
-            crate::arch::x86_64::ports::outb(smi_cmd, acpi_enable);
-            // Trois cents millisecondes au plus, en relachant le processeur :
-            // le firmware repond en general en moins de dix.
-            let limite = crate::kernel::timer::monotonic_ns() + 300_000_000;
-            while inw(pm1a) & SCI_EN == 0 {
-                if crate::kernel::timer::monotonic_ns() >= limite {
-                    crate::serial_println!(
-                        "BOUCHAUD_ACPI_S5 sci_en=timeout : on tente l'ecriture quand meme"
-                    );
-                    break;
-                }
-                core::hint::spin_loop();
-            }
-        }
         crate::serial_println!(
             "BOUCHAUD_ACPI_S5 extinction pm1a={:#06x} valeur={:#06x}",
             pm1a,
@@ -293,4 +329,32 @@ pub fn eteint() -> bool {
         }
     }
     false
+}
+
+/// Passe ACPI en main du systeme.
+///
+/// Sur une machine demarree en mode ACPI-par-le-firmware, `SCI_EN` est a zero
+/// et le bloc PM1 n'obeit pas encore. Ecrire `ACPI_ENABLE` dans `SMI_CMD`
+/// demande au firmware de rendre la main ; l'attente qui suit est BORNEE, et
+/// les interruptions ne sont pas masquees pendant celle-ci.
+pub fn prend_la_main() {
+    if !PRET.load(Ordering::Acquire) { return; }
+    let pm1a = PM1A_CNT.load(Ordering::Acquire);
+    let smi_cmd = SMI_CMD.load(Ordering::Acquire);
+    let acpi_enable = ACPI_ENABLE.load(Ordering::Acquire);
+    unsafe {
+        if smi_cmd != 0 && acpi_enable != 0 && inw(pm1a) & SCI_EN == 0 {
+            crate::arch::x86_64::ports::outb(smi_cmd, acpi_enable);
+            // Trois cents millisecondes au plus, en relachant le processeur :
+            // le firmware repond en general en moins de dix.
+            let limite = crate::kernel::timer::monotonic_ns() + 300_000_000;
+            while inw(pm1a) & SCI_EN == 0 {
+                if crate::kernel::timer::monotonic_ns() >= limite {
+                    crate::serial_println!("BOUCHAUD_ACPI_S5 sci_en=timeout : le firmware garde la main");
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+        }
+    }
 }

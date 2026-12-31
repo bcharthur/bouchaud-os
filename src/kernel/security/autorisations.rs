@@ -356,7 +356,12 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
     crate::serial_println!("BOUCHAUD_PERMISSION_DECIDEE application=\"{}\" permission={} permise={}",
         nom, permission.cle(), permise as u8);
     if neuf && !permise { super::retrait::coupe(application, permission); }
-    if neuf { enregistre(); }
+    if neuf {
+        enregistre();
+        let montre = nom_montre(application);
+        crate::kernel::historique::note(&alloc::format!("{montre} {} {}", if permise { "peut" } else { "ne peut pas" }, permission.verbe()),
+            "Votre réponse, ou votre choix dans Permissions", "", &if permise { alloc::format!("permission:{}={nom}", permission.cle()) } else { String::new() });
+    }
     change();
 }
 
@@ -468,12 +473,15 @@ fn retire(application: u16, entiere: bool) -> bool {
     crate::gui::epreuve::oublie(&nom);
     crate::kernel::partage::balaie();
     crate::kernel::incidents::oublie(&montre);
+    crate::kernel::pourquoi::oublie(&montre);
     if entiere {
         REGISTRE.lock().desinstalle(&nom);
         super::retrait::coupe_tout(application);
         enregistre();
         change();
     }
+    crate::kernel::historique::note(&alloc::format!("{montre} : {}", if entiere { "désinstallée, avec ses données" } else { "ses données sont effacées" }),
+        "Vous, dans Permissions", "", "");
     RETIREES.lock().push((montre, entiere));
     if !task::spawn_noyau(fil_efface, "donnees-application") { ecrit_effacement(); }
     true

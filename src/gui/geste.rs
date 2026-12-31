@@ -8,7 +8,7 @@
 //! Le NOYAU pose la question (`question.rs`), au-dessus des fenetres : aucune
 //! application ne peut y repondre. Rien ne change avant l'accord, sauf ouvrir
 //! une application, qui n'accorde ni ne modifie rien.
-use crate::gui::apps::{terminal::sur_place, terminal_exec};
+use crate::gui::apps::terminal_exec::{self, sur_place};
 use crate::gui::atelier::question as g;
 use alloc::{format, string::String, vec::Vec};
 use bouchaud_agent_core::{geste, Risque};

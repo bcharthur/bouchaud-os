@@ -85,6 +85,10 @@ pub fn config_ecrit32(d: &PciDevice, decalage: u8, valeur: u32) {
     config_write32(d.bus, d.slot, d.func, decalage, valeur)
 }
 
+/// Les memes, par adresse : les programmes ACPI nomment ainsi les peripheriques.
+pub fn lit_adresse(bus: u8, slot: u8, func: u8, decalage: u8) -> u32 { config_read32(bus, slot, func, decalage) }
+pub fn ecrit_adresse(bus: u8, slot: u8, func: u8, decalage: u8, valeur: u32) { config_write32(bus, slot, func, decalage, valeur) }
+
 /// Lit un BAR (Base Address Register) brut, index 0..5.
 pub fn bar(d: &PciDevice, index: u8) -> u32 {
     config_read32(d.bus, d.slot, d.func, 0x10 + index * 4)

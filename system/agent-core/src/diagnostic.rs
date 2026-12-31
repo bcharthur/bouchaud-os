@@ -129,10 +129,16 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
         let autres = match m.refus.len() { 1 => String::new(), n => format!(" ({} refus au total)", n) };
         dit(Attention, Sujet::Permissions, format!("{appli} a été empêché d'accéder {quoi}{autres}."), "Si ce n'était pas voulu, permettez-le dans l'application Permissions.");
     }
-    if let Some((appli, cause, age)) = m.incidents.first() {
-        let autres = match m.incidents.iter().filter(|i| i.0 == *appli).count() { 1 => String::new(), n => format!(" C'est arrivé {n} fois depuis un jour.") };
-        dit(Attention, Sujet::Applications, format!("{appli} s'est arrêtée toute seule {} : {cause}.{autres}", crate::incident::il_y_a(*age)),
-            "Rouvrez-la ; si cela recommence, « diagnostic incidents », au terminal, donne de quoi la réparer.");
+    if let Some((appli, cause, age)) = m.incidents.iter().find(|i| i.1 != crate::incident::DEMANDEE) {
+        let autres = match m.incidents.iter().filter(|i| i.0 == *appli && i.1 != crate::incident::DEMANDEE).count() { 1 => String::new(), n => format!(" C'est arrivé {n} fois depuis un jour.") };
+        let quand = crate::incident::il_y_a(*age);
+        if cause == crate::incident::DU_SYSTEME {
+            dit(Attention, Sujet::Applications, format!("{appli} a eu une erreur {quand}, et s'est relancé tout seul.{autres}"),
+                "Rien à faire ; si cela recommence, « diagnostic incidents », au terminal, donne de quoi réparer.");
+        } else {
+            dit(Attention, Sujet::Applications, format!("{appli} s'est arrêtée toute seule {quand} : {cause}.{autres}"),
+                "Rouvrez-la ; si cela recommence, « diagnostic incidents », au terminal, donne de quoi la réparer.");
+        }
     }
     for (manque, conseil) in crate::materiel::manques(&m.pieces) { dit(Attention, Sujet::Materiel, manque, conseil); }
     c.sort_by_key(|c| c.gravite);

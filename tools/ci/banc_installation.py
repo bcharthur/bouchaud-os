@@ -37,6 +37,7 @@ class Banc(banc_permissions.Banc):
         for d in (scen / "bin", scen / "tmp", personnel, scen / "persist/.bouchaud"):
             d.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(RACINE / "tools/release/build_fichiers.sh"), str((scen / "bin/fichiers-gui").resolve())], check=True)
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True)
         chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
         cible = (self.sortie / "cible").resolve()
         subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--bin", "outil1", "--bin", "outil2", "--bin", "outil3",
@@ -64,7 +65,7 @@ class Banc(banc_permissions.Banc):
         """Double-clic sur le fichier `rang` de la grille de Fichiers."""
         x, y, w, h, _, _ = self.geometrie("Fichiers")
         x0, y0 = x + (w - ZONE[0]) // 2, y + h - ZONE[1] - 2
-        self.clique(x0 + 10, y0 + 400)  # la ramene devant
+        self.clique(x0 + 10, y0 + ZONE[1] - 10)  # la barre d'etat : la ramene devant, et rien d'autre
         time.sleep(0.5)
         self.mon.va(x0 + 240 + 104 * (rang % COLONNES), y0 + 91 + 100 * (rang // COLONNES))
         time.sleep(0.4)

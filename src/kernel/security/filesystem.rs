@@ -44,6 +44,10 @@ pub enum FsDeny {
     Permission,
     /// BOUCHAUD_API_NATIVE_V1 : une application native n'ouvre pas de chemin.
     Natif,
+    /// BOUCHAUD_AVANT_V1 : un etat d'avant se lit, il ne se modifie pas.
+    Fige,
+    /// BOUCHAUD_TRAVERSEE_V1 : un dossier du chemin est ferme a ce compte.
+    Traversal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +76,8 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::Secret => 10,
         FsDeny::Permission => 11,
         FsDeny::Natif => 12,
+        FsDeny::Fige => 13,
+        FsDeny::Traversal => 14,
     }
 }
 
@@ -89,6 +95,8 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::Secret => "secrets-denied",
         FsDeny::Permission => "permission-not-granted",
         FsDeny::Natif => "native-application",
+        FsDeny::Fige => "past-state-read-only",
+        FsDeny::Traversal => "closed-directory",
     }
 }
 
@@ -108,7 +116,7 @@ fn privileged_device(path: &str) -> bool {
 fn kernel_trace(path: &str) -> bool {
     matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/rapide" | "/proc/bouchaud/osi"
         | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic"
-        | "/proc/bouchaud/connexions")
+        | "/proc/bouchaud/connexions" | "/proc/bouchaud/services" | "/proc/bouchaud/pourquoi")
 }
 
 fn wants_write(flags: u32) -> bool {
@@ -155,8 +163,15 @@ pub fn canonical_from_node(base_node: usize, raw_path: &str) -> String {
 /// Le chemin absolu `chemin`, canonique et sans plus aucun lien symbolique a
 /// traverser. Le dernier composant n'est suivi que si `fin`.
 pub fn sans_liens(chemin: &str, fin: bool) -> Result<String, liens::Boucle> {
-    let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
-    Ok(suivi.unwrap_or_else(|| path::normalize_absolute(chemin)))
+    // Un lien peut mener a un etat d'avant dont les noeuds n'existent pas encore,
+    // qui en contient d'autres.
+    crate::fs::avant::ouvre(chemin);
+    for _ in 0..4 {
+        let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
+        let vrai = suivi.unwrap_or_else(|| path::normalize_absolute(chemin));
+        if !crate::fs::avant::ouvre(&vrai) { return Ok(vrai); }
+    }
+    Err(liens::Boucle)
 }
 
 /// Resolve the identity that a path-based security rule must inspect: the
@@ -294,7 +309,7 @@ pub fn existence_visible(security: Snapshot, dirfd: i32, raw_path: &str) -> bool
     if !sandbox_path_allowed(security, canonical.as_str(), false) {
         return false;
     }
-    ramfs::fs().resolve(canonical.as_str(), 0).is_some()
+    atteint(security, canonical.as_str()) && ramfs::fs().resolve(canonical.as_str(), 0).is_some()
 }
 
 pub fn node_access_allowed(
@@ -315,6 +330,27 @@ pub fn node_access_allowed(
         wanted,
         item.kind == NodeKind::Dir,
     )
+}
+
+/// BOUCHAUD_TRAVERSEE_V1 : chaque dossier du chemin se laisse-t-il traverser ?
+/// Un fichier lisible a tous dans un dossier ferme (`/home/x`, 0700) ne l'est pas.
+/// Le shell du noyau le verifiait (`resolve_checked`), les appels systeme non.
+fn traversee_permise(fs: &ramfs::FileSystem, security: Snapshot, canonical: &str) -> Result<(), FsDeny> {
+    if security.credentials.euid == 0 { return Ok(()); }
+    let mut dossier = 0;
+    for nom in canonical.split('/').filter(|n| !n.is_empty()) {
+        let d = &fs.nodes[dossier];
+        if d.kind != NodeKind::Dir { return Ok(()); } // ENOTDIR est a l'appel systeme
+        if !access::mode_allows(security.credentials, d.uid as u32, d.gid as u32, d.mode as u32, AccessMask::EXECUTE, true) {
+            return Err(FsDeny::Traversal);
+        }
+        match fs.find_child(dossier, nom) { Some(n) => dossier = n, None => return Ok(()) }
+    }
+    Ok(())
+}
+
+pub fn atteint(security: Snapshot, canonical: &str) -> bool {
+    traversee_permise(&ramfs::fs(), security, canonical).is_ok()
 }
 
 fn parent_mutation_allowed(
@@ -392,6 +428,9 @@ pub fn open_allowed_canonique(
     if security.natif && (write || !super::natif::ressource_publique(&canonical)) {
         return Err(FsDeny::Natif);
     }
+    if write && chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     secrets_proteges(security, canonical.as_str(), write)?;
     permission_accordee(security, canonical.as_str())?;
     #[cfg(not(feature = "banc-gpu-venus"))]
@@ -406,6 +445,7 @@ pub fn open_allowed_canonique(
     }
 
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     match fs.resolve(canonical.as_str(), 0) {
         Some(node) if node < fs.nodes.len() && fs.nodes[node].used => {
             let item = &fs.nodes[node];
@@ -460,6 +500,9 @@ pub fn mutation_allowed_canonique(
     canonical: String,
     kind: Mutation,
 ) -> Result<(), FsDeny> {
+    if chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     if !sandbox_path_allowed(security, canonical.as_str(), true) {
         return Err(FsDeny::SandboxPath);
     }
@@ -471,6 +514,7 @@ pub fn mutation_allowed_canonique(
     }
 
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     match kind {
         Mutation::Create | Mutation::RenameTarget | Mutation::LinkTarget
         | Mutation::SymlinkTarget => {
@@ -565,6 +609,7 @@ pub fn reference_allowed(
     secrets_proteges(security, canonical.as_str(), false)?;
     permission_accordee(security, canonical.as_str())?;
     let fs = ramfs::fs();
+    traversee_permise(&fs, security, canonical.as_str())?;
     let Some(node) = fs.resolve(canonical.as_str(), 0) else {
         return Ok(());
     };

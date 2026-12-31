@@ -15,7 +15,10 @@ pub mod navigateur;
 pub mod clean_page_cache;
 pub mod etat_systeme;
 pub mod diagnostic;
+pub mod historique;
 pub mod incidents;
+pub mod pourquoi;
+pub mod releve;
 #[path = "memory/readahead.rs"]
 pub mod readahead;
 /// Prechauffage du cache de pages propres pour le navigateur.
@@ -89,6 +92,7 @@ pub mod panic;
 pub mod partage;
 #[path = "debug/perf.rs"]
 pub mod perf;
+pub mod portable;
 pub mod power;
 #[path = "process/process.rs"]
 pub mod process;

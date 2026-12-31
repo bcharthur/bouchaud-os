@@ -51,17 +51,20 @@ entree_avec_registres!(bo_replanifie_entree, replanifie_utilisateur, replanifie_
 
 /// L'interruption est acquittee et sa profondeur rendue : la tache courante est
 /// celle que `regs` decrit, eventuellement reelue sur un autre coeur. Avec un
-/// signal a livrer, c'est une fin d'appel systeme comme une autre.
+/// signal a livrer, ou une veille qui commence, c'est une fin d'appel systeme
+/// comme une autre.
 fn livre_signaux_au_retour(regs: &mut usermode::TrapFrame) {
     debug_assert!(!x86_64::instructions::interrupts::are_enabled());
     // SAFETY: IF est coupe et le GS actif est celui du programme ; les deux
     // echanges s'encadrent.
     unsafe { usermode::swapgs() };
-    if smp::scheduler_enabled() && crate::kernel::task::signal_pending() {
+    if smp::scheduler_enabled()
+        && crate::kernel::task::doit_geler() | crate::kernel::task::signal_pending() {
         x86_64::instructions::interrupts::enable();
         let avant = crate::kernel::task::account_fault_enter();
         crate::kernel::task::entre_appel_systeme();
         crate::kernel::abi::proc::deliver_pending(regs);
+        crate::kernel::task::point_de_gel();
         crate::kernel::task::sort_appel_systeme();
         crate::kernel::task::account_fault_exit(avant);
         crate::kernel::task::retire_current_if_zombie();

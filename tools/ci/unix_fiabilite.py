@@ -121,6 +121,8 @@ def scenario_find() -> tuple[list[str], list[Etape]]:
         Etape("find-filtre", "find / f149", toutes=r"^/arbre/large/f149[0-9]$", lignes=10),
         Etape("find-abysse", "find /tmp/abysse", attendus=[re.escape(abysse) + "$"], lignes=PROFONDEUR_SHELL),
         Etape("find-redirige", "find /etc > /tmp/find-etc.txt", lignes=0),
+        Etape("erreurs-a-part", "cat /pas-la 2> /tmp/dit.txt ; grep introuvable /tmp/dit.txt", attendus=[r"^cat: introuvable$"], lignes=1),
+        Etape("tube", "cat /etc/hosts | grep local | wc", attendus=[r"^ +1 +3 +"], lignes=1),
         Etape("relit-redirection", "cat /tmp/find-etc.txt", attendus=[r"^/etc/hosts$", r"^/etc/passwd$"], toutes=r"^/etc/"),
         Etape("cree-puis-trouve", "touch /tmp/zz-temoin.txt", lignes=0),
         Etape("trouve-cree", "find /tmp zz-temoin", attendus=[r"^/tmp/zz-temoin\.txt$"], lignes=1),
@@ -204,12 +206,12 @@ def scenario_arborescence() -> tuple[list[str], list[Etape]]:
               attendus=[r"^root:x:0:0:root:/:/bin/sh$", r"^guest:x:1000:1000:guest:/home/guest:/bin/sh$"]),
         Etape("cat-group", "cat /etc/group", attendus=[r"^root:x:0:$", r"^guest:x:1000:$"], lignes=2),
         Etape("cat-resolv", "cat /etc/resolv.conf", attendus=[r"^(nameserver [0-9.]+|# Bouchaud: network not configured)$"], lignes=1),
-        Etape("ls-bin", "ls /bin", lignes=0),
+        Etape("ls-bin", "ls /bin", attendus=[r"^bluetoothd$", r"^outils$"], lignes=2),
         Etape("ls-usr-bin", "ls /usr/bin", lignes=0),
         Etape("find-etc", "find /etc", lignes=len(etc), toutes=r"^/etc/"),
-        Etape("find-bin", "find /bin", lignes=0),
+        Etape("find-bin", "find /bin", attendus=[r"^/bin/bluetoothd$", r"^/bin/outils$"], lignes=2),
         Etape("type-interne", "type ls find cat sh",
-              attendus=[rf"^{c} : commande interne du shell \(noyau, sans fichier\)$" for c in ("ls", "find", "cat")]
+              attendus=[rf"^{c} : /bin/outils$" for c in ("ls", "find", "cat")]
               + [r"^sh : "]),
         Etape("type-programme", "type programme-temoin", attendus=[r"^programme-temoin : //?programme-temoin$"], lignes=1),
         Etape("type-introuvable", "type aucun-programme", attendus=[r"^aucun-programme : introuvable$"], lignes=1),
@@ -217,9 +219,9 @@ def scenario_arborescence() -> tuple[list[str], list[Etape]]:
         Etape("type-internes-hors-completion", "type smpstat gui-surface",
               attendus=[rf"^{c} : commande interne du shell \(noyau, sans fichier\)$" for c in ("smpstat", "gui-surface")],
               lignes=2),
-        # Un fichier du meme nom dans PATH ne masque pas la commande interne.
+        # Un fichier du meme nom dans PATH ne prend pas la place de la commande du shell.
         Etape("pose-bin-ls", "cp /programme-temoin /bin/ls && chmod 755 /bin/ls", lignes=0),
-        Etape("type-ls-reste-interne", "type ls", attendus=[r"^ls : commande interne du shell"], lignes=1),
+        Etape("type-ls-reste-interne", "type ls", attendus=[r"^ls : /bin/outils$"], lignes=1),
         # Revue #302 : un fichier NON executable plus tot dans PATH masque le
         # suivant, a l'execution comme pour `type`.
         Etape("pose-ombre", "cp /programme-temoin /bin/outil && chmod 644 /bin/outil && cp /programme-temoin /usr/bin/outil && chmod 755 /usr/bin/outil", lignes=0),

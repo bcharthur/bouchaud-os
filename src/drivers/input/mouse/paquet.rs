@@ -131,6 +131,11 @@ pub fn appuis_gauche() -> u64 {
     APPUIS_GAUCHE.load(Ordering::Acquire)
 }
 
+/// Le meme compte pour le bouton droit.
+pub fn appuis_droit() -> u64 {
+    APPUIS_DROIT.load(Ordering::Acquire)
+}
+
 /// Date monotone (ns) du dernier changement d'etat des boutons, 0 si aucun.
 pub fn dernier_bouton_ns() -> u64 {
     LAST_BUTTON_NS.load(Ordering::Acquire)
@@ -170,10 +175,12 @@ fn recompose_boutons(source: usize, boutons: u8) -> u8 {
     let union = union & 0x07;
     // BOUCHAUD_CLIC_PERDU_V1 : `swap` atomique, un front n'est compte qu'une
     // fois meme si deux sources publient en meme temps.
-    if union & 0x01 != 0 && DERNIERE_UNION.swap(union, Ordering::AcqRel) & 0x01 == 0 {
+    let fronts = union & !DERNIERE_UNION.swap(union, Ordering::AcqRel);
+    if fronts & 0x01 != 0 {
         APPUIS_GAUCHE.fetch_add(1, Ordering::AcqRel);
-    } else {
-        DERNIERE_UNION.store(union, Ordering::Release);
+    }
+    if fronts & 0x02 != 0 {
+        APPUIS_DROIT.fetch_add(1, Ordering::AcqRel);
     }
     union
 }

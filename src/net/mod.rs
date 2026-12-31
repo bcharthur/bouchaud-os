@@ -51,7 +51,7 @@ pub use internet::{ipv4, icmp};
 pub use transport::{tcp, udp};
 pub use security::tls;
 pub use encoding::inflate;
-pub use application::{dns, dhcp, http, http2, hpack, html};
+pub use application::{dns, dhcp};
 
 use crate::arch::x86_64::pci;
 use crate::drivers::e1000;
@@ -678,6 +678,7 @@ const PERIODE_POMPE_RX_MS: u64 = 20;
 const RAFALE_RX: usize = 8;
 
 fn pompe_rx() -> ! {
+    crate::kernel::task::si_panique(pompe_rx);
     let mut rafale = false;
     loop {
         crate::kernel::task::sleep_ticks(
@@ -762,6 +763,7 @@ pub fn etat_pompe_rx() -> (bool, u64, u64) {
 /// Le fil ne fabrique aucune configuration : il ne fait que refaire ce que
 /// `demarre()` fait, quand l'etat du materiel a change.
 fn veilleur_de_lien() -> ! {
+    crate::kernel::task::si_panique(veilleur_de_lien);
     let mut lien_precedent = e1000::link_up();
     let mut prochain_dhcp_ms = 0u64;
     let mut attente_dhcp_ms = PERIODE_DHCP_MS;
@@ -772,6 +774,9 @@ fn veilleur_de_lien() -> ! {
         crate::kernel::task::sleep_ticks(
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
+        crate::kernel::releve::essai("net-lien");
+        crate::drivers::iwx::pilote::essai_de_releve();
+        crate::drivers::radio_pilotage::releves_dues();
         crate::drivers::iwx::pilote::entretien();
         crate::drivers::radio_pilotage::surveille_la_liaison();
         bascule::surveille();
@@ -2306,366 +2311,6 @@ pub fn dns_cmd(argc: usize, argv: &[&str; 12]) {
     }
 }
 
-/// Document brut recupere par le navigateur graphique.
-pub struct Document {
-    pub banner: alloc::vec::Vec<String>, // lignes de diagnostic (TLS, statut, erreurs)
-    pub final_url: String,               // URL apres redirections
-    pub content_type: String,
-    pub body: alloc::vec::Vec<u8>,       // corps decode (dechunke + decompresse)
-    pub is_html: bool,
-    pub ok: bool,
-}
-
-/// Recupere une URL HTTP(S) et renvoie le document brut (corps decode), en
-/// suivant les redirections. Utilise par le moteur de rendu graphique.
-pub fn fetch_document(url: &str) -> Document {
-    fetch_document_avec(url, false)
-}
-
-/// BOUCHAUD_TLS_CONFIANCE_V1 -- comme `fetch_document`, mais une URL `https`
-/// exige une chaine de confiance a CHAQUE saut (`tls::https_fetch_confiance`),
-/// et une redirection d'`https` vers `http` est refusee. Pour l'agent OTA : un
-/// certificat non fiable n'est pas un transport, meme si la decision repose
-/// sur la signature du manifeste.
-pub fn fetch_document_confiance(url: &str) -> Document {
-    fetch_document_avec(url, true)
-}
-
-fn fetch_document_avec(url: &str, exige_confiance: bool) -> Document {
-    use alloc::string::ToString;
-    use crate::diag::Cat;
-    let t0 = crate::kernel::timer::cycles_since_boot();
-    let mc = || crate::kernel::timer::cycles_since_boot().wrapping_sub(t0) / 1_000_000;
-    // Temps reel (ms) calibre sur le PIT, independant de la vitesse d'emulation
-    // QEMU — voir kernel::timer::calibrate(). Complementaire au Mc (comparaison
-    // relative entre requetes).
-    let ms = || crate::kernel::timer::cycles_to_ms(crate::kernel::timer::cycles_since_boot().wrapping_sub(t0));
-    let mut banner: alloc::vec::Vec<String> = alloc::vec::Vec::new();
-
-    // LE PIPELINE DE NAVIGATION COMMENCE ICI.
-    //
-    // Chaque etape se declare en entrant et en sortant : la fenetre Services
-    // montre alors laquelle a echoue, au lieu de douze lignes vides.
-    use crate::kernel::services::navigation::{self, Etape};
-    let horloge = || crate::kernel::timer::monotonic_ns();
-    navigation::debute(url, horloge());
-
-    if !e1000::is_ready() && !e1000::init() {
-        crate::dlog!(Cat::Err, "reseau indisponible (ifup) pour {}", url);
-        banner.push("reseau indisponible (lance 'ifup')".to_string());
-        navigation::echoue(Etape::Tcp, horloge());
-        return Document { banner, final_url: url.to_string(), content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false };
-    }
-
-    let mut current = String::from(url);
-    let depart_https = split_url(url).0 == "https";
-    for hop in 0..8u32 {
-        let (scheme, hostname, port, path) = split_url(&current);
-        if exige_confiance && depart_https && scheme != "https" {
-            banner.push(format!("TLS_REFUS redirection_vers_{} {}", scheme, current));
-            return Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false };
-        }
-        let (mut b, raw) = if scheme == "https" {
-            // La resolution, le raccordement et la poignee vivent dans
-            // `https_fetch` : on ne peut pas les separer d'ici sans le
-            // reecrire. On date donc l'ensemble sur TLS, et on le dit.
-            navigation::entre(Etape::Dns, horloge());
-            navigation::entre(Etape::Tcp, horloge());
-            navigation::entre(Etape::Tls, horloge());
-            let r = if exige_confiance { tls::https_fetch_confiance(&hostname, port, &path) } else { tls::https_fetch(&hostname, port, &path) };
-            if r.raw.is_empty() {
-                navigation::echoue(Etape::Tls, horloge());
-            } else {
-                navigation::reussit(Etape::Dns, 0, horloge());
-                navigation::reussit(Etape::Tcp, 0, horloge());
-                navigation::reussit(Etape::Tls, 0, horloge());
-                navigation::reussit(Etape::Http, r.raw.len() as u64, horloge());
-            }
-            (r.banner, r.raw)
-        } else {
-            navigation::entre(Etape::Dns, horloge());
-            let ip = match resolve(&hostname) {
-                Some(ip) => { navigation::reussit(Etape::Dns, 0, horloge()); ip }
-                None => { navigation::echoue(Etape::Dns, horloge()); crate::dlog!(Cat::Err, "DNS echec {} ({}Mc, {}ms)", hostname, mc(), ms()); banner.push(format!("DNS: echec pour {}", hostname)); return Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false }; }
-            };
-            let req = http::build_get(&hostname, &path);
-            let mut resp: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-            // HTTP en clair : on passe par la VRAIE pile TCP (smoltcp, RFC 793 :
-            // controle de congestion, fast-retransmit, fenetre glissante). La
-            // pile maison (tcp::fetch) souffrait de pertes non recuperees sur
-            // les gros transferts (retransmissions au RTO -> ~250 s pour 44 Ko) ;
-            // smoltcp fait le meme transfert en < 1 s. Repli sur la pile maison
-            // si smoltcp echoue (robustesse).
-            navigation::entre(Etape::Tcp, horloge());
-            if !transport::smol_tcp::fetch(ip, port, req.as_bytes(), &mut resp) {
-                resp.clear();
-                if !tcp::fetch(ip, port, req.as_bytes(), &mut resp) {
-                    navigation::echoue(Etape::Tcp, horloge());
-                    crate::dlog!(Cat::Err, "TCP echec {}:{} ({}Mc, {}ms)", hostname, port, mc(), ms());
-                    banner.push(format!("connexion TCP echouee vers {}:{}", hostname, port));
-                    return Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false };
-                }
-            }
-            navigation::reussit(Etape::Tcp, 0, horloge());
-            // En clair : pas de poignee TLS a franchir. Le dire, plutot que
-            // laisser la case vide -- une etape sautee n'est pas une etape qui
-            // a echoue.
-            navigation::saute(Etape::Tls, "http en clair", horloge());
-            navigation::reussit(Etape::Http, resp.len() as u64, horloge());
-            (alloc::vec::Vec::new(), resp)
-        };
-        // Diagnostic TLS / handshake : remonte les lignes du sous-systeme.
-        for line in &b {
-            if line.contains("TLS") || line.contains("handshake") || line.contains("echoue") {
-                crate::dlog!(Cat::Net, "{}", line);
-            }
-        }
-        banner.append(&mut b);
-        if raw.is_empty() {
-            crate::dlog!(Cat::Err, "{} {} : reponse vide ({}Mc, {}ms)", scheme, hostname, mc(), ms());
-            return Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false };
-        }
-        // Cookies : memorise les Set-Cookie de la reponse (y compris ceux des
-        // redirections -- c'est la que Google pose CONSENT/NID).
-        application::cookies::store_from_raw(&hostname, &raw);
-        match http::parse_response(&raw) {
-            Some(r) if r.is_redirect() && hop < 7 => {
-                let loc = r.location.clone().unwrap_or_default();
-                crate::dlog!(Cat::Info, "redir {} {} -> {}", r.status_code, hostname, loc);
-                banner.push(format!("{} -> {}", r.status_code, loc));
-                current = http::resolve_location(scheme, &hostname, &loc);
-            }
-            Some(r) => {
-                let is_html = r.is_html();
-                let ct = r.content_type.clone().unwrap_or_default();
-                crate::dlog!(Cat::Net, "{} {} {} {}o {} {}Mc ({}ms)", scheme, r.status_code, hostname,
-                    r.body.len(), if is_html { "html" } else { ct.as_str() }, mc(), ms());
-                banner.push(r.status_line.clone());
-                // Le corps est la : le telechargement a abouti. Les etapes
-                // suivantes -- decodage, HTML, CSS, mise en page, peinture --
-                // vivent en anneau 3 et ne traversent aucun appel systeme.
-                navigation::reussit(Etape::Telechargement, r.body.len() as u64, horloge());
-                navigation::termine(horloge());
-                return Document { banner, final_url: current, content_type: ct, body: r.body, is_html, ok: true };
-            }
-            None => {
-                let mut status = String::new();
-                for &c in raw.iter().take_while(|&&c| c != b'\r' && c != b'\n') { status.push(c as char); }
-                crate::dlog!(Cat::Warn, "reponse HTTP illisible {} : {}", hostname, status);
-                navigation::echoue(Etape::Telechargement, horloge());
-                banner.push(status);
-                return Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false };
-            }
-        }
-    }
-    crate::dlog!(Cat::Warn, "trop de redirections pour {}", url);
-    banner.push("trop de redirections".to_string());
-    Document { banner, final_url: current, content_type: String::new(), body: alloc::vec::Vec::new(), is_html: false, ok: false }
-}
-
-// ── Cache de ressources (sous-ressources : CSS, JS, images) ───────────────────
-// Cache global URL -> octets, partage entre toutes les pages et onglets, pour
-// eviter de re-telecharger les feuilles de style / scripts / images. Borne en
-// nombre d'entrees et en memoire (purge FIFO). Acces mono-thread (boucle GUI).
-
-static mut RES_CACHE: Option<alloc::vec::Vec<(String, alloc::vec::Vec<u8>)>> = None;
-const RES_CACHE_MAX_ENTRIES: usize = 128;
-const RES_CACHE_MAX_BYTES: usize = 12_000_000;
-
-// ── Budget temps des sous-ressources ───────────────────────────────────────
-// Une page peut referencer des dizaines d'hotes tiers (pub, analytics, CDN de
-// polices...) : chacun d'eux, s'il est injoignable ou lent, coute jusqu'a 3s
-// (TLS, cf. TcpConn::fill) voire 30s (HTTP simple, cf. tcp::fetch) d'attente
-// AVANT d'echouer. Sans plafond global, un budget d'images de 96 (cf. web.rs)
-// peut donc a lui seul faire gonfler un chargement de quelques centaines de
-// ms a plusieurs MINUTES, sans qu'aucune phase individuelle (DOM/CSS/LAYOUT)
-// ne le laisse voir : c'est l'origine du "195004ms" observe en pratique alors
-// que la somme des phases loggees ne faisait que ~3s. On borne donc le temps
-// TOTAL consacre aux sous-ressources d'une page (CSS externe, JS, images) :
-// une fois le budget epuise, les fetch_cached() suivants echouent tout de
-// suite au lieu de retenter une connexion complete.
-static mut SUBRES_DEADLINE_TSC: Option<u64> = None;
-static mut SUBRES_LOGGED: bool = false;
-
-/// (Re)demarre le budget temps des sous-ressources pour une nouvelle page.
-/// A appeler une fois au debut du pipeline HTML->layout (voir web.rs).
-pub fn start_page_budget(ms: u64) {
-    let cycles = crate::kernel::timer::ms_to_cycles(ms);
-    unsafe {
-        SUBRES_DEADLINE_TSC = if cycles == 0 { None } else {
-            Some(crate::kernel::timer::cycles_since_boot().wrapping_add(cycles))
-        };
-        SUBRES_LOGGED = false;
-    }
-}
-
-fn subres_budget_exhausted() -> bool {
-    unsafe {
-        match SUBRES_DEADLINE_TSC {
-            Some(deadline) if crate::kernel::timer::cycles_since_boot() >= deadline => {
-                if !SUBRES_LOGGED {
-                    SUBRES_LOGGED = true;
-                    crate::dlog!(crate::diag::Cat::Warn, "budget reseau sous-ressources epuise : fetch restants ignores");
-                }
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-/// Recupere une sous-ressource (CSS/JS/image) avec mise en cache. Renvoie les
-/// octets du corps si la requete reussit (ou un hit cache), sinon None.
-pub fn fetch_cached(url: &str) -> Option<alloc::vec::Vec<u8>> {
-    use alloc::string::ToString;
-    unsafe {
-        let slot = &mut *core::ptr::addr_of_mut!(RES_CACHE);
-        if slot.is_none() { *slot = Some(alloc::vec::Vec::new()); }
-        if let Some(c) = slot.as_ref() {
-            if let Some((_, b)) = c.iter().find(|(u, _)| u == url) {
-                crate::dlog!(crate::diag::Cat::Cache, "HIT {}o {}", b.len(), url);
-                return Some(b.clone());
-            }
-        }
-    }
-    if subres_budget_exhausted() { return None; }
-    let doc = fetch_document(url);
-    if !doc.ok || doc.body.is_empty() { return None; }
-    let body = doc.body;
-    unsafe {
-        let slot = &mut *core::ptr::addr_of_mut!(RES_CACHE);
-        let c = slot.get_or_insert_with(alloc::vec::Vec::new);
-        let mut total: usize = c.iter().map(|(_, b)| b.len()).sum();
-        // Purge FIFO tant que l'ajout depasse les bornes.
-        while (!c.is_empty()) && (c.len() >= RES_CACHE_MAX_ENTRIES || total + body.len() > RES_CACHE_MAX_BYTES) {
-            let removed = c.remove(0);
-            total = total.saturating_sub(removed.1.len());
-        }
-        if body.len() <= RES_CACHE_MAX_BYTES {
-            c.push((url.to_string(), body.clone()));
-        }
-    }
-    Some(body)
-}
-
-/// Vide le cache de ressources (ex. rechargement force).
-pub fn clear_cache() {
-    unsafe {
-        let slot = &mut *core::ptr::addr_of_mut!(RES_CACHE);
-        if let Some(c) = slot.as_mut() { c.clear(); }
-    }
-    // Abandonne aussi la session HTTPS keep-alive en attente.
-    tls::pool_clear();
-}
-
-/// Recupere une URL HTTP(S) et renvoie les lignes a afficher (statut + corps),
-/// en suivant jusqu'a 5 redirections (301/302/303/307/308 via `Location`).
-/// Utilise par la commande `wget` et par le navigateur.
-pub fn http_get(url: &str) -> alloc::vec::Vec<String> {
-    use alloc::string::ToString;
-    let mut out: alloc::vec::Vec<String> = alloc::vec::Vec::new();
-
-    if !e1000::is_ready() && !e1000::init() {
-        out.push("reseau indisponible (lance 'ifup')".to_string());
-        return out;
-    }
-
-    let mut current = String::from(url);
-    for hop in 0..6u32 {
-        let (scheme, hostname, port, path) = split_url(&current);
-
-        // Recupere la reponse brute (banniere TLS eventuelle + octets HTTP).
-        let (mut banner, raw) = if scheme == "https" {
-            let r = tls::https_fetch(&hostname, port, &path);
-            (r.banner, r.raw)
-        } else {
-            let ip = match resolve(&hostname) {
-                Some(ip) => ip,
-                None => { out.push(format!("DNS: echec pour {}", hostname)); return out; }
-            };
-            let req = http::build_get(&hostname, &path);
-            let mut resp: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-            if !tcp::fetch(ip, port, req.as_bytes(), &mut resp) {
-                out.push(format!("connexion TCP echouee vers {}:{}", hostname, port));
-                return out;
-            }
-            (alloc::vec::Vec::new(), resp)
-        };
-
-        out.append(&mut banner);
-        if !raw.is_empty() {
-            application::cookies::store_from_raw(&hostname, &raw);
-        }
-        if raw.is_empty() {
-            // La banniere contient deja la trace de diagnostic (canal muet).
-            if scheme != "https" { out.push("reponse vide".to_string()); }
-            return out;
-        }
-
-        match http::parse_response(&raw) {
-            Some(r) if r.is_redirect() && hop < 5 => {
-                let loc = r.location.clone().unwrap_or_default();
-                out.push(format!("{} -> {}", r.status_code, loc));
-                current = http::resolve_location(scheme, &hostname, &loc);
-            }
-            Some(r) => {
-                let is_html = r.is_html();
-                out.push(r.status_line);
-                if is_html {
-                    // Rendu type navigateur texte : titre, contenu sans balises,
-                    // entites decodees, et liste numerotee des liens.
-                    let page = html::render(&r.body, &current);
-                    if !page.title.is_empty() { out.push(format!("== {} ==", page.title)); }
-                    for l in page.lines {
-                        out.push(l);
-                        if out.len() > 200 { break; }
-                    }
-                    if !page.links.is_empty() {
-                        out.push(String::new());
-                        out.push(format!("--- {} liens ---", page.links.len()));
-                        for (n, link) in page.links.iter().enumerate() {
-                            out.push(format!("[{}] {}", n + 1, link));
-                            if out.len() > 260 { break; }
-                        }
-                    }
-                } else {
-                    append_body_lines(&mut out, &r.body);
-                }
-                return out;
-            }
-            None => {
-                let mut status = String::new();
-                for &b in raw.iter().take_while(|&&b| b != b'\r' && b != b'\n') { status.push(b as char); }
-                out.push(status);
-                return out;
-            }
-        }
-    }
-    out.push("trop de redirections".to_string());
-    out
-}
-
-// Decoupe une URL en (scheme, hostname, port, path).
-fn split_url(url: &str) -> (&'static str, String, u16, String) {
-    use alloc::string::ToString;
-    let (rest, scheme, default_port) = if let Some(r) = url.strip_prefix("https://") {
-        (r, "https", 443u16)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (r, "http", 80u16)
-    } else {
-        (url, "http", 80u16)
-    };
-    let (host, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    let (hostname, port) = match host.find(':') {
-        Some(i) => (&host[..i], host[i + 1..].parse::<u16>().unwrap_or(default_port)),
-        None => (host, default_port),
-    };
-    (scheme, hostname.to_string(), port, path.to_string())
-}
-
 // Ajoute un corps de reponse a `out`, ligne par ligne (non imprimables -> '.').
 fn append_body_lines(out: &mut alloc::vec::Vec<String>, body: &[u8]) {
     let mut line = String::new();
@@ -2680,24 +2325,35 @@ fn append_body_lines(out: &mut alloc::vec::Vec<String>, body: &[u8]) {
     if !line.is_empty() { out.push(line); }
 }
 
-/// Commande `wget`/`curl`/`http`/`https <url>`.
-pub fn wget_cmd(argc: usize, argv: &[&str; 12]) {
-    if argc < 2 {
-        println!("usage: {} <url>", argv[0]);
+/// Statut d'une reponse HTTP (`HTTP/1.1 200 OK` -> 200) ; 0 si ce n'en est pas une.
+pub fn statut_http(brut: &[u8]) -> u64 {
+    if !brut.starts_with(b"HTTP/1.") { return 0; }
+    brut.split(|b| *b == b' ').nth(1)
+        .and_then(|m| core::str::from_utf8(m.get(..3)?).ok()?.parse().ok()).unwrap_or(0)
+}
+
+/// Commande `http http://hote[:port]/chemin` : la preuve de TCP, a recopier la
+/// reponse telle quelle. Le noyau ne l'interprete pas (BOUCHAUD_NOYAU_SANS_WEB_V1) :
+/// `curl` et `wget` sont des programmes.
+pub fn http_cmd(argc: usize, argv: &[&str; 12]) {
+    let Some(reste) = (argc >= 2).then(|| argv[1].strip_prefix("http://")).flatten() else {
+        println!("usage: http http://hote[:port]/chemin");
+        return;
+    };
+    let (hote, chemin) = reste.split_at(reste.find('/').unwrap_or(reste.len()));
+    let (nom, port) = hote.split_once(':').map_or((hote, 80), |(n, p)| (n, p.parse().unwrap_or(80)));
+    if !e1000::is_ready() && !e1000::init() { println!("reseau indisponible (lance 'ifup')"); return; }
+    let Some(ip) = resolve(nom) else { println!("DNS: echec pour {}", nom); return };
+    let requete = format!("GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n", if chemin.is_empty() { "/" } else { chemin }, hote);
+    let mut brut = alloc::vec::Vec::new();
+    if !tcp::fetch(ip, port, requete.as_bytes(), &mut brut) {
+        println!("connexion TCP echouee vers {}:{}", nom, port);
         return;
     }
-    // La commande `https` force le schema TLS si absent.
-    let url = argv[1];
-    let prefixed: alloc::string::String;
-    let target = if argv[0] == "https" && !url.contains("://") {
-        prefixed = alloc::format!("https://{}", url);
-        prefixed.as_str()
-    } else {
-        url
-    };
-    for l in http_get(target) {
-        println!("{}", l);
-    }
+    if brut.is_empty() { println!("reponse vide"); return; }
+    let mut lignes = alloc::vec::Vec::new();
+    append_body_lines(&mut lignes, &brut);
+    for l in lignes { println!("{}", l); }
 }
 
 /// Commande `smoltest <hote> [port] [chemin]` : test manuel du backend TCP
@@ -2720,7 +2376,7 @@ pub fn smoltest_cmd(argc: usize, argv: &[&str; 12]) {
         None => { println!("DNS: echec pour {}", host); return; }
     };
     println!("smoltcp: connexion a {}:{} ({}.{}.{}.{})...", host, port, ip[0], ip[1], ip[2], ip[3]);
-    let req = http::build_get(host, path);
+    let req = format!("GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n", path, host);
     let t0 = crate::kernel::timer::cycles_since_boot();
     let mut out: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     let ok = transport::smol_tcp::fetch(ip, port, req.as_bytes(), &mut out);
@@ -2732,26 +2388,6 @@ pub fn smoltest_cmd(argc: usize, argv: &[&str; 12]) {
     println!("smoltcp: {} octets recus en {}ms", out.len(), ms);
     let preview = String::from_utf8_lossy(&out[..out.len().min(300)]);
     for line in preview.lines().take(8) { println!("  {}", line); }
-}
-
-/// Commande `tls [hote]` : diagnostics TLS et magasin de CA racines.
-pub fn tls_cmd(argc: usize, argv: &[&str; 12]) {
-    vga::set_color(COLOR_CYAN);
-    println!("TLS : {}", tls::status());
-    vga::set_color(COLOR_DEFAULT);
-    println!("  magasin de CA racines : {} ancres de confiance", tls::roots::count());
-    println!("  suite : TLS_AES_128_GCM_SHA256, groupe x25519");
-    println!("  signatures : RSA PKCS#1v1.5 / RSA-PSS / ECDSA P-256/SHA-256 + P-384/SHA-384");
-    if argc >= 2 {
-        println!("");
-        println!("test handshake https://{}/ ...", argv[1]);
-        for l in tls::https_get(argv[1], 443, "/") {
-            println!("{}", l);
-        }
-    } else {
-        println!("  (astuce : 'tls example.com' teste un vrai handshake)");
-        println!("  (astuce : 'tls-selftest' valide la crypto par vecteurs de reference)");
-    }
 }
 
 /// Ping reel via e1000 : ARP -> ICMP echo sur 4 paquets.

@@ -136,6 +136,8 @@ fn remet(chemin: &str) -> Result<String, String> {
         if let Some(donnees) = donnees { copie_entiere(donnees, parent, fichier)?; }
     }
     let version = crate::kernel::exec::manifeste(copie).ok().flatten().map_or(String::new(), |m| m.version);
+    crate::kernel::historique::note(&format!("{} est revenu à la version d'avant", fichier.trim_end_matches(".bo")),
+        "La nouvelle s'est arrêtée toute seule pendant son essai", "", "");
     oublie(fichier);
     crate::kernel::partage::balaie();
     if crate::gui::installation::ecrit_tout() { Ok(version) } else { Err("Le disque n'a pas répondu.".into()) }

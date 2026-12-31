@@ -18,16 +18,21 @@ pub const fn jours_depuis_1970(annee: i64, mois: u32, jour: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Annee civile (UTC) d'un instant Unix.
-const fn annee_de(unix_s: i64) -> i64 {
-    let z = unix_s.div_euclid(86_400) + 719_468;
+/// (annee, mois, jour) du jour `z` depuis 1970-01-01 : l'inverse.
+pub const fn date_de(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    yoe + era * 400 + if m <= 2 { 1 } else { 0 }
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m as u32, (doy - (153 * mp + 2) / 5 + 1) as u32)
+}
+
+/// Annee civile (UTC) d'un instant Unix.
+const fn annee_de(unix_s: i64) -> i64 {
+    date_de(unix_s.div_euclid(86_400)).0
 }
 
 /// Instant Unix du dernier dimanche du mois, 01:00 UTC.

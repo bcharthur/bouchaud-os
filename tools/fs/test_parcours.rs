@@ -10,7 +10,7 @@
 #![allow(dead_code)]
 extern crate alloc;
 
-#[path = "../../src/fs/parcours.rs"]
+#[path = "../../userland/apps/outils/parcours.rs"]
 mod parcours;
 
 use parcours::*;

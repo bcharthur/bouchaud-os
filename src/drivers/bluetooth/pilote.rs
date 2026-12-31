@@ -1,146 +1,127 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Mise en route du controleur Bluetooth Intel (AX200) sur USB (BOUCHAUD_BT_PILOTE_V1) :
-//! detection, version, telechargement du firmware si le controleur est en boot loader,
-//! redemarrage, amorce HCI (reset, version, adresse). Etat lisible par `bluetooth etat`.
-//!
-//! NIVEAU : compile. Pures couches testees sur l'hote ; AUCUNE execution sur controleur reel.
+//! L'etat du Bluetooth et les ordres qu'on peut lui donner. Le travail est fait par
+//! `bluetoothd` (`service`), relance s'il est tombe.
 
-extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 
-use super::hci;
-use super::intel::{self, Mode, Sfi};
-use super::transport::{self, Usb};
+use super::protocole::vers;
+use super::service::{self, Service};
+use super::transport;
 use crate::drivers::xhci_active;
 use crate::kernel::sync::SleepMutex;
+use crate::kernel::{task, timer};
 
+/// Les numeros sont ceux que dit `bluetoothd`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Etape { Aucune, Detecte, VersionLue, FirmwareCharge, Operationnel, Amorce }
 
-struct Etat { etape: Etape, echec: Option<String>, adresse: Option<[u8; 6]>, version: Vec<u8>, remarque: String }
+struct Etat { etape: Etape, echec: Option<String>, remarque: String }
 
-static ETAT: SleepMutex<Etat> = SleepMutex::new(Etat { etape: Etape::Aucune, echec: None, adresse: None, version: Vec::new(), remarque: String::new() });
+static ETAT: SleepMutex<Etat> = SleepMutex::new(Etat { etape: Etape::Aucune, echec: None, remarque: String::new() });
+/// Tenu pendant un ordre : la radio n'a qu'un client a la fois.
+static SERVICE: SleepMutex<Option<Service>> = SleepMutex::new(None);
 
-fn echec(e: Etape, r: String) -> Etape {
-    crate::serial_println!("BOUCHAUD_BT etape={:?} statut=ECHEC raison={}", e, r);
+pub fn etape_atteinte(n: u8, remarque: String) {
+    let etape = match n { 1 => Etape::Detecte, 2 => Etape::VersionLue, 3 => Etape::FirmwareCharge, 4 => Etape::Operationnel, 5 => Etape::Amorce, _ => return };
     let mut s = ETAT.lock();
-    s.echec = Some(r);
-    e
+    (s.etape, s.echec) = (etape, None);
+    if !remarque.is_empty() { s.remarque = remarque; }
 }
 
-fn etape(e: Etape, d: &str) -> Etape {
-    crate::serial_println!("BOUCHAUD_BT etape={:?} statut=OK {}", e, d);
+fn echec(raison: String) {
     let mut s = ETAT.lock();
-    s.etape = e;
-    s.echec = None;
-    e
+    crate::serial_println!("BOUCHAUD_BT etape={:?} statut=ECHEC raison={}", s.etape, raison);
+    s.echec = Some(raison);
 }
 
-fn attend_ms(ms: u64) {
-    let fin = crate::kernel::timer::monotonic_ns() + ms * 1_000_000;
-    while crate::kernel::timer::monotonic_ns() < fin {
+fn attend_present(ms: u64) -> bool {
+    let fin = timer::monotonic_ms() + ms;
+    while !xhci_active::bt_present() {
+        if timer::monotonic_ms() >= fin { return false; }
         xhci_active::poll();
-        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(1));
+        task::sleep_ticks(timer::ms_to_ticks(10).max(1));
     }
+    true
 }
 
-fn attend_present(ms: u64, apres_generation: usize) -> bool {
-    let fin = crate::kernel::timer::monotonic_ns() + ms * 1_000_000;
-    loop {
-        if xhci_active::BT_ENUM.load(Ordering::Relaxed) > apres_generation && xhci_active::bt_present() { return true; }
-        if crate::kernel::timer::monotonic_ns() >= fin { return false; }
-        attend_ms(20);
-    }
+/// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous du pilote que tient le fil appelant.
+pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + SERVICE.est_a_moi() as u32 }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_verrous() { ETAT.rend_abandonne(); SERVICE.rend_abandonne(); }
+
+/// Un ordre, au service deja lance ou relance. S'il tombe, il repart sans ce qu'il
+/// faisait.
+fn ordre(place: &mut Option<Service>, genre: u8, charge: &[u8], max_ms: u64, garde: &mut dyn FnMut(bool) -> bool) -> Result<String, String> {
+    if place.as_ref().is_none_or(|s| !s.vivant()) { *place = Some(Service::lance()?); }
+    let Some(s) = place.as_mut() else { return Err(String::from(service::TOMBE)) };
+    service::ordre(s, genre, charge, max_ms, garde).map_err(|(raison, tombe)| {
+        if tombe {
+            crate::serial_println!("BOUCHAUD_BLUETOOTHD tombe ordre={}", genre);
+            *place = None;
+            ETAT.lock().etape = Etape::Aucune;
+            crate::drivers::radio_pilotage::bluetooth_releve(genre != vers::DEMARRE);
+        }
+        raison
+    })
 }
 
-/// Lit la version et, si le controleur est en boot loader, lui envoie son firmware.
-fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
-    let usb = xhci_active::BT_IDENTITE.load(Ordering::Relaxed);
-    let usb = alloc::format!("usb={:04x}:{:04x}", usb >> 16, usb & 0xffff);
-    let brut = match intel::sonde(t, 100)
-        .map_err(|e| (Etape::Detecte, alloc::format!("{} version Intel : {}", usb, e)))?
+fn demarre_dans(place: &mut Option<Service>) -> Etape {
     {
-        intel::Sonde::Intel(v) => v,
-        intel::Sonde::Standard { fabricant, refus_intel } => {
-            // Aucun firmware n'est charge ; l'amorce HCI qui suit dira si le
-            // controleur est utilisable tel quel.
-            let r = alloc::format!("{} fabricant={} sans chargement de firmware ({})", usb, fabricant, refus_intel);
-            crate::serial_println!("BOUCHAUD_BT hci_standard {}", r);
-            ETAT.lock().remarque = r;
-            return Ok(());
-        }
-    };
-    ETAT.lock().version = brut.clone();
-    let Some(v) = intel::lit_version(&brut) else {
-        return Err((Etape::Detecte, alloc::format!("version Intel illisible : {:02x?}", brut)));
-    };
-    etape(Etape::VersionLue, &alloc::format!("variante={:#x} materiel={} firmware={} mode={:?}", v.variante, v.revision_materiel, v.revision_firmware, v.mode));
-    match v.mode {
-        Mode::Operationnel => Ok(()),
-        Mode::BootLoader => {
-            let chemin = v.chemin_sfi();
-            let octets = crate::drivers::iwx::pilote::lit_firmware(&chemin)
-                .ok_or_else(|| (Etape::VersionLue, alloc::format!("firmware absent : {}", chemin)))?;
-            let sfi = Sfi::analyse(octets).map_err(|e| (Etape::VersionLue, alloc::format!("firmware invalide : {:?}", e)))?;
-            let n = intel::charge(t, &sfi, 250).map_err(|e| (Etape::VersionLue, alloc::format!("chargement {} : {:?}", chemin, e)))?;
-            etape(Etape::FirmwareCharge, &alloc::format!("{} morceaux envoyes, firmware demarre", n));
-            Ok(())
-        }
-        Mode::Inconnu(o) => Err((Etape::VersionLue, alloc::format!("mode inconnu {:#x}", o))),
+        let mut s = ETAT.lock();
+        (s.etape, s.echec) = (Etape::Aucune, None);
+        s.remarque.clear();
     }
+    if !attend_present(3000) {
+        echec(String::from("aucun controleur Bluetooth USB (classe E0/01/01) enumere"));
+        return Etape::Aucune;
+    }
+    let usb = xhci_active::BT_IDENTITE.load(Ordering::Relaxed).to_le_bytes();
+    // Le firmware se charge en quelques secondes.
+    if let Err(raison) = ordre(place, vers::DEMARRE, &usb, 60_000, &mut |_| true) { echec(raison); }
+    ETAT.lock().etape
 }
-
-/// Un seul demarrage a la fois (fil du boot et `bluetooth demarre`).
-static DEMARRAGE_EN_COURS: AtomicBool = AtomicBool::new(false);
 
 pub fn demarre() -> Etape {
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
-        crate::serial_println!("BOUCHAUD_BT demarrage deja en cours");
+    let Some(mut place) = SERVICE.try_lock() else {
+        crate::serial_println!("BOUCHAUD_BT deja occupe");
         return ETAT.lock().etape;
-    }
-    let e = demarre_exclusif();
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
-    e
+    };
+    demarre_dans(&mut place)
 }
 
-fn demarre_exclusif() -> Etape {
-    ETAT.lock().echec = None;
-    let g0 = xhci_active::BT_ENUM.load(Ordering::Relaxed).saturating_sub(1);
-    if !attend_present(3000, g0) {
-        return echec(Etape::Aucune, String::from("aucun controleur Bluetooth USB (classe E0/01/01) enumere"));
-    }
-    etape(Etape::Detecte, "controleur HCI USB arme");
-    let mut t = Usb;
-    // Un boot loader repond par l'interruption OU par le bulk IN : tant que le
-    // mode n'est pas connu comme operationnel, les deux portent des evenements.
-    transport::mode_amorce(true);
-    let verdict = amorce_firmware(&mut t);
-    transport::mode_amorce(false);
-    if let Err((e, raison)) = verdict {
-        return echec(e, raison);
-    }
-    etape(Etape::Operationnel, "firmware operationnel");
-    match hci::amorce(&mut t, 300) {
-        Ok(i) => {
-            ETAT.lock().adresse = Some(i.adresse);
-            let a = i.adresse;
-            etape(Etape::Amorce, &alloc::format!("hci={} fabricant={} adresse={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", i.version_hci, i.fabricant, a[0], a[1], a[2], a[3], a[4], a[5]))
-        }
-        Err(e) => echec(Etape::Operationnel, alloc::format!("amorce HCI : {:?}", e)),
-    }
+fn occupe<T>() -> Result<T, String> { Err(String::from("Bluetooth occup\u{e9}")) }
+
+/// Un ordre a une radio en marche ; le service reparti a neuf est d'abord amorce.
+fn ordre_en_marche(genre: u8, charge: &[u8], max_ms: u64, garde: &mut dyn FnMut(bool) -> bool) -> Result<String, String> {
+    let Some(mut place) = SERVICE.try_lock() else { return occupe() };
+    if ETAT.lock().etape != Etape::Amorce { return Err(String::from("Bluetooth \u{e9}teint")); }
+    if place.as_ref().is_none_or(|s| !s.vivant()) && demarre_dans(&mut place) != Etape::Amorce { return Err(String::from("Bluetooth ne r\u{e9}pond pas")); }
+    ordre(&mut place, genre, charge, max_ms, garde)
 }
 
 pub fn pret() -> bool { ETAT.try_lock().is_some_and(|e| e.etape == Etape::Amorce) }
 
 /// Remet le controleur a zero : plus de recherche, d'annonce ni de liaison.
 pub fn eteint() -> bool {
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return false; }
-    let fait = hci::execute(&mut Usb, hci::OP_RESET, &[], 300).is_ok();
-    if fait { etape(Etape::Aucune, "radio eteinte"); }
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
+    let fait = ordre_en_marche(vers::ETEINT, &[], 10_000, &mut |_| true).is_ok();
+    if fait { ETAT.lock().etape = Etape::Aucune; }
     fait
+}
+
+/// Les appareils a portee, un par ligne.
+pub fn cherche() -> Result<String, String> { ordre_en_marche(vers::CHERCHE, &[], 45_000, &mut |_| true) }
+
+/// Connecte un clavier, une souris (type 0 ou 1) ou une enceinte (2), et le sert
+/// tant que `garde(actif)` le demande (`actif` : il est connecte).
+pub fn connecte(adresse: [u8; 6], genre: u8, mut garde: impl FnMut(bool) -> bool) -> Result<String, String> {
+    let mut charge = Vec::from([genre.min(2)]);
+    charge.extend_from_slice(&adresse);
+    charge.extend_from_slice(&crate::net::security::tls::rng::random32()[..16]);
+    if genre == 2 { charge.extend(crate::fs::secrets::relis(service::SECRET).unwrap_or_default()); }
+    ordre_en_marche(vers::CONNECTE, &charge, u64::MAX, &mut garde)
 }
 
 /// Etat en un mot pour le centre de controle.
@@ -159,36 +140,7 @@ pub fn etat_court() -> &'static str {
 
 pub fn resume() -> String {
     let s = ETAT.lock();
-    alloc::format!("etape={:?} evenements_perdus={}{}{}{}", s.etape, transport::evenements_perdus(),
+    alloc::format!("etape={:?} transferts_perdus={}{}{}{}", s.etape, transport::perdus(),
         if s.remarque.is_empty() { "" } else { " " }, s.remarque,
         match &s.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() })
-}
-
-/// Connecte un clavier/souris LE, l'appaire, decouvre HOGP, puis injecte ses rapports
-/// dans les files d'entree existantes tant que `garde(actif)` le demande
-/// (`actif` : ses rapports arrivent). Rend un message de verdict.
-pub fn connecte_hid(pair: [u8; 6], type_pair: u8, mut garde: impl FnMut(bool) -> bool) -> Result<String, String> {
-    use super::entree::Peripherique;
-    use super::lien::{self, Etat};
-    let Some(locale) = ETAT.lock().adresse else { return Err(String::from("controleur non amorce : `bluetooth demarre` d'abord")) };
-    let mut a = [0u8; 16];
-    a.copy_from_slice(&crate::net::security::tls::rng::random32()[..16]);
-    // Les adresses HCI sont en ordre du fil (poids faible en premier) ; `adresse` est stockee poids fort en premier.
-    let (mut l_fil, p_fil) = (locale, pair);
-    l_fil.reverse();
-    let mut p_fil2 = p_fil;
-    p_fil2.reverse();
-    let mut t = Usb;
-    let mut l = lien::connecte(&mut t, p_fil2, type_pair, l_fil, a, 600).map_err(String::from)?;
-    if !l.appaire(&mut t) { return Err(String::from("envoi de la demande d'appairage")); }
-    let mut per = Peripherique::new();
-    let mut rapports = 0usize;
-    while garde(l.etat == Etat::Actif) {
-        xhci_active::poll();
-        if !l.pompe(&mut t, &mut |r| { rapports += per.injecte(r); }) { break; }
-    }
-    match l.etat {
-        Etat::Echec(m) => Err(alloc::format!("{} (rapports injectes : {})", m, rapports)),
-        e => Ok(alloc::format!("etat={:?} evenements_d_entree={}", e, rapports)),
-    }
 }

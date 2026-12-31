@@ -1,19 +1,19 @@
 //! BOUCHAUD_INTERPRETE_BORNE_V1 : aucun programme n'arrete la machine.
 //!
-//! `src/lang/mini_rust.rs` est compile tel quel et execute, comme dans le noyau,
-//! sur une pile de 64 Kio. Un programme hostile rend une erreur ; il ne deborde
+//! `userland/apps/essai-rust/mini_rust.rs` est compile tel quel et execute sur une
+//! pile de 64 Kio. Un programme hostile rend une erreur ; il ne deborde
 //! ni la pile ni la memoire, et il finit.
 //!
-//! La borne se mesure en octets de pile : le test est donc compile comme le
-//! noyau, optimise et debordements verifies.
+//! La borne se mesure en octets de pile : le test est donc compile
+//! optimise et debordements verifies.
 // rustc: -O -C overflow-checks=on
 extern crate alloc;
 
-#[path = "../../src/lang/mini_rust.rs"]
+#[path = "../../userland/apps/essai-rust/mini_rust.rs"]
 #[allow(dead_code, unused)]
 mod mini_rust;
 
-/// Une pile de noyau. Un debordement arrete tout le test, pas ce seul fil.
+/// Une petite pile. Un debordement arrete tout le test, pas ce seul fil.
 fn lance(source: String) -> (String, Option<String>) {
     std::thread::Builder::new().stack_size(64 * 1024)
         .spawn(move || mini_rust::run(&source)).unwrap().join().expect("panique")

@@ -2,12 +2,12 @@
 //!
 //!     essai-rust FICHIER.rs
 //!
-//! Notes le lance pour « Executer le programme ». Meme interpreteur que la
-//! commande `rust` du terminal, mais dans son propre processus : un programme
+//! Notes le lance pour « Executer le programme ». L'interpreteur
+//! (`mini_rust.rs`) vit dans son propre processus : un programme
 //! qui s'emballe n'emporte que lui.
 extern crate alloc;
 
-#[path = "../../../src/lang/mini_rust.rs"]
+#[path = "mini_rust.rs"]
 #[allow(dead_code)]
 mod mini_rust;
 

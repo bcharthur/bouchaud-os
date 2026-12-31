@@ -28,6 +28,7 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     let trace = PAROLES.lock().prend(pid);
     let Some(cause) = incident::cause(Fin { code, memoire: task::oom_a_tue(pid), native }) else { return false };
     crate::serial_println!("BOUCHAUD_INCIDENT application=\"{}\" pid={} code={} ouverte_ms={}", application, pid, code, ouverte_ms);
+    crate::kernel::historique::note(&alloc::format!("{application} s'est arrêtée toute seule"), &majuscule(&cause), "incident", "");
     charge();
     let fois = REGISTRE.lock().ajoute(Incident {
         quand_s: maintenant_s(), application: application.into(), cause, duree_s: ouverte_ms / 1_000, trace,
@@ -44,6 +45,37 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     // Le disque peut etre lent : hors du fil du bureau.
     if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
     true
+}
+
+/// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau lui-meme est tombe, et s'est relance.
+pub fn bureau(trace: &str, ouvert_ms: u64, gardees: bool) {
+    let cause = String::from(bouchaud_agent_core::incident::cause_du_systeme(trace));
+    crate::kernel::historique::note("Le bureau s'est relancé tout seul", &majuscule(&cause), "incident", "");
+    charge();
+    let fois = REGISTRE.lock().ajoute(Incident {
+        quand_s: maintenant_s(), application: "Le bureau".into(), cause, duree_s: ouvert_ms / 1_000, trace: trace.into(),
+    });
+    let detail = if gardees { "Vos applications sont restées ouvertes." } else { "Il a fallu fermer vos applications : l'erreur revenait." };
+    pose(Icone::Alerte, "Le bureau s'est relancé", &if fois < 3 { String::from(detail) } else { alloc::format!("{fois} fois en un jour. {detail}") }, Cible::Aucune);
+    A_ENREGISTRER.store(true, Release);
+    if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+}
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : un service du noyau est tombe, et repart.
+pub fn service(nom: &str, trace: &str, repart: bool) {
+    let cause = String::from(bouchaud_agent_core::incident::cause_du_systeme(trace));
+    crate::kernel::historique::note(&alloc::format!("{nom} : une erreur du système, rattrapée"), &majuscule(&cause), "incident", "");
+    charge();
+    REGISTRE.lock().ajoute(Incident { quand_s: maintenant_s(), application: nom.into(), cause, duree_s: 0, trace: trace.into() });
+    pose(Icone::Alerte, &alloc::format!("{nom} : une erreur du système"),
+        if repart { "Il s'est relancé. Vos applications sont restées ouvertes." } else { "L'erreur revient : redémarrez quand vous pourrez." }, Cible::Aucune);
+    A_ENREGISTRER.store(true, Release);
+    if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+}
+
+fn majuscule(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map_or(String::new(), |p| p.to_uppercase().chain(c).collect())
 }
 
 /// `diagnostic incidents`

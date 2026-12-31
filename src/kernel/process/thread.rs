@@ -98,6 +98,7 @@ include!("thread/lifecycle.rs");
 // BOUCHAUD_CONTINUATION_SYNCHRONE_V1
 include!("thread/banc_continuation.rs");
 include!("thread/blocage.rs");
+include!("thread/gel.rs");
 include!("thread/preemption.rs");
 include!("thread/metriques.rs");
 include!("thread/sommeil.rs");

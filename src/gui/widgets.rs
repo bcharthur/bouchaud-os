@@ -427,7 +427,6 @@ pub(crate) fn application_active(wins: &[Win]) -> &str {
         return window::epingles().nth(e).map_or("Application", |e| e.0);
     }
     match &w.app {
-        App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
         _ if !w.title.is_empty() => &w.title,
         _ => "Application",
@@ -596,7 +595,13 @@ fn draw_ilots(wins: &[Win], centre_ouvert: bool, menu_barre: bool, mx: i32, my: 
         droite = droite.saturating_sub(ECART_ELEMENTS + GLYPHE_BARRE);
         crate::gui::atelier::assets::pose_masque(crate::gui::atelier::assets::SYMBOLE_REGLAGES_16,
             droite, glyphe_y, p.encre, 0xff);
-        dessine_reseau(droite.saturating_sub(ECART_GLYPHE), ligne, glyphe_y);
+        droite = droite.saturating_sub(ECART_GLYPHE);
+        dessine_reseau(droite, ligne, glyphe_y);
+        if let Some(t) = texte_batterie() {
+            let x = droite.saturating_sub(largeur_reseau() + largeur_batterie());
+            let faible = crate::kernel::portable::batterie().is_some_and(|b| b.pourcent <= 15 && !b.secteur);
+            fb::draw_text_prop(x, ligne, &t, if faible { p.danger } else { p.encre_douce }, CORPS_BARRE, false);
+        }
     }
 
     let b = window::ilot(Ilot::Pastille);
@@ -675,7 +680,17 @@ const ECART_LIBELLE: usize = 5;
 
 /// Largeur de la grappe d'etat : indicateur reseau, ecart, glyphe du centre.
 fn largeur_grappe() -> usize {
-    largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE + ECART_ELEMENTS + largeur_horloge()
+    largeur_batterie() + largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE + ECART_ELEMENTS + largeur_horloge()
+}
+
+/// La batterie d'un portable, en toutes lettres : la barre de secours n'en a pas
+/// d'autre dessin. Un `+` dit qu'elle se charge.
+fn texte_batterie() -> Option<String> {
+    crate::kernel::portable::batterie().map(|b| format!("{} %{}", b.pourcent, if b.charge { " +" } else { "" }))
+}
+
+fn largeur_batterie() -> usize {
+    texte_batterie().map_or(0, |t| fb::text_width(&t, CORPS_BARRE, false) + ECART_ELEMENTS)
 }
 
 /// BOUCHAUD_ATELIER3_HORLOGE_V1 : date et heure d'affichage, dans l'ilot d'etat.
@@ -1051,12 +1066,12 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
         fb::draw_text_prop((z.x + (z.w - w) / 2) as usize, (z.y + 40) as usize, libelle, encre, petit - 0.5, false);
     }
 
-    // Le pied : l'etat du systeme, puis Reglages, redemarrer, eteindre.
+    // Le pied : l'etat du systeme, puis Reglages, veille, redemarrer, eteindre.
     let pied = c::pied(l, b);
     if !vu(pied) { return; }
     let r = releve_version();
     pastille_etat(r.etat, pied.x + 2, pied.y + 10);
-    let place = (pied.w - 3 * (c::PIED_H + 4) - 34) as usize;
+    let place = (pied.w - c::PIED.len() as i32 * (c::PIED_H + 4) - 34) as usize;
     let court: String = r.commit.chars().take(7).collect();
     let lignes = [
         String::from(r.etat.libelle()),
@@ -1072,7 +1087,7 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
         fb::draw_text_prop((pied.x + 27) as usize, (pied.y + 3 + 16 * k as i32) as usize, &t,
             if k == 0 { p.encre } else { p.encre_douce }, petit - 0.5, k == 0);
     }
-    for (action, g) in [(A::Reglages, a::SYMBOLE_REGLAGES_18), (A::Redemarrer, a::SYMBOLE_REDEMARRER_18),
+    for (action, g) in [(A::Reglages, a::SYMBOLE_REGLAGES_18), (A::Veille, a::SYMBOLE_LUNE_18), (A::Redemarrer, a::SYMBOLE_REDEMARRER_18),
         (A::Eteindre, a::SYMBOLE_ETEINDRE_18)]
     {
         let z = c::boite_action(l, b, action);
@@ -1299,15 +1314,12 @@ fn draw_window(w: &Win, focused: bool) {
             (largeur > 0 && hauteur > 0)
                 .then(|| crate::gui::windowing::Rect::new(zone.x, zone.y, largeur, hauteur))
         }
-        _ => None,
     };
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que
     // `paint_window_shape_spans` : le plan de scene n'a rien a apprendre.
-    // Le terminal reste sombre dans les deux apparences ; ailleurs, le corps a
-    // la couleur du contenu, qui laisse deux pixels tout autour.
-    let corps = if matches!(&w.app, App::Terminal { .. }) { crate::gui::theme::COLOR_SURFACE }
-        else { crate::gui::atelier::reglages::palette().contenu };
+    // Le corps a la couleur du contenu, qui laisse deux pixels tout autour.
+    let corps = crate::gui::atelier::reglages::palette().contenu;
     crate::gui::atelier::matiere::fenetre(geometry.outer, window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT, focused, corps, opaque);
     let coins = CoinsBas::garde(geometry.outer, window::rayon(w), damage);
@@ -2029,6 +2041,11 @@ fn draw_recherche(mx: i32, my: i32) {
         }
         let encre = if choisi { p.sur_accent } else { p.encre };
         let (icone, genre) = match &e.quoi {
+            crate::gui::recherche::Quoi::Application(crate::gui::window::KIND_VEILLE) => {
+                use crate::gui::atelier::assets as a;
+                a::pose_masque(a::SYMBOLE_LUNE_18, (c.x + 15) as usize, (c.y + 11) as usize, encre, 0xff);
+                (None, "Action")
+            }
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
             crate::gui::recherche::Quoi::Installee(exec) => {
@@ -2187,6 +2204,7 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
                 let symbole = match *_kind {
                     window::KIND_ETEINDRE => a::SYMBOLE_ETEINDRE_18,
                     window::KIND_REDEMARRER => a::SYMBOLE_REDEMARRER_18,
+                    window::KIND_VEILLE => a::SYMBOLE_LUNE_18,
                     _ => a::SYMBOLE_QUITTER_18,
                 };
                 a::pose_masque(symbole, image_x, image_y, teinte, 0xff);

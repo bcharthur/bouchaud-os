@@ -160,12 +160,14 @@ enum ImageSource<'a> {
 /// Charge et execute un programme ELF, et attend sa fin.
 ///
 /// Renvoie le code de sortie du processus.
-pub fn exec(path: &str, argv: &[String], envp: &[String], cwd: usize) -> Result<i32, String> {
+///
+/// `entree` : ce que le programme lira ; `None`, le clavier du shell texte.
+pub fn exec(path: &str, argv: &[String], envp: &[String], cwd: usize, entree: Option<Vec<u8>>) -> Result<i32, String> {
     if !crate::arch::x86_64::usermode::ready() {
         return Err("user-mode non initialise (ring 3 indisponible)".to_string());
     }
     let node = resolve_file_node(path, cwd)?;
-    exec_source(path, ImageSource::Node(node), argv, envp, cwd)
+    exec_source(path, ImageSource::Node(node), argv, envp, cwd, entree)
 }
 
 /// Parent et identite d'un processus lance comme FILS d'un processus ring 3.
@@ -364,7 +366,7 @@ pub fn exec_image(
     envp: &[String],
     cwd: usize,
 ) -> Result<i32, String> {
-    exec_source(name, ImageSource::Memory(data), argv, envp, cwd)
+    exec_source(name, ImageSource::Memory(data), argv, envp, cwd, None)
 }
 
 fn exec_source(
@@ -373,6 +375,7 @@ fn exec_source(
     argv: &[String],
     envp: &[String],
     cwd: usize,
+    entree: Option<Vec<u8>>,
 ) -> Result<i32, String> {
     // Un `exec` synchrone bloque le fil qui l'appelle jusqu'a la fin du
     // programme. Depuis une tache — le bureau, par exemple, qui est un fil
@@ -386,7 +389,21 @@ fn exec_source(
             name
         ));
     }
-    let (process, first) = construit_tache(name, source, argv, envp, cwd, None, None)?;
+    // Vers un tube ou un fichier de la ligne : ce qu'il ecrit ne va pas a l'ecran.
+    let recueil = |oui: bool| oui.then(|| crate::kernel::fd::Recueil::neuf(crate::gui::apps::terminal_exec::TRANSMIS_MAX));
+    let (sortie, erreurs) = (recueil(crate::shell::transmet()), recueil(crate::shell::erreurs_a_part()));
+    let mut pose_entree = |p: &task::Process| {
+        if let Some(octets) = &entree { crate::kernel::fd::pose_entree(p, octets); }
+        match (&sortie, &erreurs) {
+            (Some(s), None) => s.recoit(p, &[1, 2]),
+            (s, e) => {
+                if let Some(s) = s { s.recoit(p, &[1]); }
+                if let Some(e) = e { e.recoit(p, &[2]); }
+            }
+        }
+        Vec::new()
+    };
+    let (process, first) = construit_tache(name, source, argv, envp, cwd, Some(&mut pose_entree), None)?;
     let _ = &process;
 
     // Un programme qui ouvre /dev/fb0 fait basculer la carte en mode graphique ;
@@ -395,6 +412,13 @@ fn exec_source(
     let graphics_before = crate::drivers::gfx::is_active();
 
     let code = task::run(first);
+    if let Some(s) = sortie {
+        match s.prend() {
+            Some(octets) => { crate::drivers::vga::capture_octets(&octets); }
+            None => crate::shell::deborde(),
+        }
+    }
+    if let Some(octets) = erreurs.and_then(|e| e.prend()) { crate::shell::note_erreurs(&octets); }
 
     // BOUCHAUD_COMPOSITORD_PRESENTATION_V1 : si c'est le compositeur ring 3
     // qui a pris l'ecran pendant ce programme, ce n'est pas a ce programme de

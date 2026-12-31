@@ -30,6 +30,8 @@ volume | bureau | action | [0-100, +N, -N, muet ou son] | Le volume du son
 clear | bureau | lecture | | Effacer l'écran
 exit | bureau | lecture | | Fermer cette fenêtre
 logout | bureau | lecture | | Quitter la session du shell texte
+pourquoi | machine | lecture | [un fichier, ou internet et hier] | Qui a modifié un document, et quels programmes ont utilisé Internet
+historique | machine | action | [un mot, ou annule et un numéro] | Tout ce qui a changé ici, pourquoi, et comment revenir en arrière
 diagnostic | machine | lecture | [lenteur, chaleur, incidents ou materiel] | L'état de la machine, expliqué
 uname | machine | lecture | | La version et le noyau
 sysinfo | machine | lecture | | Le système en un coup d'œil
@@ -112,14 +114,10 @@ ifup | réseau | action | | Démarrer la carte réseau
 dhcp | réseau | action | | Redemander une adresse au réseau
 wifi | réseau | action | [etat, scan ou demarre] | Le Wi-Fi
 bluetooth | réseau | action | [etat, scan ou demarre] | Le Bluetooth
-wget | réseau | action | <adresse web> | Récupérer une page et l'afficher
-curl | réseau | action | <adresse web> | Récupérer une page et l'afficher
-http | réseau | action | <adresse web> | Récupérer une page et l'afficher
-https | réseau | action | <adresse web> | Récupérer une page par une connexion chiffrée
-tls | réseau | lecture | [machine] | Tester une connexion chiffrée
-git | développement | action | <commande> | Gérer les versions d'un projet
-rustc | développement | action | <fichier.rs> | Exécuter un petit programme Rust
-cargo | développement | action | <commande> | Exécuter un petit projet Rust
+wget | réseau | action | <adresse web> | Télécharger un fichier dans le dossier courant
+git | développement | action | <commande> | Gérer les versions d'un projet (à installer depuis Applications)
+http | réseau | action | <machine> [chemin] | Voir la réponse brute d'un site sans chiffrement
+preuve-internet | réseau | lecture | | Vérifier la connexion de bout en bout, chiffrement compris
 run | développement | action | <script> | Exécuter un script du shell
 source | développement | action | <script> | Exécuter un script du shell
 echo | développement | lecture | <texte> | Afficher un texte
@@ -167,12 +165,11 @@ netbanc-rx | essais | banc | [options] | Panne de réception réseau provoquée
 ordo-cession | essais | banc | [options] | Essai de l'ordonnanceur
 ordo-rejet-injecte | essais | banc | [options] | Rejet provoqué dans l'ordonnanceur
 ordo-variante | essais | banc | [options] | Variante de l'ordonnanceur
-panic-test | essais | banc | | Arrêter volontairement le noyau
+panic-test | essais | banc | | Faire tomber un morceau du noyau, pour voir
 poll-selftest | essais | banc | | Vérifier les attentes de programmes
 profil-rip | essais | banc | <on ou off> | Profil d'exécution du noyau
 resource-selftest | essais | banc | | Vérifier les ressources du noyau
 reveil-precis | essais | banc | [options] | Mesure des réveils
-rust-selftest | essais | banc | | Vérifier l'interpréteur Rust
 sched-latence | essais | banc | | Mesure de latence de l'ordonnanceur
 serial-test | essais | banc | | Essai de la liaison série
 serie-banc-attend | essais | banc | [options] | Essai de la liaison série

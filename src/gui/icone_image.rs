@@ -4,7 +4,7 @@
 //!
 //! # Pourquoi
 //!
-//! `png.rs` sait lire une image, mais le bureau ne savait que la REDUIRE
+//! `assets.rs` sait ouvrir une image, mais le bureau ne savait que la REDUIRE
 //! (moyenne de blocs, depuis la plus grande taille) et seulement vers un carre.
 //! Une icone tierce -- celle d'un paquet, fournie par son editeur -- arrive a
 //! une taille et une forme que nous ne choisissons pas : 128 px, 256 px, un
@@ -18,7 +18,7 @@
 //!   * une image decodee est gardee, mais dans un budget : un paquet hostile ne
 //!     doit pas pouvoir remplir la memoire du bureau avec des icones.
 //!
-//! Les pixels sont du `0xAARRGGBB` non premultiplie, comme `png::Image`.
+//! Les pixels sont du `0xAARRGGBB` non premultiplie, comme `assets::Image`.
 
 use alloc::vec;
 use alloc::vec::Vec;

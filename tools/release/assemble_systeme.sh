@@ -66,11 +66,16 @@ tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
 tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 # BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
 tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
+# BOUCHAUD_COMMANDE_RING3_V1 : le terminal et son agent.
+tools/release/build_commande.sh "$SORTIE/bin/commande-gui" >/dev/null
+# BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services et ce qu'ils consomment.
+tools/release/build_insights.sh "$SORTIE/bin/insights-gui" >/dev/null
 # BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
 tools/release/build_application.sh userland/apps/relais "$SORTIE/usr/share/bouchaud/applications/Relais.bo" >/dev/null
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 tools/release/build_application.sh userland/apps/meteo "$SORTIE/usr/share/bouchaud/applications/Météo.bo" >/dev/null
 tools/release/build_application.sh userland/apps/minuteur "$SORTIE/usr/share/bouchaud/applications/Minuteur.bo" >/dev/null
+tools/release/build_application.sh userland/apps/catalogue "$SORTIE/usr/share/bouchaud/applications/Catalogue.bo" >/dev/null
 
 # BOUCHAUD_CLE_RETIREE_V1 : les cles d'editeur auxquelles ne plus se fier.
 install -Dm644 system/editeurs-retires "$SORTIE/usr/share/bouchaud/editeurs-retires"
@@ -99,7 +104,10 @@ userland/apps/logiciels/build.sh "$SORTIE/bin/logiciels-gui"
 # Logo officiel de RustRover, tel que l'IDE le livre (dock et barre de titre).
 if [ -n "${BO_RR_LOGO:-}" ]; then
   mkdir -p "$SORTIE/usr/share/logos"; cp "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.png"
-  chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
+  # Ses pixels, pour la barre de titre : le noyau ne lit pas de PNG.
+  mkdir -p target; rustc --edition 2021 -A dead_code -o target/logo-rvba tools/gui/logo_logiciels.rs
+  target/logo-rvba --rvba "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.rvba"
+  chmod 644 "$SORTIE/usr/share/logos/rustrover.png" "$SORTIE/usr/share/logos/rustrover.rvba"
 fi
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 # Programmes telecharges (Linux, Windows) : reconnus, installes, lances.

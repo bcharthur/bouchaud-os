@@ -94,9 +94,92 @@ pub struct Superbloc {
     pub table_octets: u32,
     pub entrees: u32,
     pub somme_table: u32,
+    /// Heure du commit, secondes Unix.
+    pub date: u64,
+    /// Les etats d'avant qui gardent leur place, du plus ancien au plus recent ;
+    /// une case vide a une table de zero octet (BOUCHAUD_AVANT_V1).
+    pub avant: [Avant; AVANT_MAX],
+    /// Contenus et tables sont chiffres, ou en train de l'etre
+    /// (BOUCHAUD_CHIFFREMENT_V1).
+    pub chiffree: bool,
+}
+
+/// Ajoute a la somme d'un superbloc chiffre. Un noyau d'avant le chiffrement y lit
+/// donc une zone ABIMEE, ou il n'ecrit rien, et jamais une zone neuve.
+const CHIFFREE: u32 = 0x4348_4946;
+
+// BOUCHAUD_AVANT_V1 -- les etats d'avant.
+//
+// La copie sur ecriture les donne pour rien : l'etat remplace est encore entier
+// sur le disque, il suffit de ne pas rendre sa place. Le superbloc en nomme
+// jusqu'a douze, dans des octets que les noyaux d'avant ecrivent a zero : ils
+// relisent la zone comme toujours et oublient seulement l'historique.
+pub const AVANT_MAX: usize = 12;
+const AVANT_DEBUT: usize = 48;
+const AVANT_TAILLE: usize = 32;
+const _: () = assert!(AVANT_DEBUT + AVANT_MAX * AVANT_TAILLE <= SECTEUR - 4);
+/// Un etat d'avant au plus par quart d'heure...
+pub const AVANT_ECART_S: u64 = 15 * 60;
+/// ... et aucun au-dela de deux mois : ce qu'on efface finit par l'etre.
+pub const AVANT_AGE_MAX_S: u64 = 60 * 86_400;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Avant {
+    pub date: u64,
+    pub table_lba: u64,
+    pub table_octets: u32,
+    pub entrees: u32,
+    pub somme_table: u32,
+}
+
+impl Avant {
+    fn encode(&self, s: &mut [u8]) {
+        s[..8].copy_from_slice(&self.date.to_le_bytes());
+        s[8..16].copy_from_slice(&self.table_lba.to_le_bytes());
+        s[16..20].copy_from_slice(&self.table_octets.to_le_bytes());
+        s[20..24].copy_from_slice(&self.entrees.to_le_bytes());
+        s[24..28].copy_from_slice(&self.somme_table.to_le_bytes());
+    }
+
+    /// Une case qui sort des bornes vaut une case vide.
+    fn decode(s: &[u8]) -> Avant {
+        let a = Avant {
+            date: u64_le(s), table_lba: u64_le(&s[8..]), table_octets: u32_le(&s[16..]),
+            entrees: u32_le(&s[20..]), somme_table: u32_le(&s[24..]),
+        };
+        let bon = a.table_octets != 0 && a.table_octets as usize <= TABLE_MAX && a.entrees as usize <= ENTREES_MAX
+            && dans_la_zone(a.table_lba, secteurs(a.table_octets as usize));
+        if bon { a } else { Avant::default() }
+    }
+}
+
+/// Faut-il garder l'etat qu'un commit va remplacer ? `dernier` : la date du plus
+/// recent deja garde. Une horloge qui recule n'arrete pas l'historique.
+pub fn avant_du(dernier: Option<u64>, maintenant: u64) -> bool {
+    dernier.is_none_or(|d| maintenant < d || maintenant - d >= AVANT_ECART_S)
+}
+
+/// Les rangs a oublier. Au-dela de [`AVANT_MAX`], part celui dont l'absence se
+/// voit le moins : l'intervalle qu'il laisse, compare a son age. Il en reste donc
+/// beaucoup des dernieres heures et quelques-uns des dernieres semaines.
+pub fn avant_a_oublier(dates: &[u64], maintenant: u64) -> Vec<usize> {
+    let mut restent: Vec<usize> = (0..dates.len()).filter(|&i| maintenant.saturating_sub(dates[i]) <= AVANT_AGE_MAX_S).collect();
+    while restent.len() > AVANT_MAX {
+        let trou = |k: usize| dates[restent[k + 1]].saturating_sub(dates[restent[k - 1]]) as u128;
+        let age = |k: usize| maintenant.saturating_sub(dates[restent[k]]).max(1) as u128;
+        // a/b < c/d, sans division. Le premier et le dernier restent.
+        let k = (1..restent.len() - 1).min_by(|&a, &b| (trou(a) * age(b)).cmp(&(trou(b) * age(a)))).unwrap_or(0);
+        restent.remove(k);
+    }
+    (0..dates.len()).filter(|i| !restent.contains(i)).collect()
 }
 
 impl Superbloc {
+    /// L'etat commis ici, tel qu'on le gardera une fois remplace.
+    pub fn comme_avant(&self) -> Avant {
+        Avant { date: self.date, table_lba: self.table_lba, table_octets: self.table_octets, entrees: self.entrees, somme_table: self.somme_table }
+    }
+
     pub fn encode(&self) -> [u8; SECTEUR] {
         let mut s = [0u8; SECTEUR];
         s[..8].copy_from_slice(MAGIE);
@@ -105,21 +188,27 @@ impl Superbloc {
         s[24..28].copy_from_slice(&self.table_octets.to_le_bytes());
         s[28..32].copy_from_slice(&self.entrees.to_le_bytes());
         s[32..36].copy_from_slice(&self.somme_table.to_le_bytes());
-        let c = somme(&s[..SECTEUR - 4]);
+        s[36..44].copy_from_slice(&self.date.to_le_bytes());
+        for (i, a) in self.avant.iter().enumerate() {
+            a.encode(&mut s[AVANT_DEBUT + i * AVANT_TAILLE..]);
+        }
+        let c = somme(&s[..SECTEUR - 4]) ^ if self.chiffree { CHIFFREE } else { 0 };
         s[SECTEUR - 4..].copy_from_slice(&c.to_le_bytes());
         s
     }
 
     pub fn decode(s: &[u8]) -> Option<Superbloc> {
-        if s.len() != SECTEUR || &s[..8] != MAGIE || u32_le(&s[SECTEUR - 4..]) != somme(&s[..SECTEUR - 4]) {
-            return None;
-        }
+        if s.len() != SECTEUR || &s[..8] != MAGIE { return None; }
+        let chiffree = match u32_le(&s[SECTEUR - 4..]) ^ somme(&s[..SECTEUR - 4]) { 0 => false, CHIFFREE => true, _ => return None };
         let b = Superbloc {
             generation: u64_le(&s[8..]),
             table_lba: u64_le(&s[16..]),
             table_octets: u32_le(&s[24..]),
             entrees: u32_le(&s[28..]),
             somme_table: u32_le(&s[32..]),
+            date: u64_le(&s[36..]),
+            avant: core::array::from_fn(|i| Avant::decode(&s[AVANT_DEBUT + i * AVANT_TAILLE..])),
+            chiffree,
         };
         (b.table_octets as usize <= TABLE_MAX
             && b.entrees as usize <= ENTREES_MAX
@@ -255,6 +344,16 @@ pub fn decode_table(mut t: &[u8], nombre: usize) -> Option<Vec<Entree>> {
         t = &t[FIXE + n..];
     }
     t.is_empty().then_some(sortie)
+}
+
+/// Les etendues de plusieurs etats, chacune une fois : deux etats partagent
+/// tout ce qui n'a pas change entre eux.
+pub fn etendues_uniques<'a>(etats: impl Iterator<Item = &'a [(u64, u64)]>) -> Vec<(u64, u64)> {
+    let mut v = Vec::new();
+    for e in etats { v.extend_from_slice(e); }
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// L'espace libre d'une transaction : tout ce que l'etat COMMIS n'occupe pas.

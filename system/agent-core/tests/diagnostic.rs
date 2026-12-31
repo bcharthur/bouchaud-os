@@ -131,3 +131,20 @@ fn le_releve_dit_la_meme_chose_ligne_a_ligne() {
     assert_eq!(t.lines().filter(|l| l.starts_with("constat=")).count(), examine(&m).len() - 1, "le materiel a ses propres lignes");
     assert!(t.contains("composant=attention\tLe Wi-Fi") && t.contains("incident=Carnet\telle a manqué de mémoire\til y a 2 h"), "{t}");
 }
+
+#[test]
+fn un_morceau_du_systeme_se_raconte_autrement_et_un_essai_ne_compte_pas() {
+    use bouchaud_agent_core::incident::{cause_du_systeme, Incident, Registre, DEMANDEE, DU_SYSTEME};
+    assert_eq!(cause_du_systeme("essai de releve (wifi) (src/kernel/releve.rs:189)"), DEMANDEE);
+    assert_eq!(cause_du_systeme("index out of bounds (src/net/wifi/trame.rs:12)"), DU_SYSTEME);
+    let mut m = saine();
+    m.incidents = vec![("Le bureau".into(), DEMANDEE.into(), 60), ("Le Wi-Fi".into(), DU_SYSTEME.into(), 300), ("Le Wi-Fi".into(), DEMANDEE.into(), 400)];
+    let c = examine(&m).into_iter().find(|c| c.sujet == Sujet::Applications).unwrap();
+    assert_eq!(c.dit, "Le Wi-Fi a eu une erreur il y a 5 minutes, et s'est relancé tout seul.");
+    assert!(c.conseil.starts_with("Rien à faire"));
+    m.incidents.remove(1);
+    assert!(examine(&m).iter().all(|c| c.sujet != Sujet::Applications), "un essai demande n'inquiete personne");
+    let mut r = Registre::neuf();
+    r.ajoute(Incident { quand_s: 0, application: "Le bureau".into(), cause: DU_SYSTEME.into(), duree_s: 9, trace: String::new() });
+    assert!(r.raconte(120).contains("Relancé aussitôt par le système."));
+}

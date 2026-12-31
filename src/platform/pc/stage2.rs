@@ -710,6 +710,8 @@ pub fn run(boot: &'static BootInfo) -> ! {
 /// Demarre les radios presentes. Chaque pilote journalise ses etapes et garde
 /// son echec lisible (`wifi etat`, `bluetooth etat`, centre de controle).
 fn fil_radios() -> ! {
+    // La releve du pilote le relance elle-meme.
+    crate::kernel::task::si_panique(|| crate::kernel::task::exit_current(1));
     crate::drivers::iwx::pilote::DEMARRAGE_AUTO.store(2, core::sync::atomic::Ordering::Relaxed);
     if crate::drivers::iwx::pilote::present().is_some() {
         crate::drivers::iwx::pilote::demarre();

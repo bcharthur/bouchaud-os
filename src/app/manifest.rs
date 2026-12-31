@@ -12,7 +12,7 @@
 //!
 //! `icon` : le PNG OFFICIEL livre par le paquet (jamais une icone redessinee) ;
 //! absent ou illisible, l'application n'a pas d'icone plutot qu'une fausse.
-//! Il est lu par `gui::icones::dessine_externe`.
+//! Le noyau n'ouvre jamais ce fichier (BOUCHAUD_IMAGES_HORS_NOYAU_V1).
 
 use alloc::string::{String, ToString};
 

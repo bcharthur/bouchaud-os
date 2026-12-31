@@ -7,7 +7,7 @@
 pub(crate) mod agent;
 mod bureau;
 mod mots;
-pub use mots::{hors_guillemets, mots as mots_de, octets, remainder_after_tokens, tokenize, Protection};
+pub use mots::{hors_guillemets, mots as mots_de, remainder_after_tokens, tokenize};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -39,8 +39,8 @@ fn set_stdin(data: Option<Vec<u8>>) {
 }
 /// Recupere (et consomme) l'entree standard fournie par un pipe.
 pub fn take_stdin_octets() -> Option<Vec<u8>> { STDIN.lock().take() }
-/// La meme, pour une commande qui traite du texte.
-pub fn take_stdin() -> Option<String> { take_stdin_octets().map(|o| String::from_utf8_lossy(&o).into_owned()) }
+pub(crate) fn a_une_entree() -> bool { STDIN.lock().is_some() }
+pub(crate) fn sans_entree() { set_stdin(Some(Vec::new())) }
 
 /// Une sortie trop longue pour un tube ou un fichier : ce qui en manque ne se
 /// verrait pas, alors rien n'est transmis.
@@ -254,25 +254,25 @@ fn env_export(line: &str) {
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
     "alloctest", "apparence", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
-    "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod",
+    "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cat", "cd", "chmod",
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
-    "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
+    "cp", "cpuinfo", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
-    "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free", "git",
-    "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
-    "gui", "gui-surface", "halt", "head", "help", "history", "http", "https", "hwinfo", "hwtest",
+    "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free",
+    "git", "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
+    "gui", "gui-surface", "halt", "head", "help", "historique", "history", "http", "hwinfo", "hwtest",
     "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "poweroff",
+    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "pourquoi", "poweroff", "preuve-internet",
     "profil-rip", "ps", "pwd", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
-    "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
+    "rustrover", "safe-mode", "sched-latence", "serial-test",
     "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque", "serie-lente",
     "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu", "services", "session",
     "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat", "strace", "su",
-    "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest", "touch", "tree",
+    "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls-selftest", "touch", "tree",
     "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume", "useradd",
     "userdel", "usermode", "users", "version", "vmstat", "volume", "wc",
     "wget", "which", "whoami", "wifi", "write",
@@ -280,23 +280,22 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
-    "diagnostic", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
+    "diagnostic", "historique", "pourquoi", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
     "userdel", "passwd", "su", "pwd", "ls", "tree", "cd", "mkdir", "touch", "cat",
     "write", "append", "nano", "edit", "rm", "rmdir", "cp", "mv", "stat", "chmod", "chown",
     "echo", "date", "expr-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
-    "ip", "route", "arp", "dhcp", "dns", "wget", "curl", "mount", "df", "sync",
+    "ip", "route", "arp", "dhcp", "dns", "mount", "df", "sync",
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
     "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-curseur", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
-    "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
+    "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "wget", "http", "preuve-internet", "tls-selftest",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
     "disques-internes", "sonde-ecriture-interne",
     "diag-save",
-    "git", "rustc", "cargo", "rust-selftest",
     "exec", "elfinfo", "usermode", "poll-selftest", "tasks", "vmstat", "strace", "profil-rip",
     "ipc-attribution",
 ];
@@ -420,10 +419,23 @@ fn print_prompt(cwd: usize) {
     vga::set_color(COLOR_GREEN);
     print!("{}@bouchaud-os:", users::session().username());
     vga::set_color(COLOR_CYAN);
-    ramfs::print_path(&ramfs::fs(), cwd);
+    let ici = ramfs::path_string(&ramfs::fs(), cwd);
+    print!("{}", ici);
     vga::set_color(COLOR_GREEN);
     print!("$ ");
     vga::set_color(COLOR_DEFAULT);
+}
+
+/// Le dossier courant du shell texte, pour l'agent.
+struct Ici(usize);
+impl agent::Lieu for Ici {
+    fn interne(&self, nom: &str) -> bool { INTERNES.contains(&nom) }
+    fn programme(&self, nom: &str) -> bool { commands::resout_programme(nom, self.0).is_some() }
+    fn est_dossier(&self, chemin: &str) -> bool {
+        let fs = ramfs::fs();
+        fs.resolve(chemin, self.0).is_some_and(|i| fs.nodes[i].kind == ramfs::NodeKind::Dir)
+    }
+    fn note(&self, ligne: &str) { crate::serial_println!("{}", ligne) }
 }
 
 /// Boucle de session : prompt + execution, jusqu'a `logout`/`exit`.
@@ -450,7 +462,7 @@ fn session_loop() {
             println!("Deconnexion.");
             return;
         }
-        let suite = agent.reponse_ecrite(trimmed, cwd).unwrap_or_else(|| agent.interprete(trimmed, cwd));
+        let suite = agent.reponse_ecrite(trimmed, &Ici(cwd)).unwrap_or_else(|| agent.interprete(trimmed, &Ici(cwd)));
         match suite {
             agent::Suite::Dit(texte) => println!("{}", texte),
             agent::Suite::Choisis => println!("{}", agent.question_ecrite()),
@@ -1748,7 +1760,8 @@ fn type_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         // Comme `dispatch` : un nom sans `/` qui a un motif interne est TOUJOURS
         // la commande interne, meme si un fichier du meme nom est dans PATH.
         let reponse = if !nom.contains('/') && INTERNES.contains(nom) {
-            alloc::format!("{} : commande interne du shell (noyau, sans fichier)", nom)
+            if commands::est_un_outil(nom) { alloc::format!("{} : {}", nom, crate::kernel::sysroot::OUTILS) }
+            else { alloc::format!("{} : commande interne du shell (noyau, sans fichier)", nom) }
         } else {
             // La MEME resolution que l'execution (revue #302) : le premier
             // fichier trouve dans PATH, puis le bit d'execution -- un fichier
@@ -1846,35 +1859,6 @@ fn contains(hay: &str, needle: &str) -> bool {
         if &h[w..w + n.len()] == n { return true; }
     }
     false
-}
-
-type CommandeFichier = fn(usize, &[&str; 12], usize) -> i32;
-
-/// BOUCHAUD_CHAQUE_NOM_V1 : `rm a b c` agit sur chaque nom. Seul le premier
-/// l'etait, et la commande annoncait un succes. Un nom refuse n'arrete pas les
-/// suivants, mais la ligne echoue.
-fn chacun(line: &str, argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
-    if argc <= 2 { return commande(argc, argv, cwd); }
-    let noms = &mots_de(line)[1..];
-    if let Some(option) = noms.iter().find(|n| n.len() > 1 && n.starts_with('-')) {
-        println!("{}: option inconnue : {}", argv[0], option);
-        return 1;
-    }
-    let mut statut = 0;
-    for nom in noms {
-        let mut un = [""; 12];
-        un[0] = argv[0];
-        un[1] = nom;
-        statut = commande(2, &un, cwd).max(statut);
-    }
-    statut
-}
-
-/// Une source, une destination : un nom de trop se dit, il ne s'ignore pas.
-fn deux_noms(argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
-    if argc <= 3 { return commande(argc, argv, cwd); }
-    println!("{}: une source et une destination, rien de plus", argv[0]);
-    1
 }
 
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.
@@ -2022,6 +2006,18 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
             0
         }
         "diagnostic" => { println!("{}", crate::kernel::diagnostic::commande(argv.get(1).copied().unwrap_or(""))); 0 }
+        "pourquoi" => match crate::kernel::pourquoi::raconte(&argv[1..argc], *cwd) {
+            Ok(t) => { print!("{}", t); 0 }
+            Err(e) => { println!("pourquoi: {}", e); 1 }
+        },
+        "historique" => match (argv.get(1).copied(), argv.get(2).and_then(|n| n.parse().ok())) {
+            (Some("annule"), Some(n)) => match crate::kernel::historique::annule(n) {
+                Ok(quoi) => { println!("Annulé : {}.", quoi); 0 }
+                Err(e) => { println!("{}", e); 1 }
+            },
+            (Some("annule"), None) => { println!("usage : historique annule NUMERO"); 1 }
+            (mot, _) => { print!("{}", crate::kernel::historique::raconte(mot.unwrap_or(""))); 0 }
+        },
         "permissions" => { print!("{}", crate::kernel::diagnostic::permissions(argv.get(1) == Some(&"journal"))); 0 }
         "version" => { c::version(); 0 }
         "uname" => { c::uname(); 0 }
@@ -2154,7 +2150,7 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         }
         "breakpoint" => { c::breakpoint(); 0 }
         "serial-test" => { c::serial_test(); 0 }
-        "panic-test" => { c::panic_test(); 0 }
+        "panic-test" => { c::panic_test(&argv[1..argc]); 0 }
         "roadmap" => { c::roadmap(); 0 }
 
         // Sessions / utilisateurs
@@ -2171,22 +2167,10 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "type" | "which" => type_cmd(argc, &argv, *cwd),
         // Une seule ecriture : en deux, une ligne du noyau s'y glissait.
         "pwd" => { let chemin = ramfs::path_string(&ramfs::fs(), *cwd); println!("{}", chemin); 0 }
-        "ls" => c::ls(&mots_de(line), *cwd),
-        "tree" => c::tree(argc, &argv, *cwd),
+        "ls" | "tree" | "find" | "stat" | "cat" | "head" | "tail" | "grep" | "wc" | "mkdir" | "touch" | "write" | "append" | "rm" | "rmdir" | "cp" | "mv" | "chmod" => c::outils(line, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
-        "mkdir" => chacun(line, argc, &argv, *cwd, c::mkdir),
-        "touch" => chacun(line, argc, &argv, *cwd, c::touch),
-        "cat" => chacun(line, argc, &argv, *cwd, c::cat),
-        "write" => { c::write(line, argc, &argv, *cwd); 0 }
-        "append" => { c::append(line, argc, &argv, *cwd); 0 }
         "nano" => { c::nano(argc, &argv, *cwd); 0 }
         "edit" => { if argc >= 2 { editor::edit(argv[1], *cwd); } else { println!("usage: edit <fichier>"); } 0 }
-        "rm" => chacun(line, argc, &argv, *cwd, c::rm),
-        "rmdir" => chacun(line, argc, &argv, *cwd, c::rmdir),
-        "cp" => deux_noms(argc, &argv, *cwd, c::cp),
-        "mv" => deux_noms(argc, &argv, *cwd, c::mv),
-        "stat" => c::stat(argc, &argv, *cwd),
-        "chmod" => c::chmod(argc, &argv, *cwd),
         "chown" => c::chown(argc, &argv, *cwd),
         "echo" => { println!("{}", mots::texte(line, 1)); 0 }
         "date" => { c::date(); 0 }
@@ -2195,11 +2179,6 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "wifi" => c::wifi(argc, &argv),
         "bluetooth" => c::bluetooth(argc, &argv),
         "nice" => c::nice(argc, &argv),
-        "grep" => c::grep(argc, &argv, *cwd),
-        "wc" => c::wc(argc, &argv, *cwd),
-        "head" => c::head(argc, &argv, *cwd),
-        "tail" => c::tail(argc, &argv, *cwd),
-        "find" => c::find(argc, &argv, *cwd),
         "lspci" => { crate::arch::x86_64::pci::print_devices(); 0 }
         // L'arbre USB, concentrateurs compris. « Le clavier ne marche pas »
         // commence par « a-t-il ete vu ? » -- deux enquetes differentes selon
@@ -2394,7 +2373,13 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         // commande, l'ecran de demarrage et la boite noire.
         "services" => { crate::net::diagnostic::services(argc, &argv); 0 }
         "dns" | "nslookup" => { crate::net::dns_cmd(argc, &argv); 0 }
-        "wget" | "curl" | "http" | "https" => { crate::net::wget_cmd(argc, &argv); 0 }
+        "http" => { crate::net::http_cmd(argc, &argv); 0 }
+        "wget" if argc == 2 => c::execute_programme(&alloc::format!("/bin/bo-ota --telecharge {}", argv[1]), *cwd),
+        "wget" => { println!("wget <adresse web>"); 2 }
+        // Le vrai Git, un programme : le noyau n'en a plus.
+        "git" if c::resout_programme("git", *cwd).is_some() => c::execute_programme(line, *cwd),
+        "git" => { println!("Git n'est pas installe : cherchez « git » dans Applications."); 127 }
+        "preuve-internet" => crate::net::preuve_internet::commande(),
         "smoltest" => { crate::net::smoltest_cmd(argc, &argv); 0 }
 
         // H10 -- la machine de reference et sa preuve.
@@ -2432,7 +2417,6 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         }
         "tls-selftest" => { crate::net::tls::selftest(); 0 }
         "expr-selftest" => { c::expr_selftest(); 0 }
-        "tls" => { crate::net::tls_cmd(argc, &argv); 0 }
         "dhcp" => { crate::net::dhcp::run(); 0 }
 
         // Disque
@@ -2441,13 +2425,6 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "bo-update" => c::bo_update(argc, &argv),
         "sync" => c::sync_persistant(),
         "mount" | "mkfs.bfs" => { c::disk_placeholder(argv[0]); 0 }
-
-        // Git — contrôle de version natif
-        "git" => crate::git::cmd(argc, &argv, *cwd),
-
-        // Rustc / Cargo — interpréteur Rust minimal
-        "rustc" | "cargo" => c::rustc_run(argc, &argv, *cwd),
-        "rust-selftest" => { c::rust_selftest(); 0 }
 
         // Mode utilisateur : execution de binaires Linux natifs en ring 3.
         "exec" => c::exec_cmd(line, *cwd),

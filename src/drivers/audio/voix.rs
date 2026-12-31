@@ -56,6 +56,7 @@ pub fn avance() {
 }
 
 fn fil() -> ! {
+    crate::kernel::task::si_panique(fil);
     loop {
         let billet = A_JOUER.ticket();
         if MELANGE.lock().attendent() == 0 { A_JOUER.wait_noyau(billet); }

@@ -7,6 +7,8 @@ mod fw;
 mod regs;
 #[path = "../../src/drivers/network/iwx/hw.rs"]
 mod hw;
+#[path = "../../src/drivers/network/iwx/carte.rs"]
+mod carte;
 #[path = "../../src/drivers/network/iwx/ctxt.rs"]
 mod ctxt;
 #[path = "../../src/drivers/network/iwx/cmd.rs"]
@@ -700,7 +702,7 @@ fn balise(ssid: &[u8], canal: u8) -> Vec<u8> {
 fn les_commandes_de_configuration_ont_l_encodage_du_firmware() {
     let b = scan::bt_config();
     assert_eq!((b.groupe, b.opcode, b.charge), (0, 0x9b, vec![3, 0, 0, 0, 0, 0, 0, 0]));
-    let soc = scan::soc_config(false, 0, 0);
+    let soc = scan::soc_config(None);
     assert_eq!((soc.groupe, soc.opcode, soc.charge), (2, 1, vec![1, 0, 0, 0, 0, 0, 0, 0]));
     let m = scan::mcc_update(*b"ZZ");
     assert_eq!((m.opcode, m.charge.len()), (0xc8, 28));
@@ -1197,4 +1199,79 @@ fn une_trame_ccmp_dechiffree_perd_son_en_tete_et_une_trame_non_authentifiee_est_
     assert_eq!((&e[12..14], &e[14..]), (&[0x08, 0x00][..], &b"ok"[..]));
     assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, CCM | (1 << 11), 0, 50, 36)).is_none(), "MIC faux");
     assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, CCM | (1 << 6), 0, 50, 36)).is_none(), "pas dechiffree");
+}
+
+// ─── AX201 : la meme famille, dans le chipset d'un portable ────────────────
+
+#[test]
+fn chaque_portable_recoit_le_firmware_de_sa_puce() {
+    use carte::*;
+    let f = |produit, rev, rf| identifie(produit, rev, rf).map(|c| c.firmware.trim_start_matches("/lib/firmware/iwlwifi-").to_string());
+    const HR: u32 = 0x10A << 12;
+    const JF: u32 = 0x105 << 12;
+    assert_eq!(f(AX200, 0x340, HR).unwrap(), "cc-a0-77.ucode");
+    assert_eq!(f(0x02f0, 0x351, HR).unwrap(), "QuZ-a0-hr-b0-77.ucode");
+    assert_eq!(f(0xa0f0, 0x351, JF).unwrap(), "QuZ-a0-jf-b0-77.ucode");
+    assert_eq!(f(0xa0f0, 0x332, HR).unwrap(), "Qu-c0-hr-b0-77.ucode");
+    assert_eq!(f(0x34f0, 0x331, HR).unwrap(), "Qu-b0-hr-b0-77.ucode");
+    assert_eq!(f(0x34f0, 0x332, 0x108 << 12).unwrap(), "Qu-c0-jf-b0-77.ucode");
+    assert_eq!(f(0xa0f0, 0x370, HR), None, "une puce que personne n'a decrite n'a pas de firmware au hasard");
+    assert_eq!(f(0xa0f0, 0xffff_ffff, HR), None, "une carte muette non plus");
+    assert_eq!(f(0x2725, 0x420, HR), None, "l'AX210 parle un autre protocole");
+    assert!(connue(0x8086, 0xa0f0) && !connue(0x8086, 0x2725) && !connue(0x10ec, 0xa0f0) && !connue(0x8086, 0x15f3));
+    // Les valeurs qu'OpenBSD compare : Qu C0 = 0x338, QuZ = 0x354.
+    assert_eq!((revision(0x332), revision(0x351)), (0x338, 0x354));
+}
+
+#[test]
+fn une_puce_integree_perd_son_alimentation_puis_demarre() {
+    let mut n = nic(Simule::default());
+    let puce = carte::identifie(0xa0f0, 0x332, 0x10A << 12).unwrap();
+    n.integree = puce.integree;
+    n.bus.reg.insert(CSR_HW_REV, 0x332);
+    n.demarre().expect("demarrage");
+    let hpm = |a: u32| a & 0x000f_ffff;
+    assert_eq!(n.bus.prph[&hpm(HPM_HIPM_GEN_CFG)], HPM_HIPM_GEN_CFG_CR_PG_EN | HPM_HIPM_GEN_CFG_CR_SLP_EN, "FORCE_ACTIVE pose, puis retire");
+    assert_eq!(n.bus.ecritures.iter().filter(|e| e.0 == CSR_RESET && e.1 & CSR_RESET_REG_FLAG_SW_RESET != 0).count(), 2, "remise a zero avant et apres");
+    n.nic_init().unwrap();
+    let r = n.bus.reg[&CSR_HW_IF_CONFIG_REG];
+    assert_eq!(r & (CSR_HW_IF_CONFIG_REG_MSK_MAC_STEP | CSR_HW_IF_CONFIG_REG_MSK_MAC_DASH), 2 << CSR_HW_IF_CONFIG_REG_POS_MAC_STEP, "etape C");
+    n.lance_firmware(0x1000).unwrap();
+    assert!(!n.bus.ecritures.iter().any(|e| e.0 == CSR_LTR_LONG_VAL_AD), "la LTR d'une puce integree passe par le HPM");
+    assert_eq!((n.bus.prph[&hpm(HPM_MAC_LTR_CSR)], n.bus.prph[&hpm(HPM_UMAC_LTR)]), (0xf, ltr_demarrage()));
+    n.attend_alive(1_000_000).unwrap();
+    assert_eq!(n.verrous(), 0);
+    // Delai LTR dans les bits 2 et 3, quartz lent en microsecondes.
+    assert_eq!(scan::soc_config(puce.integree).charge, [4, 0, 0, 0, 0xF4, 1, 0, 0]);
+    assert_eq!(scan::soc_config(carte::identifie(0x43f0, 0x351, 0).unwrap().integree).charge, [10, 0, 0, 0, 0xE0, 0x2E, 0, 0]);
+}
+
+/// Les firmwares des portables parlent-ils le protocole de celui de l'AX200, que le
+/// Trigkey qualifie ? `BO_FW_PORTABLES` : le dossier de linux-firmware.
+#[test]
+fn les_vrais_firmwares_des_portables_parlent_comme_celui_de_l_ax200() {
+    let (Some(ax200), Ok(dossier)) = (charge_fw(), std::env::var("BO_FW_PORTABLES")) else {
+        eprintln!("NOT_RUN : BO_FW_IWX ou BO_FW_PORTABLES absent");
+        return;
+    };
+    let ax200 = Firmware::analyse(ax200).unwrap();
+    // Ce pilote n'emploie que les groupes 0, 1, 2, 3 et 5, et jamais 0xC4.
+    let employee = |k: &(u8, u8)| matches!(k.0, 0..=3 | 5) && *k != (0, 0xC4);
+    let versions = |f: &Firmware| f.versions_commandes.iter().map(|v| ((v.groupe, v.commande), (v.version_commande, v.version_notif))).collect::<std::collections::BTreeMap<_, _>>();
+    let reference = versions(&ax200);
+    for puce in ["QuZ-a0", "Qu-b0", "Qu-c0"] {
+        for radio in ["hr", "jf"] {
+            let fw = Firmware::analyse(std::fs::read(format!("{dossier}/iwlwifi-{puce}-{radio}-b0-77.ucode")).unwrap()).unwrap();
+            let la = versions(&fw);
+            let ecarts: Vec<_> = reference.keys().chain(la.keys()).filter(|k| reference.get(k) != la.get(k)).collect();
+            println!("{puce}-{radio} version={:?} sections={} ecarts={ecarts:x?}", fw.version, fw.sections[0].len());
+            assert_eq!(fw.version.0, ax200.version.0, "la generation 77 du protocole");
+            assert!(ecarts.is_empty() || radio == "jf", "le Wi-Fi 6 des portables est celui de l'AX200, commande pour commande");
+            assert!(!ecarts.iter().any(|k| employee(k)), "{puce}-{radio}");
+            for bit in [2, 12, 40, 48] { assert_eq!(fw.capa_active(bit), ax200.capa_active(bit), "{puce}-{radio} capacite {bit}"); }
+            assert!(fw.iml.is_none(), "context info de deuxieme generation");
+            let d = ctxt::sections_regulieres(&fw);
+            assert!(!d.lmac.is_empty() && !d.umac.is_empty() && d.lmac.len().max(d.umac.len()).max(d.paging.len()) <= MAX_DRAM_ENTRY as usize);
+        }
+    }
 }

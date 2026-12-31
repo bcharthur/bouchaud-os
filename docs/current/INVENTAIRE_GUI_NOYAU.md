@@ -50,37 +50,27 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 - **Primitive ajoutée :** `Genre::OuvreDocument` (ouvrir un document dans Notes), accepté du seul `/bin/fichiers-gui` au premier plan.
 - **Supprimable :** **supprimé**, avec `FileSystem::deplace`, la copie en fond de `cle_usb` et les icônes de fichiers embarquées dans le noyau.
 
-### `apps/terminal.rs` + aiguillage dans `apps/mod.rs`
+### `apps/terminal.rs`
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Terminal intégré |
-| Dépendances | `shell::run_capture` (shell noyau) |
-| Pourquoi dans le noyau | Le shell est lui-même dans le noyau |
-| Cible | Ring 3 : un émulateur de terminal + un shell ring 3 |
+| Responsabilité | Terminal et son agent |
+| Cible | Ring 3, client BOGU |
+| État | **Fait** (`commande-gui`, `userland/apps/commande`) : la mise en page, l'agent, l'historique, la palette et les programmes lancés (de vrais fils de la fenêtre) sont hors du noyau. |
 
-- **Primitives nécessaires :** pseudo-terminal (pty), shell utilisateur.
-- **Supprimable :** `terminal.rs` et l'aiguillage `App::Terminal`.
+- **Primitive ajoutée :** `Genre::Commande`, une ligne du shell exécutée par le noyau, acceptée du seul `/bin/commande-gui` au premier plan. Le **shell lui-même reste dans le noyau**, mais plus ses commandes de fichiers : `ls`, `cat`, `cp`, `grep` et quatorze autres sont `/bin/outils` (`userland/apps/outils`), construit avec le noyau pour exister même sans disque. Reste : l'administration, le réseau et les diagnostics.
+- **Supprimable :** **supprimé**, avec `App::Terminal` et l'aiguillage du clavier et de la molette vers les vues du noyau.
 
-### `apps/services.rs`, `gui/services.rs` (1 896 lignes)
-
-| Propriété | Valeur |
-|---|---|
-| Responsabilité | Vue des services et supervision |
-| Dépendances | `kernel::services`, journal |
-| Pourquoi dans le noyau | Lit les tables du noyau |
-| Cible | Ring 3 (client de `serviced` et `logd`, déjà ring 3) |
-
-- **Primitives nécessaires :** un appel natif « état des services » en lecture.
-- **Supprimable :** `apps/services.rs` (902 lignes).
-
-### `apps/journal.rs`, `insights.rs`, `system_info.rs`, `releve.rs`
+### `apps/services.rs`, `apps/insights.rs`, `apps/journal.rs`, `apps/system_info.rs`
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Journal, mesures, informations système |
-| Cible | Ring 3 |
-| État | Journal et Moniteur : **faits** (`journal-gui`, `moniteur-gui`), `journal.rs` et `system_info.rs` **supprimés**. Insights et `releve.rs` (110 lignes) restent : `banc_atelier.py` mesure le bureau avec cette fenêtre. |
+| Responsabilité | Vue des services, compteurs, journal, informations système |
+| État | **Fait** : `insights-gui` (l'arbre des services et les compteurs, en une fenêtre), `journal-gui`, `moniteur-gui`. Les quatre fichiers sont **supprimés**. |
+
+- **Primitives ajoutées :** `/proc/bouchaud/services` (instantané du registre en texte, `kernel::services::texte`, écrit et relu par le même fichier) et `Genre::Navigateur` (démarrer ou arrêter Nautile), accepté du seul `/bin/insights-gui` au premier plan.
+- **Reste dans le noyau :** `gui/services.rs`, qui supervise le navigateur et publie ses mesures.
+- **Le noyau ne dessine plus aucune application.** Il lui reste le bureau lui-même : fenêtres, barre, menus, centre de contrôle.
 
 ### `window_manager.rs`, `window.rs`, `windowing/*` (4 319 lignes)
 
@@ -102,18 +92,18 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Rendu du bureau Atelier : fond, effets, animations, widgets |
-| Dépendances | `framebuffer`, `font`, `png` |
+| Dépendances | `framebuffer`, `font` |
 | Pourquoi dans le noyau | Le compositeur était le noyau |
 | Cible | Ring 3, dans `composited` ou une bibliothèque cliente |
 
 - **Primitives nécessaires :** lecture des assets (fichiers) et rendu de texte côté client.
 - **Supprimable :** tout, une fois le bureau noyau retiré.
 
-### `font.rs`, `polices.rs`, `texte.rs`, `png.rs`, `icones.rs` (1 281 lignes)
+### `font.rs`, `polices.rs`, `texte.rs`, `icones.rs` (1 281 lignes)
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Polices TrueType, PNG, icônes |
+| Responsabilité | Polices TrueType, icônes (les PNG sont convertis hors du noyau) |
 | Dépendances | Assets embarqués |
 | Pourquoi dans le noyau | Le rendu se faisait en anneau 0 |
 | Cible | Bibliothèque ring 3 |
@@ -154,9 +144,9 @@ Chaque étape doit retirer du code noyau, prouvée par un banc. Le chemin de ret
    - `calculator.rs` supprimé (−163 lignes nettes) ;
    - le bureau noyau la lance comme DOOM (`banc_calculatrice_bureau_noyau.py`).
 2. **Fait :** Notes et Rustpad → un éditeur ring 3.
-3. **Journal, Insights, Système, Services → applications ring 3.** Il faut d'abord un appel natif de lecture des compteurs et des services.
-4. **Fichiers → ring 3.**
+3. **Fait :** Journal, Insights, Système, Services → applications ring 3.
+4. **Fait :** Fichiers et Bouchaud Commande → ring 3.
 5. **Le bureau par défaut devient `composited`.** Il faut fond, icônes, menu et barre. Le bureau noyau reste disponible par configuration (retour).
-6. **Retrait de `window_manager.rs`, `windowing/*`, `atelier/*`, `font`/`png`/`icones` du noyau**, une fois l'étape 5 démontrée stable.
+6. **Retrait de `window_manager.rs`, `windowing/*`, `atelier/*`, `font`/`icones` du noyau**, une fois l'étape 5 démontrée stable.
 
 Limite visible de l'étape 1 : la calculatrice ring 3 dessine avec une police bitmap 5×7. L'ancienne utilisait le TrueType anticrénelé du noyau. La bibliothèque de texte de l'étape 2 rendra cette qualité aux applications ring 3.

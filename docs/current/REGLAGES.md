@@ -23,7 +23,7 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 | Navigateur | processus, version | démarrer, arrêter, relancer | page d'accueil, effacer les données |
 | Services et processus | registre complet, mémoire, fils | tuer un processus | relancer un service |
 | Mises à jour | version, emplacement A/B, santé, historique | vérifier maintenant | revenir à la version précédente à la demande |
-| Alimentation | — | éteindre, redémarrer | veille |
+| Alimentation | — | éteindre, redémarrer, mettre en veille (délai dans Personnalisation, « jamais » d'origine) | — |
 | Date et langue | heure | — | fuseau et langue (figés : Paris, français) |
 | Journal et diagnostic | journal, boîte noire | mode diagnostic | — |
 
@@ -33,6 +33,30 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 2. Réglages déjà possibles : son, apparence, luminosité, navigateur, mises à jour, alimentation.
 3. Wi‑Fi et Bluetooth complets.
 4. Ce qui demande un pilote : capteurs, ports USB nommés, jack, clavier/souris.
+
+## Historique : « Pourquoi ? » et « Annuler »
+
+`BOUCHAUD_HISTORIQUE_V1`. Un seul registre dit ce que la machine a changé : quoi, quand, d'où vient le geste, et ce qui le défait. Il vit dans `/persist/.bouchaud/historique` (300 faits, lisible par le système seul), ne sort jamais de la machine, et disparaît avec « Supprimer toutes mes données ». La page Historique des Réglages et la commande `historique [mot]` lisent le même.
+
+| Fait noté | Annulable d'ici |
+|---|---|
+| Volume, muet, luminosité, Wi‑Fi et Bluetooth allumés ou éteints, toute la Personnalisation | oui : la valeur d'avant ce geste |
+| Accès accordé à une application | oui : il est repris, transfert en cours compris |
+| Accès refusé ou repris | non : accorder se fait dans Permissions, en lisant ce qu'on accorde |
+| Application installée, mise à jour, désinstallée, revenue à la version d'avant, arrêtée toute seule | non |
+| Mot de passe posé ou retiré, chiffrement commencé et fini | non |
+| Autre version du système au démarrage | non |
+
+Annuler est un geste comme un autre : il s'inscrit et s'annule. Un curseur tiré compte pour un geste.
+
+`BOUCHAUD_POURQUOI_V1`. La même page répond à « qui a utilisé Internet, aujourd'hui et hier » et « quel programme a modifié mes derniers documents ». Fichiers y répond pour un document (clic droit, « Qui a changé ce fichier »), le Terminal avec `pourquoi FICHIER` et `pourquoi internet [hier]`, l'Assistant en français.
+
+- Un document est un fichier de votre dossier personnel, hors fichiers cachés et applications. On retient le dernier programme qui l'a écrit, quand, et combien de fois (1 000 fichiers).
+- Pour Internet on retient, trente jours, le volume par programme et par destination. Du navigateur, seulement le volume : jamais les sites.
+- Le tout vit dans `/home/atelier/.pourquoi`, lisible par le système seul, chiffré avec vos documents s'ils le sont. « Effacer ses données » dans Permissions oublie aussi l'application ici.
+- Une écriture faite pendant les vingt secondes qui précèdent une coupure de courant peut manquer.
+
+Preuves : règles pures dans `system/agent-core/src/historique.rs` (hôte) ; `tools/ci/banc_historique.py` (QEMU) : deux réglages notés, annulés d'un clic, rétablis, et retrouvés après un arrêt brutal ; `system/agent-core/src/pourquoi.rs` (hôte) et `tools/ci/banc_pourquoi.py` (QEMU) : deux programmes, l'un écrit, l'autre parle au réseau, chacun est nommé, avant et après un arrêt brutal. PHYSICAL : `NOT_RUN`.
 
 ## Etat
 

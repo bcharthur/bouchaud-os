@@ -24,7 +24,7 @@ pub mod net {
     }
 }
 
-#[path = "../../src/gui/png.rs"]
+#[path = "../../userland/libs/image/png.rs"]
 #[allow(dead_code)]
 mod png;
 

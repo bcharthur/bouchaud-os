@@ -50,6 +50,15 @@ static DISPOSITION: SpinLock<Option<Disposition>> = SpinLock::new(None);
 /// `HAUTEUR` lignes de la largeur de l'ecran, ARGB non premultiplie.
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
 
+/// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau est tombe en la tenant.
+pub fn image_a_moi() -> bool { IMAGE.est_a_moi() }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_image() { IMAGE.rend_abandonne() }
+pub fn avec_image_tenue(f: impl FnOnce()) { let _tenue = IMAGE.lock(); f() }
+/// Le programme de la barre repart avec le bureau.
+pub fn oublie() { *DISPOSITION.lock() = None; PRETE.store(false, Release); }
+
 /// Smooth montre-t-elle la barre ?
 pub fn prete() -> bool { PRETE.load(Acquire) }
 
@@ -182,6 +191,9 @@ fn etat(wins: &[Win]) -> String {
     let _ = writeln!(t, "heure={} {} {} {} {} {}", d.year, d.month, d.day, d.hour, d.minute, d.second);
     let _ = writeln!(t, "reseau={} {}", (widgets::etat_reseau() == widgets::EtatReseau::Connecte) as u8,
         crate::drivers::e1000::wifi_porte_le_trafic() as u8);
+    if let Some(b) = crate::kernel::portable::batterie() {
+        let _ = writeln!(t, "batterie={} {} {} {}", b.pourcent, b.charge as u8, b.secteur as u8, b.minutes.unwrap_or(0));
+    }
     let _ = writeln!(t, "son={} {} {}", crate::drivers::ac97::pret() as u8, crate::drivers::ac97::volume(),
         crate::drivers::ac97::muet() as u8);
     let focus = widgets::indice_focus(wins);

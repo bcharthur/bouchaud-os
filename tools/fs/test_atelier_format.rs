@@ -53,15 +53,40 @@ fn contenu(d: &Disque) -> BTreeMap<String, Vec<u8>> {
     })
 }
 
+/// Le contenu d'un etat d'avant, par la meme lecture que l'etat courant.
+fn contenu_avant(d: &Disque, a: &Avant) -> BTreeMap<String, Vec<u8>> {
+    let t = lit(d, a.table_lba, a.table_octets as usize);
+    assert_eq!(somme(&t), a.somme_table, "table d'avant ecrasee");
+    decode_table(&t, a.entrees as usize).unwrap().into_iter().map(|e| {
+        let c = lit(d, e.contenu.lba, e.contenu.octets as usize);
+        assert_eq!(somme(&c), e.contenu.somme, "contenu d'avant ecrase : {}", e.chemin);
+        (e.chemin, c)
+    }).collect()
+}
+
+fn etendues(d: &Disque, a: &Avant) -> Vec<(u64, u64)> {
+    let t = lit(d, a.table_lba, a.table_octets as usize);
+    let mut v: Vec<_> = decode_table(&t, a.entrees as usize).unwrap().iter()
+        .map(|e| (e.contenu.lba, secteurs(e.contenu.octets as usize))).collect();
+    v.push((a.table_lba, secteurs(a.table_octets as usize)));
+    v
+}
+
 /// La transaction du noyau : reprend les etendues inchangees, ecrit le reste.
-fn transaction(d: &mut Disque, voulu: &BTreeMap<String, Vec<u8>>, mut budget: usize) -> bool {
+fn transaction(d: &mut Disque, voulu: &BTreeMap<String, Vec<u8>>, budget: usize) -> bool {
+    transaction_a(d, voulu, budget, 0)
+}
+
+fn transaction_a(d: &mut Disque, voulu: &BTreeMap<String, Vec<u8>>, mut budget: usize, date: u64) -> bool {
     let avant = relit(d);
     let anciennes = avant.as_ref().map_or(Vec::new(), |x| x.2.clone());
     let mut occ: Vec<_> = anciennes.iter().map(|e| (e.contenu.lba, secteurs(e.contenu.octets as usize))).collect();
     if let Some((_, s, _)) = &avant {
         occ.push((s.table_lba, secteurs(s.table_octets as usize)));
     }
-    let mut a = Allocateur::depuis(occ).expect("etendues disjointes");
+    let mut jours: Vec<Avant> = avant.as_ref().map_or(vec![], |x| x.1.avant.iter().copied().filter(|a| a.table_octets != 0).collect());
+    let listes: Vec<_> = jours.iter().map(|a| etendues(d, a)).chain([occ]).collect();
+    let mut a = Allocateur::depuis(etendues_uniques(listes.iter().map(Vec::as_slice))).expect("etendues disjointes");
     let mut es = Vec::new();
     for (chemin, c) in voulu {
         let connue = anciennes.iter().find(|e| &e.chemin == chemin && e.contenu.octets == c.len() as u64 && e.contenu.somme == somme(c));
@@ -82,8 +107,15 @@ fn transaction(d: &mut Disque, voulu: &BTreeMap<String, Vec<u8>>, mut budget: us
     if !ecrit(d, lba, &t, &mut budget) {
         return false;
     }
+    if let Some((_, s, _)) = avant.as_ref().filter(|_| date != 0 && avant_du(jours.last().map(|a| a.date), date)) {
+        jours.push(s.comme_avant());
+    }
+    let dates: Vec<u64> = jours.iter().map(|a| a.date).collect();
+    for i in avant_a_oublier(&dates, date).into_iter().rev() { jours.remove(i); }
+    let mut cases = [Avant::default(); AVANT_MAX];
+    cases[..jours.len()].copy_from_slice(&jours);
     let (place, generation) = avant.map_or((0, 1), |(i, s, _)| (1 - i, s.generation + 1));
-    let s = Superbloc { generation, table_lba: lba, table_octets: t.len() as u32, entrees: es.len() as u32, somme_table: somme(&t) };
+    let s = Superbloc { generation, table_lba: lba, table_octets: t.len() as u32, entrees: es.len() as u32, somme_table: somme(&t), date, chiffree: false, avant: cases };
     ecrit(d, EMPLACEMENTS[place], &s.encode(), &mut budget)
 }
 
@@ -122,7 +154,7 @@ fn coupure_a_chaque_ecriture() {
 
 #[test]
 fn superblocs() {
-    let s = |generation| Superbloc { generation, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3 };
+    let s = |generation| Superbloc { generation, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 8, chiffree: false, avant: [Avant::default(); AVANT_MAX] };
     let (vide, a, b) = ([0; SECTEUR], s(4).encode(), s(5).encode());
     assert_eq!(etat(&vide, &vide), Etat::Neuf);
     assert_eq!(etat(&[0x55; SECTEUR], &vide), Etat::Neuf);
@@ -134,6 +166,69 @@ fn superblocs() {
     assert_eq!(etat(&dechire, &vide), Etat::Abime);
     let hors = Superbloc { table_lba: ZONE_SECTEURS, ..s(9) };
     assert_eq!(Superbloc::decode(&hors.encode()), None);
+}
+
+#[test]
+fn les_etats_d_avant_survivent_aux_ecritures_et_aux_coupures() {
+    let (mut d, mut attendus) = (Disque::new(), BTreeMap::<u64, BTreeMap<String, Vec<u8>>>::new());
+    let t0 = 1_800_000_000;
+    for n in 0..40u64 {
+        let voulu: BTreeMap<_, _> = (0..5u64).filter(|f| (n + f) % 4 != 0)
+            .map(|f| (format!("f{f}"), vec![(n / (f + 1)) as u8; 200 + 600 * f as usize])).collect();
+        let date = t0 + n * 1000;
+        // Une coupure n'importe ou laisse l'etat commis et tous ceux d'avant.
+        for budget in [0, 1, 3, 7] {
+            let mut essai = d.clone();
+            if transaction_a(&mut essai, &voulu, budget, date) { continue; }
+            if let Some((_, s, _)) = relit(&essai) {
+                for a in s.avant.iter().filter(|a| a.table_octets != 0) { assert_eq!(contenu_avant(&essai, a), attendus[&a.date]); }
+            }
+        }
+        assert!(transaction_a(&mut d, &voulu, usize::MAX, date));
+        attendus.insert(date, voulu);
+        let s = relit(&d).unwrap().1;
+        let jours: Vec<_> = s.avant.iter().filter(|a| a.table_octets != 0).collect();
+        assert_eq!(jours.len(), (n as usize).min(AVANT_MAX));
+        for a in &jours { assert_eq!(contenu_avant(&d, a), attendus[&a.date]); }
+        assert!(jours.windows(2).all(|w| w[0].date < w[1].date));
+    }
+}
+
+#[test]
+fn quels_etats_d_avant_on_garde() {
+    assert!(avant_du(None, 0) && avant_du(Some(100), 100 + AVANT_ECART_S) && !avant_du(Some(100), 99 + AVANT_ECART_S));
+    assert!(avant_du(Some(100), 50), "une horloge qui recule n'arrete pas l'historique");
+    assert_eq!(avant_a_oublier(&[], 5), Vec::<usize>::new());
+    assert_eq!(avant_a_oublier(&[10, 10 + AVANT_AGE_MAX_S], 11 + AVANT_AGE_MAX_S), [0], "deux mois au plus");
+    // Un mois, un etat par quart d'heure, comme une machine qui sert sans arret.
+    let mut jours: Vec<u64> = Vec::new();
+    let mut t = 1_800_000_000;
+    for _ in 0..30 * 96 {
+        jours.push(t);
+        t += AVANT_ECART_S;
+        for i in avant_a_oublier(&jours, t).into_iter().rev() { jours.remove(i); }
+        assert!(jours.len() <= AVANT_MAX);
+    }
+    let ages: Vec<u64> = jours.iter().map(|d| t - d).collect();
+    assert!(ages[AVANT_MAX - 1] <= AVANT_ECART_S, "le plus recent reste");
+    assert!(ages.iter().filter(|a| **a <= 86_400).count() >= 4, "la journee est detaillee : {ages:?}");
+    assert!(ages.iter().any(|a| (2 * 86_400..15 * 86_400).contains(a)), "la semaine passee aussi : {ages:?}");
+    assert!(ages[0] > 20 * 86_400, "et le debut du mois : {ages:?}");
+}
+
+#[test]
+fn un_noyau_d_avant_relit_la_zone() {
+    // Il ecrivait des zeros la ou vont les etats d'avant, et n'y regarde pas.
+    let s = Superbloc { generation: 1, table_lba: 16, table_octets: 10, entrees: 1, somme_table: 3, date: 0, chiffree: false, avant: [Avant::default(); AVANT_MAX] };
+    assert!(s.encode()[36..SECTEUR - 4].iter().all(|o| *o == 0));
+    let mut plein = s;
+    plein.avant = core::array::from_fn(|i| Avant { date: i as u64 + 1, table_lba: 16 + 8 * i as u64, table_octets: 5, entrees: 2, somme_table: 9 });
+    assert_eq!(Superbloc::decode(&plein.encode()), Some(plein));
+    // Une case hors bornes s'oublie seule.
+    let mut faux = plein;
+    faux.avant[3].table_lba = ZONE_SECTEURS;
+    let lu = Superbloc::decode(&faux.encode()).unwrap();
+    assert_eq!((lu.avant[3], lu.avant[4]), (Avant::default(), plein.avant[4]));
 }
 
 #[test]

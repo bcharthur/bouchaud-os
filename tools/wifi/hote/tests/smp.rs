@@ -74,3 +74,13 @@ fn un_pdu_hors_sequence_est_refuse() {
     assert_eq!(m.etape, Etape::Echec(ECHEC_INATTENDU));
     assert_eq!(o.envoyer.len(), 1);
 }
+
+#[test]
+fn une_cle_courte_est_refusee() {
+    for taille in [0, 7, 15] {
+        let mut m = Smp::new([1; 6], 0, [2; 6], 0, [0x11; 16]);
+        m.demarre();
+        let o = m.recoit(&[OP_REPONSE, 0x03, 0, 1, taille, 0, 1]);
+        assert_eq!((m.etape, &o.envoyer[0][..]), (Etape::Echec(6), &[OP_ECHEC, 6][..]));
+    }
+}

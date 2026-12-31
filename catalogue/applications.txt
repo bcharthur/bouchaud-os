@@ -1,0 +1,6 @@
+# Les applications du catalogue. Nom, version, acces et empreinte viennent du
+# fichier : tools/release/publie_catalogue.py. Un bloc par application.
+
+chemin convertisseur.bo
+auteur Atelier d'exemples
+resume Longueurs, masses, degrés, volumes, vitesses, données : toutes les unités à la fois.

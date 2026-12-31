@@ -19,6 +19,7 @@
 
 extern crate alloc;
 use alloc::vec::Vec;
+use super::carte::Horloge;
 use super::regs::*;
 
 /// Acces aux registres du NIC et aux delais.
@@ -55,6 +56,8 @@ pub struct Nic<B: Bus> {
     /// Revision materielle lue dans CSR_HW_REV.
     pub hw_rev: u32,
     pub phy_cfg: u32,
+    /// La moitie numerique est dans le chipset (`carte::Carte::integree`).
+    pub integree: Option<Horloge>,
 }
 
 #[inline]
@@ -64,7 +67,7 @@ fn famille_ax200_masque_prph() -> u32 {
 
 impl<B: Bus> Nic<B> {
     pub fn new(bus: B) -> Self {
-        Nic { bus, verrous: 0, hw_rev: 0, phy_cfg: 0 }
+        Nic { bus, verrous: 0, hw_rev: 0, phy_cfg: 0, integree: None }
     }
 
     pub fn definit_bits(&mut self, o: u32, bits: u32) {
@@ -243,11 +246,32 @@ impl<B: Bus> Nic<B> {
         Ok(())
     }
 
-    /// `iwx_start_hw` pour l'AX200 discret (famille 22000, non integre).
+    /// `iwx_force_power_gating` : une puce integree doit perdre son alimentation une
+    /// fois, sinon elle garde l'etat que le micrologiciel lui a laisse.
+    fn coupe_l_alimentation(&mut self) -> Result<(), ErreurHw> {
+        self.nic_lock()?;
+        for (pose, retire) in [(HPM_HIPM_GEN_CFG_CR_FORCE_ACTIVE, 0), (HPM_HIPM_GEN_CFG_CR_PG_EN | HPM_HIPM_GEN_CFG_CR_SLP_EN, 0), (0, HPM_HIPM_GEN_CFG_CR_FORCE_ACTIVE)] {
+            let v = self.lit_prph_sans_verrou(HPM_HIPM_GEN_CFG);
+            self.ecrit_prph_sans_verrou(HPM_HIPM_GEN_CFG, (v | pose) & !retire);
+            self.bus.attend_us(20);
+        }
+        self.nic_unlock();
+        Ok(())
+    }
+
+    /// `iwx_start_hw` (famille 22000).
     pub fn demarre(&mut self) -> Result<(), ErreurHw> {
         self.prepare_carte()?;
         self.efface_persistance()?;
         self.reset_logiciel();
+        if self.integree.is_some() {
+            self.definit_bits(CSR_GP_CNTRL, CSR_GP_CNTRL_REG_FLAG_INIT_DONE);
+            self.bus.attend_us(20);
+            let pret = CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY;
+            if !self.attend_bit(CSR_GP_CNTRL, pret, pret, 25_000) { return Err(ErreurHw::HorlogeMac); }
+            self.coupe_l_alimentation()?;
+            self.reset_logiciel();
+        }
         self.apm_init()?;
         self.passe_en_msi();
         self.hw_rev = self.bus.lit32(CSR_HW_REV);
@@ -266,7 +290,7 @@ impl<B: Bus> Nic<B> {
 
     /// `iwx_nic_config` : revision MAC et configuration radio du firmware.
     pub fn nic_config(&mut self) {
-        let rev = self.hw_rev;
+        let rev = if self.integree.is_some() { super::carte::revision(self.hw_rev) } else { self.hw_rev };
         let phy = self.phy_cfg;
         let (type_, step, dash) = ((phy >> 0) & 0xfff, (phy >> 12) & 3, (phy >> 14) & 3);
         let mut reg = ((rev & 0xC) >> 2) << CSR_HW_IF_CONFIG_REG_POS_MAC_STEP;
@@ -292,14 +316,19 @@ impl<B: Bus> Nic<B> {
     }
 
     /// Declenche l'auto-chargement du firmware : adresse du context info,
-    /// LTR (carte discrete), puis `UREG_CPU_INIT_RUN`.
+    /// LTR, puis `UREG_CPU_INIT_RUN`.
     pub fn lance_firmware(&mut self, ctxt_info_phys: u64) -> Result<(), ErreurHw> {
         self.bus.ecrit32(CSR_CTXT_INFO_BA, ctxt_info_phys as u32);
         self.bus.ecrit32(CSR_CTXT_INFO_BA + 4, (ctxt_info_phys >> 32) as u32);
         self.nic_lock()?;
         // LTR : ~250 us pour contourner les latences du demarrage ; le firmware
         // le reinitialise plus tard.
-        self.bus.ecrit32(CSR_LTR_LONG_VAL_AD, ltr_demarrage());
+        if self.integree.is_some() {
+            self.ecrit_prph_sans_verrou(HPM_MAC_LTR_CSR, HPM_MAC_LRT_ENABLE_ALL);
+            self.ecrit_prph_sans_verrou(HPM_UMAC_LTR, ltr_demarrage());
+        } else {
+            self.bus.ecrit32(CSR_LTR_LONG_VAL_AD, ltr_demarrage());
+        }
         let r = self.ecrit_prph(UREG_CPU_INIT_RUN, 1);
         self.nic_unlock();
         r
@@ -326,7 +355,7 @@ impl<B: Bus> Nic<B> {
     }
 }
 
-/// Valeur LTR de demarrage (`iwx_set_ltr`, carte discrete).
+/// Valeur LTR de demarrage (`iwx_set_ltr`).
 pub fn ltr_demarrage() -> u32 {
     CSR_LTR_LONG_VAL_AD_NO_SNOOP_REQ
         | ((CSR_LTR_LONG_VAL_AD_SCALE_USEC << CSR_LTR_LONG_VAL_AD_NO_SNOOP_SCALE_SHIFT)

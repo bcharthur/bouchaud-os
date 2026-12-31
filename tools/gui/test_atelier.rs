@@ -15,7 +15,7 @@ mod jetons;
 mod mouvement;
 #[path = "../../src/gui/atelier/dock.rs"]
 mod dock;
-#[path = "../../src/gui/atelier/console.rs"]
+#[path = "../../userland/apps/commande/src/console.rs"]
 mod console;
 #[path = "../../src/gui/atelier/centre.rs"]
 mod centre;
@@ -33,6 +33,10 @@ mod ilots;
 mod ressort;
 #[path = "../../src/gui/atelier/ombre.rs"]
 mod ombre;
+#[path = "../../src/gui/atelier/loupe.rs"]
+mod loupe;
+#[path = "../../src/gui/atelier/theme.rs"]
+mod theme;
 #[path = "../../src/gui/atelier/personnalisation.rs"]
 mod personnalisation;
 #[path = "../../src/gui/atelier/animations.rs"]
@@ -371,7 +375,7 @@ fn les_boutons_du_pied_sont_dans_le_pied_et_a_droite() {
         for a in centre::PIED {
             assert!(dans(centre::boite_action(l, 30, a), p), "{a:?}");
         }
-        let dernier = centre::boite_action(l, 30, centre::PIED[2]);
+        let dernier = centre::boite_action(l, 30, centre::PIED[centre::PIED.len() - 1]);
         assert_eq!(dernier.x + dernier.w, p.x + p.w);
     }
 }
@@ -782,6 +786,9 @@ fn les_raccourcis_sont_dans_la_barre_laterale_et_disjoints() {
     for i in 0..fichiers::RACCOURCIS.len() {
         let b = g.raccourci(i);
         assert!(dans(b, g.laterale()), "{i}");
+        // La fenetre telle que le bureau l'ouvre.
+        let ouverte = Geometrie::new(774, 440);
+        assert!(dans(ouverte.raccourci(i), ouverte.laterale()), "{i}");
         if let Some(p) = prec {
             assert!(b.y >= p.y + p.h, "{i}");
         }
@@ -1648,4 +1655,41 @@ fn chaque_ressort_part_de_zero_et_se_pose() {
         let pic = (0..pose).map(|ms| r.avance(ms)).max().unwrap();
         if r.zeta >= 1.0 { assert!(pic <= PLEIN as u32, "{nom}"); } else { assert!(pic > PLEIN as u32 && pic < 1200, "{nom} : {pic}"); }
     }
+}
+
+/// Rapport de contraste WCAG.
+fn rapport(a: u32, b: u32) -> f64 {
+    let l = |c: u32| {
+        let k = |v: u32| { let v = (v & 0xff) as f64 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * k(c >> 16) + 0.7152 * k(c >> 8) + 0.0722 * k(c)
+    };
+    let (a, b) = (l(a), l(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn le_contraste_renforce_se_lit() {
+    for (p, a) in [(theme::CLAIRE, theme::Apparence::Claire), (theme::SOMBRE, theme::Apparence::Sombre)] {
+        let r = theme::renforcee(p, a);
+        for texte in [r.encre, r.encre_douce, r.encre_tenue] {
+            for fond in [r.verre, r.verre_bas, r.contenu, r.lateral, r.champ] {
+                assert!(rapport(texte, fond) >= 7.0, "{texte:06x} sur {fond:06x} : {:.1}", rapport(texte, fond));
+            }
+        }
+        assert!(rapport(r.infobulle_encre, r.infobulle) >= 7.0);
+        assert!(rapport(r.sur_accent, r.accent) >= 4.5, "{:.1}", rapport(r.sur_accent, r.accent));
+        // Un trait se voit : 3 pour 1.
+        for trait_ in [r.bordure_fenetre, r.separateur] { assert!(rapport(trait_, r.contenu) >= 3.0); }
+    }
+}
+
+#[test]
+fn la_veille_ne_vient_seule_que_si_on_l_a_choisie_et_que_rien_ne_joue() {
+    let mut c = personnalisation::ORIGINE;
+    assert!(!c.doit_dormir(u64::MAX, false), "jamais par defaut");
+    assert!(c.regle("veille", "1") && !c.regle("veille", "5"));
+    assert!(!c.doit_dormir(299_999, false));
+    assert!(c.doit_dormir(300_000, false));
+    assert!(!c.doit_dormir(300_000, true), "un son ou un plein ecran la repousse");
+    assert!(c.texte().contains("\nveille=1\n"));
 }

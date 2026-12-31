@@ -41,7 +41,6 @@ mod boot;
 mod diag;
 mod drivers;
 mod fs;
-mod git;
 mod gui;
 mod kernel;
 mod lang;

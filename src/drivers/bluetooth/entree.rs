@@ -5,7 +5,6 @@
 //! (`xhci_active::hid`, i.e. `usb/hid/decodage.rs`) et les memes files (`keyboard::push_scancode`,
 //! `mouse::inject_usb_report`). Aucune file d'entree parallele.
 
-use super::att::{GenreRapport, Rapport};
 use crate::drivers::xhci_active::hid;
 
 /// Etat d'un peripherique HID Bluetooth connecte.
@@ -19,19 +18,19 @@ impl Peripherique {
         Peripherique { source_souris: crate::drivers::mouse::reserve_source_souris(), clavier: hid::EtatClavier::default() }
     }
 
-    /// Injecte un rapport recu en notification ; rend le nombre d'evenements produits.
-    pub fn injecte(&mut self, r: &Rapport) -> usize {
-        match r.genre {
-            GenreRapport::Clavier => {
+    /// Injecte un rapport HID ; rend le nombre d'evenements produits.
+    pub fn injecte(&mut self, souris: bool, octets: &[u8]) -> usize {
+        match souris {
+            false => {
                 let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false }; hid::EVENEMENTS_MAX];
-                let Some(n) = hid::evenements_clavier(&mut self.clavier, 0, &r.octets, &mut sortie) else { return 0 };
+                let Some(n) = hid::evenements_clavier(&mut self.clavier, 0, octets, &mut sortie) else { return 0 };
                 for e in &sortie[..n] {
                     crate::drivers::keyboard::pousse_hid(e.code, e.etendu, e.appui);
                 }
                 n
             }
-            GenreRapport::Souris => {
-                let Some(s) = hid::decode_souris(0, &r.octets) else { return 0 };
+            true => {
+                let Some(s) = hid::decode_souris(0, octets) else { return 0 };
                 crate::drivers::mouse::inject_usb_report(self.source_souris, s.boutons, s.dx, s.dy, s.roue);
                 1
             }

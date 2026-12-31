@@ -37,7 +37,7 @@ Sources, dans l'ordre :
 
 1. le magasin racine de Windows (`LocalMachine` puis `CurrentUser`), certificats
    expires exclus ;
-2. a defaut, les racines DER de `src/net/security/tls/ca/`, celles de la pile
+2. a defaut, les racines DER de `system/tls-core/src/ca/`, celles de la pile
    TLS du noyau — huit autorites, suffisantes pour un essai, pas pour le Web.
 
 ## Ce que cela ne relache pas

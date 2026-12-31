@@ -23,6 +23,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const REPERTOIRE: &str = "/usr/share/atelier";
 pub const TAILLES: [i32; 5] = [12, 13, 14, 16, 24];
+/// Le corps a chasse fixe.
+const MONO: i32 = 13;
 
 static INSTALLE: AtomicBool = AtomicBool::new(false);
 
@@ -35,15 +37,21 @@ fn points_de_code() -> impl Iterator<Item = char> {
         .filter_map(char::from_u32)
 }
 
+/// La console montre aussi ce que d'autres programmes ecrivent : alphabets
+/// latins, grec et cyrillique, fleches, traits, paves, symboles.
+fn points_de_code_mono() -> impl Iterator<Item = char> {
+    points_de_code().chain([0x100u32..=0x17f, 0x370..=0x3ff, 0x400..=0x45f, 0x2010..=0x2027, 0x2030..=0x203a, 0x2190..=0x21ff,
+        0x2200..=0x22ff, 0x2500..=0x25ff, 0x2600..=0x2604, 0x2713..=0x2718, 0x2722..=0x274f, 0x276e..=0x276f].into_iter().flatten().filter_map(char::from_u32))
+}
+
 /// Serialise l'atlas d'une taille. Pur, hors des polices : rend `None` si un
 /// glyphe manque (rien n'est publie a moitie).
-pub fn serialise(px: i32, ascendante: i32,
+pub fn serialise(px: i32, ascendante: i32, codes: &[char],
                  glyphe: impl Fn(char) -> Option<(usize, usize, i32, i32, i32, Vec<u8>)>) -> Option<Vec<u8>> {
-    let codes: Vec<char> = points_de_code().collect();
     let mut entrees = Vec::with_capacity(codes.len() * 20);
     let mut couvertures = Vec::new();
     let base = 16 + codes.len() * 20;
-    for &c in &codes {
+    for &c in codes {
         let (w, h, gauche, haut, avance, cov) = glyphe(c)?;
         if cov.len() != w * h || w > u16::MAX as usize || h > u16::MAX as usize {
             return None;
@@ -83,9 +91,10 @@ pub fn installe() {
         return;
     }
     let mut publies = 0;
+    let codes: Vec<char> = points_de_code().collect();
     for px in TAILLES {
         let Some(asc) = crate::gui::font::ascendante(px) else { break };
-        let octets = serialise(px, asc, |c| {
+        let octets = serialise(px, asc, &codes, |c| {
             crate::gui::font::glyphe_exporte(c, px)
                 .map(|(w, h, l, t, a, cov)| (w, h, l, t, a, cov.to_vec()))
         });
@@ -95,5 +104,13 @@ pub fn installe() {
             publies += 1;
         }
     }
-    crate::serial_println!("BOUCHAUD_ATLAS_POLICE tailles={} repertoire={}", publies, REPERTOIRE);
+    // Ce que la police a chasse fixe n'a pas n'est pas publie : l'application le
+    // remplace par un point median.
+    let mut mono: Vec<char> = points_de_code_mono().filter(|&c| crate::gui::font::glyphe_mono(c, 12).is_some()).collect();
+    mono.sort_unstable();
+    mono.dedup();
+    if let Some(octets) = crate::gui::font::ascendante_mono(MONO).and_then(|asc| serialise(MONO, asc, &mono, |c| crate::gui::font::glyphe_mono(c, MONO))) {
+        crate::kernel::sysroot::ecrit_binaire_public(dossier, &alloc::format!("mono-{}.bin", MONO), &octets, 0o444);
+    }
+    crate::serial_println!("BOUCHAUD_ATLAS_POLICE tailles={} repertoire={} mono={}", publies, REPERTOIRE, mono.len());
 }

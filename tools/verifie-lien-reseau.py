@@ -269,8 +269,10 @@ def main():
     assets = (RACINE / "src/gui/atelier/assets.rs").read_text(encoding="utf-8")
     fichiers = {}
     for nom in ("SYMBOLE_ETHERNET_16", "SYMBOLE_DEBRANCHE_16", "SYMBOLE_ALERTE_16"):
-        m = re.search(r"pub const %s: &\[u8\] =\s*include_bytes!\(\"([^\"]+)\"\)" % nom, assets)
-        fichiers[nom] = m.group(1) if m else None
+        m = re.search(r"pub const %s: &\[u8\] =\s*embarquee!\(\"([^\"]+)\"\)" % nom, assets)
+        # `build.rs` convertit ce PNG-la : deux noms, deux fichiers.
+        source = RACINE / "src/assets/atelier" / ((m.group(1) if m else "") + ".png")
+        fichiers[nom] = m.group(1) if m and source.is_file() else None
     if None in fichiers.values() or len(set(fichiers.values())) != 3:
         fautes.append(
             "atelier/assets.rs : les glyphes connecte, debranche et alerte ne "

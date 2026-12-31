@@ -15,7 +15,7 @@ pub mod net {
         pub use crate::inflate_reel as inflate;
     }
 }
-#[path = "../../src/gui/png.rs"]
+#[path = "../../userland/libs/image/png.rs"]
 mod png;
 #[path = "../../src/gui/atelier/echelle.rs"]
 mod echelle;

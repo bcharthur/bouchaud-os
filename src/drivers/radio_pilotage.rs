@@ -131,6 +131,7 @@ fn connecte_appareil(adresse: [u8; 6], type_adresse: u8) -> bool {
 }
 
 fn fil_appareil() -> ! {
+    crate::kernel::task::si_panique(appareil_tombe);
     let vise = *APPAREIL.lock();
     if let Some((adresse, type_adresse)) = vise {
         let debut = crate::kernel::timer::monotonic_ms();
@@ -142,8 +143,7 @@ fn fil_appareil() -> ! {
             APPAREIL_VOULU.load(Ordering::Acquire)
                 && (actif || crate::kernel::timer::monotonic_ms() - debut < 30_000)
         };
-        // Type 2 : une enceinte ou un casque (Bluetooth classique).
-        let issue = if type_adresse == 2 { bluetooth::son::joue(adresse, garde) } else { bluetooth::pilote::connecte_hid(adresse, type_adresse, garde) };
+        let issue = bluetooth::pilote::connecte(adresse, type_adresse, garde);
         crate::serial_println!("BOUCHAUD_BT_APPAREIL fin={:?}", issue);
         let actif = APPAREIL_ACTIF.swap(false, Ordering::AcqRel);
         *RELEVE.lock() = Releve { action: 14, reussie: actif, texte: match issue {
@@ -174,7 +174,48 @@ pub fn dernier() -> Option<(u8, bool, String)> {
     Some((r.action, r.reussie, r.texte.clone()))
 }
 
+// --- Apres une panique (BOUCHAUD_NOYAU_RELEVE_V1) ------------------------------
+
+/// Les pilotes a relancer : 1 le Wi-Fi, 2 le Bluetooth.
+static A_RELEVER: AtomicU8 = AtomicU8::new(0);
+
+pub fn wifi_releve(repart: bool) { if repart { A_RELEVER.fetch_or(1, Ordering::AcqRel); } }
+pub fn bluetooth_releve(repart: bool) { if repart { A_RELEVER.fetch_or(2, Ordering::AcqRel); } }
+
+/// Appele par le veilleur du reseau. La liaison perdue, `surveille_la_liaison`
+/// la rejoint ensuite.
+pub fn releves_dues() {
+    if A_RELEVER.load(Ordering::Acquire) != 0 && !crate::kernel::task::spawn_noyau(fil_releve, "radio-releve") {
+        crate::serial_println!("BOUCHAUD_RADIO releve refusee : nouvel essai");
+    }
+}
+
+fn fil_releve() -> ! {
+    crate::kernel::task::si_panique(|| crate::kernel::task::exit_current(1));
+    let quoi = A_RELEVER.swap(0, Ordering::AcqRel);
+    if quoi & 1 != 0 { crate::serial_println!("BOUCHAUD_RADIO releve wifi etape={:?}", wifi::demarre()); }
+    if quoi & 2 != 0 { crate::serial_println!("BOUCHAUD_RADIO releve bluetooth etape={:?}", bluetooth::pilote::demarre()); }
+    crate::kernel::task::exit_current(0)
+}
+
+/// Une action qui panique finit en echec, au lieu de rester « en cours ».
+fn fil_tombe() -> ! {
+    let n = EN_COURS.load(Ordering::Acquire);
+    *RELEVE.lock() = Releve { action: n, reussie: false, texte: String::from("Le pilote est tomb\u{e9} ; il repart") };
+    TERMINEES.fetch_add(1, Ordering::AcqRel);
+    EN_COURS.store(0, Ordering::Release);
+    crate::kernel::task::exit_current(1)
+}
+
+fn appareil_tombe() -> ! {
+    APPAREIL.lock().take();
+    APPAREIL_ACTIF.store(false, Ordering::Release);
+    APPAREIL_VOULU.store(false, Ordering::Release);
+    crate::kernel::task::exit_current(1)
+}
+
 fn fil() -> ! {
+    crate::kernel::task::si_panique(fil_tombe);
     let n = EN_COURS.load(Ordering::Acquire);
     let (reussie, texte) = execute(n);
     crate::serial_println!("BOUCHAUD_RADIO action={} reussie={}\n{}", ACTIONS[n as usize - 1], reussie, texte);
@@ -216,23 +257,9 @@ fn execute(n: u8) -> (bool, String) {
             let e = bluetooth::pilote::demarre();
             (e == bluetooth::pilote::Etape::Amorce, bluetooth::pilote::resume())
         }
-        7 => match bluetooth::hci::scanne(&mut bluetooth::transport::Usb, 400) {
-            Ok(vus) => {
-                let audio = bluetooth::son::cherche();
-                let mut s = alloc::format!("{} peripherique(s)\n", vus.len() + audio.len());
-                for p in audio {
-                    let a = p.adresse;
-                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type=2 {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
-                        p.nom.as_deref().map(lisible).unwrap_or_default());
-                }
-                for p in vus.iter().take(32) {
-                    let a = p.adresse;
-                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type={} {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
-                        p.type_adresse, p.nom.as_deref().map(lisible).unwrap_or_default());
-                }
-                (true, s)
-            }
-            Err(e) => (false, alloc::format!("scan : {:?}\n{}", e, bluetooth::pilote::resume())),
+        7 => match bluetooth::pilote::cherche() {
+            Ok(liste) => (true, liste),
+            Err(e) => (false, alloc::format!("{}\n{}", e, bluetooth::pilote::resume())),
         },
         8 => (true, bluetooth::pilote::resume()),
         9 => internet_par_wifi(),
@@ -264,7 +291,7 @@ fn execute(n: u8) -> (bool, String) {
         13 => {
             LIAISON_VOULUE.store(false, Ordering::Release);
             *IDENTIFIANTS.lock() = None;
-            let oublie = oublie_la_memoire();
+            let oublie = crate::fs::secrets::oublie("wifi");
             // Le firmware ne sait pas rendre une liaison : une radio neuve.
             if wifi::wifi_connecte() {
                 wifi::demarre();
@@ -348,61 +375,16 @@ pub fn surveille_la_liaison() {
     }
 }
 
-const DOSSIER: &str = ".bouchaud";
-
-fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
-    range("wifi", &crate::net::wifi::memoire::encode(ssid, pmk))
-}
-
-/// Un secret de radio, lisible du seul systeme.
-pub fn range(fichier: &str, texte: &str) -> &'static str {
-    if !crate::platform::pc::installation::systeme_monte() {
-        return "non memorise : partition d'etat absente";
+fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> String {
+    match crate::fs::secrets::garde("wifi", crate::net::wifi::memoire::encode(ssid, pmk).as_bytes()) {
+        Ok(()) => String::from("memorise pour le prochain demarrage"),
+        Err(raison) => alloc::format!("non memorise : {raison}"),
     }
-    // Sous le verrou du RAMFS : aucune E/S.
-    let ecrit: Option<()> = (|| {
-        let mut fs = crate::fs::ramfs::fs();
-        let racine = fs.resolve("/persist", 0)?;
-        let d = match fs.find_child(racine, DOSSIER) {
-            Some(d) => d,
-            None => fs.mkdir_at(racine, DOSSIER).ok()?,
-        };
-        let f = fs.touch_at(d, fichier).ok()?;
-        fs.nodes[f].mode = 0o600;
-        if !fs.write_node_bytes(f, texte.as_bytes()) {
-            return None;
-        }
-        Some(())
-    })();
-    if ecrit.is_none() {
-        return "non memorise : ecriture refusee";
-    }
-    match crate::fs::persistance::synchronise() {
-        Ok(_) => "memorise pour le prochain demarrage",
-        Err(_) => "non memorise : ecriture sur le disque en echec",
-    }
-}
-
-fn oublie_la_memoire() -> bool {
-    {
-        let mut fs = crate::fs::ramfs::fs();
-        let Some(f) = fs.resolve("/persist/.bouchaud/wifi", 0) else { return true };
-        if !fs.write_node_bytes(f, b"") {
-            return false;
-        }
-    }
-    // Une cle encore sur le disque reviendrait au prochain demarrage.
-    !crate::fs::durabilite::perte(&crate::fs::persistance::synchronise())
-}
-
-fn relit_la_memoire() -> Option<(Vec<u8>, Option<[u8; 32]>)> {
-    let fs = crate::fs::ramfs::fs();
-    let f = fs.resolve("/persist/.bouchaud/wifi", 0)?;
-    crate::net::wifi::memoire::decode(&fs.nodes[f].content)
 }
 
 /// Au demarrage : rejoint le reseau memorise, des que la partition d'etat est
-/// montee. N'attend jamais plus de 90 s.
+/// montee. N'attend pas cette partition plus de 90 s ; un volume chiffre, tant que
+/// la personne ne l'a pas ouvert.
 pub fn reconnecte_au_demarrage() {
     let fin = crate::kernel::timer::monotonic_ms() + 90_000;
     while !crate::platform::pc::installation::systeme_monte() {
@@ -412,7 +394,9 @@ pub fn reconnecte_au_demarrage() {
         }
         crate::kernel::task::sleep_ticks(50);
     }
-    let Some((ssid, pmk)) = relit_la_memoire() else { return };
+    let Some((ssid, pmk)) = crate::fs::secrets::attend("wifi").and_then(|t| crate::net::wifi::memoire::decode(&t)) else { return };
+    // Pendant l'attente, la personne a pu en choisir un autre, ou eteindre la radio.
+    if IDENTIFIANTS.lock().is_some() { return; }
     *IDENTIFIANTS.lock() = Some((ssid, pmk));
     lance(4);
 }

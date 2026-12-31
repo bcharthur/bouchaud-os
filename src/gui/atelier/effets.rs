@@ -120,6 +120,12 @@ pub fn adopte_fil() {
     }
 }
 
+/// Le bureau repart apres une panique : la trame commencee ne finira pas.
+pub fn reprend() {
+    EN_TRAME.store(false, core::sync::atomic::Ordering::Release);
+    oublie_tout();
+}
+
 /// Une trame du fil proprietaire est-elle en cours de composition ?
 ///
 /// Les LECTEURS (plan de scene, peintres) ne sont appeles que pendant la

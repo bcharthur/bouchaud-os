@@ -17,6 +17,8 @@ static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0);
 /// sources), et la derniere union vue pour les detecter. Le bureau lit un
 /// ETAT ; un clic plus court qu'un tour n'y laissait aucune trace.
 static APPUIS_GAUCHE: AtomicU64 = AtomicU64::new(0);
+/// Les memes pour le bouton droit.
+static APPUIS_DROIT: AtomicU64 = AtomicU64::new(0);
 static DERNIERE_UNION: AtomicU8 = AtomicU8::new(0);
 
 // BOUCHAUD_SOURIS_BOUTONS_PAR_SOURCE_V1

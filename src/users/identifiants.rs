@@ -17,7 +17,12 @@
 //! Qui lit le disque hors du systeme obtient les condensats et peut les
 //! attaquer hors ligne. Un mot de passe de 8 caracteres y resiste a peine ; un
 //! PIN de 4 chiffres, pas du tout : son seul rempart est le delai impose en
-//! ligne (`verrou::Essais`). Le chiffrement du disque est un autre chantier.
+//! ligne (`verrou::Essais`).
+//!
+//! Le mot de passe qui ouvre le volume chiffre n'est donc PAS ici : son empreinte
+//! s'attaquerait bien plus vite que l'en-tete du volume (scrypt). Le volume est
+//! seul a pouvoir le verifier, et `caviarde` retire du disque les empreintes
+//! ecrites avant le chiffrement.
 
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -83,7 +88,9 @@ pub fn exporte() -> String {
     s.push_str(ENTETE);
     s.push('\n');
     s.push_str(&alloc::format!("OPTIONS inactivite={}\n", inactivite_s()));
-    for u in comptes() {
+    let volume = crate::fs::chiffrement::actif() || crate::fs::atelier::ferme();
+    for mut u in comptes() {
+        if u.uid == 0 && volume { u.empreinte = Empreinte::verrouille(); }
         // Un compte sans aucun facteur n'a rien a ecrire.
         if u.facteurs() == 0 {
             continue;
@@ -97,6 +104,26 @@ pub fn exporte() -> String {
         s.push('\n');
     }
     s
+}
+
+/// Remplace dans des octets bruts du disque chaque empreinte du mot de passe de
+/// root par celle d'un compte verrouille. Meme longueur : rien d'autre ne bouge.
+/// Rend combien ont ete remplacees, et l'etendue touchee.
+pub fn caviarde(octets: &mut [u8]) -> (usize, core::ops::Range<usize>) {
+    const DEBUT: &[u8] = b"\nroot 0 /";
+    const LONGUEUR: usize = Empreinte::OCTETS_SERIALISES * 2;
+    let (mut n, mut debut, mut fin, mut i) = (0, usize::MAX, 0, 0);
+    while let Some(p) = octets.get(i..).and_then(|o| o.windows(DEBUT.len()).position(|w| w == DEBUT)) {
+        i += p + DEBUT.len();
+        // Le dossier personnel, puis l'empreinte.
+        let Some(e) = octets[i..].iter().take(256).position(|&b| b == b' ' || b == b'\n').map(|q| i + q + 1) else { continue };
+        let Some(hexa) = octets.get_mut(e..e + LONGUEUR) else { continue };
+        if !hexa.iter().all(u8::is_ascii_hexdigit) || hexa.iter().all(|&b| b == b'0') { continue; }
+        hexa.fill(b'0');
+        (n, debut, fin) = (n + 1, debut.min(e), fin.max(e + LONGUEUR));
+        i = e + LONGUEUR;
+    }
+    (n, debut.min(fin)..fin)
 }
 
 /// Applique un fichier lu. Rend le nombre de comptes restaures ; une ligne mal

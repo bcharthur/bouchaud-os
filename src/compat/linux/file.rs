@@ -79,8 +79,13 @@ fn absolute(path: String, fin: bool) -> Result<String, i64> {
         base.push_str(&path);
         base
     };
+    crate::fs::avant::ouvre(&path);
     let suivi = crate::fs::liens::suit(&*ramfs::fs(), &path, fin).map_err(|_| -errno::ELOOP)?;
-    Ok(suivi.unwrap_or(path))
+    match suivi {
+        None => Ok(path),
+        Some(vrai) if crate::fs::avant::ouvre(&vrai) => crate::kernel::security::filesystem::sans_liens(&path, fin).map_err(|_| -errno::ELOOP),
+        Some(vrai) => Ok(vrai),
+    }
 }
 
 /// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : le descripteur OUVERT que designe un
@@ -152,11 +157,16 @@ fn absolute_at(dirfd: i32, path: &str, fin: bool) -> Result<String, i64> {
 /// `fstat`, refusait de vider un dossier ou l'y croyait absent. Un chemin
 /// absolu ou relatif a `AT_FDCWD` garde la resolution de `stat`.
 fn chemin_at(dirfd: i32, path: String, fin: bool) -> Result<String, i64> {
-    if dirfd == AT_FDCWD || path.starts_with('/') {
+    let chemin = if dirfd == AT_FDCWD || path.starts_with('/') {
         absolute(path, fin)
     } else {
         absolute_at(dirfd, &path, fin)
+    }?;
+    // BOUCHAUD_TRAVERSEE_V1 : `stat` ne dit rien de ce que contient un dossier ferme.
+    if !crate::kernel::security::filesystem::atteint(crate::kernel::security::policy::current(), &chemin) {
+        return Err(-errno::EACCES);
     }
+    Ok(chemin)
 }
 
 /// Recheck the RESOLVED backend target, not only the raw syscall arguments.
@@ -904,7 +914,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             let ecrits = match attends_place(
                 || {
                     let mut state = shared.lock();
-                    if state.readers == 0 {
+                    if state.readers == 0 || state.recueil_plein() {
                         return Capacite::Rompu;
                     }
                     let n = crate::kernel::fd::octets_admis(state.place(), data.len());
@@ -2106,7 +2116,7 @@ fn stat_gpu_render() -> [u8; 144] {
 
 pub fn sys_stat_path(path_addr: u64, out: u64, no_follow: bool) -> i64 {
     let Some(path) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
-    match absolute(path, !no_follow) {
+    match chemin_at(AT_FDCWD, path, !no_follow) {
         Ok(path) => stat_chemin(path, out),
         Err(code) => code,
     }
@@ -3062,6 +3072,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             if !fs.nodes[s].set_name(nom) {
                 return -errno::ENAMETOOLONG;
             }
+            crate::kernel::pourquoi::constate(&fs, s);
             if crate::fs::inotify::actif() {
                 crate::fs::inotify::renomme(&fs, s, ancien_parent, &ancien_nom);
             }
@@ -4058,6 +4069,7 @@ fn plus_proche(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 
 /// `poll` / `ppoll` : `struct pollfd { int fd; short events; short revents; }`.
 pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
+    crate::kernel::releve::essai_du_processus();
     // Comme Linux : pas plus d'entrees que de descripteurs possibles. Sans
     // borne, un balayage d'un million d'entrees tenait un coeur sans fin.
     if count > crate::kernel::fd::LIMITE_FD {
@@ -4710,7 +4722,11 @@ pub fn sys_statfs(path_addr: u64, out: u64) -> i64 {
     if resolve(&path).is_none() && device_for_path(&path).is_none() {
         return -errno::ENOENT;
     }
-    let zone = if sous_persist(&path) { crate::fs::persistance::occupation() } else { None };
+    let zone = if sous_persist(&path) {
+        crate::fs::persistance::occupation()
+    } else {
+        crate::fs::cle_usb::occupation(&path).map(|(pris, tout)| (pris, tout, crate::fs::ramfs::fs().used_nodes(), crate::fs::ramfs::MAX_NODES))
+    };
     if user_write(out, &statfs_bytes(zone)) { 0 } else { -errno::EFAULT }
 }
 

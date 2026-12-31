@@ -29,6 +29,8 @@ pub use super::noms::nom_libre;
 pub const BARRE_H: i32 = 44;
 /// Hauteur de la barre d'etat.
 pub const ETAT_H: i32 = 26;
+/// Largeur du bouton « Sauvegarder Documents et Images ».
+pub const SAUVEGARDE_L: i32 = 236;
 /// Largeur de la barre laterale (quand la fenetre est assez large).
 pub const LATERALE_L: i32 = 176;
 /// En dessous de cette largeur, la barre laterale se replie.
@@ -46,7 +48,7 @@ pub const ICONE_GRILLE: i32 = 48;
 pub const LIGNE_H: i32 = 30;
 pub const ENTETE_LISTE_H: i32 = 28;
 /// Ligne de la barre laterale, et titre de section.
-pub const RACCOURCI_H: i32 = 30;
+pub const RACCOURCI_H: i32 = 29;
 pub const SECTION_H: i32 = 28;
 /// Separateur du fil d'Ariane, et marque de troncature.
 pub const SEPARATEUR_L: i32 = 18;
@@ -62,14 +64,27 @@ pub enum Vue {
 /// Le bureau dit ou la personne installe ses applications (`BO_APPLICATIONS`).
 pub const APPLICATIONS: &str = "@applications";
 
+/// BOUCHAUD_AVANT_V1 : le grand volume tel qu'il etait, un dossier par date, en
+/// lecture seule ; et ou se trouve aujourd'hui ce qu'il contient.
+pub const AVANT: &str = "/avant";
+pub const PRESENT: &str = "/home/atelier";
+
+/// Ou etait, et ou revient, un element de `/avant/DATE/...`. `None` hors d'un
+/// etat d'avant, ou pour la date elle-meme.
+pub fn place_d_avant(chemin: &str) -> Option<String> {
+    let (_, reste) = chemin.strip_prefix("/avant/")?.split_once('/')?;
+    (!reste.is_empty()).then(|| alloc::format!("{PRESENT}/{reste}"))
+}
+
 /// Un raccourci de la barre laterale : libelle, chemin (`~` = accueil),
 /// section (0 Favoris, 1 Emplacements).
-pub const RACCOURCIS: [(&str, &str, u8); 9] = [
+pub const RACCOURCIS: [(&str, &str, u8); 10] = [
     ("Accueil", "~", 0),
     ("Documents", "~/Documents", 0),
     ("Images", "~/Images", 0),
     ("T\u{e9}l\u{e9}chargements", "~/T\u{e9}l\u{e9}chargements", 0),
     ("Corbeille", "~/.corbeille", 0),
+    ("Versions d'avant", AVANT, 0),
     ("Racine", "/", 1),
     ("Cl\u{e9}s USB", "/media", 1),
     ("Applications", APPLICATIONS, 1),
@@ -90,6 +105,8 @@ pub enum Cible {
     VueGrille,
     VueListe,
     Raccourci(usize),
+    /// Sauvegarder sur la cle affichee (BOUCHAUD_SAUVEGARDE_V1).
+    Sauvegarde,
     /// Element `i` de la liste triee du dossier.
     Element(usize),
     /// Contenu, hors de tout element (desselectionne).
@@ -131,6 +148,11 @@ impl Geometrie {
 
     pub const fn etat(&self) -> Boite {
         Boite { x: 0, y: self.h - ETAT_H, w: self.l, h: ETAT_H }
+    }
+
+    /// Le bouton de sauvegarde, au bout de la barre d'etat d'une cle USB.
+    pub const fn sauvegarde(&self) -> Boite {
+        Boite { x: self.l - 6 - SAUVEGARDE_L, y: self.h - ETAT_H + 3, w: SAUVEGARDE_L, h: ETAT_H - 5 }
     }
 
     /// Boite d'un bouton de la barre.
@@ -459,6 +481,8 @@ pub enum Action {
     OuvrirNotes,
     CopierChemin,
     Proprietes,
+    /// BOUCHAUD_POURQUOI_V1 : quel programme a modifie ce fichier, et quand.
+    Pourquoi,
     VueGrille,
     VueListe,
     /// BOUCHAUD_FICHIERS_ECRITURE_V1 : creer dans le dossier courant, supprimer
@@ -479,6 +503,9 @@ pub enum Action {
     Corbeille,
     Restaurer,
     ViderCorbeille,
+    /// BOUCHAUD_AVANT_V1 : recopie un element d'un etat d'avant la ou il etait ;
+    /// ce qui s'y trouve aujourd'hui va d'abord a la corbeille.
+    Remettre,
 }
 
 /// Les entrees du menu, selon ce qui est sous le pointeur. `texte` : le
@@ -494,9 +521,20 @@ pub fn actions_dans(sur_element: bool, dossier: bool, texte: bool, corbeille: bo
         (true, true, _, _) => &[Restaurer, Proprietes, Supprimer],
         (true, false, _, _) => &[ViderCorbeille, VueGrille, VueListe],
         (false, true, true, _) => &[Ouvrir, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
-        (false, true, false, true) => &[OuvrirNotes, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
-        (false, true, false, false) => &[Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, true) => &[OuvrirNotes, Copier, Couper, Renommer, Pourquoi, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, false) => &[Copier, Couper, Renommer, Pourquoi, Corbeille, CopierChemin, Proprietes, Supprimer],
         (false, false, _, _) => &[NouveauDossier, NouveauFichier, Coller, VueGrille, VueListe, CopierChemin],
+    }
+}
+
+/// Dans un etat d'avant, rien ne se modifie : on regarde, on copie, on remet.
+pub fn actions_d_avant(sur_element: bool, dossier: bool, date: bool) -> &'static [Action] {
+    use Action::*;
+    match (sur_element, date, dossier) {
+        (true, true, _) => &[Ouvrir, Proprietes],
+        (true, false, true) => &[Ouvrir, Remettre, Copier, CopierChemin, Proprietes],
+        (true, false, false) => &[Remettre, Copier, CopierChemin, Proprietes],
+        (false, _, _) => &[VueGrille, VueListe, CopierChemin],
     }
 }
 
@@ -583,6 +621,7 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::OuvrirNotes => "Ouvrir dans Notes",
         Action::CopierChemin => if sur_element { "Copier le chemin" } else { "Copier le chemin du dossier" },
         Action::Proprietes => "Propri\u{e9}t\u{e9}s",
+        Action::Pourquoi => "Qui a chang\u{e9} ce fichier",
         Action::VueGrille => "Afficher en grille",
         Action::VueListe => "Afficher en liste",
         Action::NouveauDossier => "Nouveau dossier",
@@ -595,6 +634,7 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::Corbeille => "Mettre \u{e0} la corbeille",
         Action::Restaurer => "Restaurer",
         Action::ViderCorbeille => "Vider la corbeille",
+        Action::Remettre => "Remettre \u{e0} sa place",
     }
 }
 
