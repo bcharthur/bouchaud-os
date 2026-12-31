@@ -2799,7 +2799,7 @@ fn boucle() {
         // moindre mouvement produit un paquet, donc un signal, donc un reveil.
         // BOUCHAUD_CLIC_PERDU_V1 : un appui rejoue se relache au tour suivant,
         // tout de suite, sans attendre un autre evenement.
-        if appui_rejoue {
+        if appui_rejoue || droit_rejoue {
             continue;
         }
         let autres_ns = politique::avec_scrutation_usb(
