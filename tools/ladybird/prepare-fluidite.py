@@ -602,7 +602,7 @@ Gfx::IntRect ContextState::video_damage_rect(Media::VideoSinkHandle handle, Gfx:
 }
 
 Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
-        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n"),
+        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n#include <Compositor/Repartition.h>\n"),
         ("void ContextState::paint_current_display_list(",
          """// BOUCHAUD_FLUIDITE_V1
 //
@@ -778,9 +778,21 @@ void ContextState::releve_les_couts(Web::Painting::DisplayListPlayerSkia& lecteu
 bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
 {
     static DessinParallele moteur;
+    static Repartition repartition;
     zone.intersect(surface.rect());
     if (surface.skia_backend_context() || static_cast<i64>(zone.width()) * zone.height() < DessinParallele::PIXELS_MIN)
         return false;
+    if (!repartition.a_plusieurs()) {
+        auto const depart = MonotonicTime::now();
+        auto& toile = surface.canvas();
+        auto const etat = toile.save();
+        toile.clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()));
+        toile.clear(fond);
+        page(surface);
+        toile.restoreToCount(etat);
+        repartition.note((MonotonicTime::now() - depart).to_microseconds());
+        return true;
+    }
     auto const relectures = lecteur.mesure_flou().nombre;
     SkPictureRecorder enregistreur;
     SkRTreeFactory arbre;
@@ -1039,7 +1051,7 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
     ],
 }
 
-for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor")):
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("Repartition.h", "Services/Compositor")):
     (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():

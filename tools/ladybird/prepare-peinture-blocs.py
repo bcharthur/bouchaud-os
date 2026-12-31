@@ -242,6 +242,7 @@ void Paintable::perime_blocs() const
          "    // Recompose, a leur place, les contextes de cette seule boite et de ce qu'elle contient.\n"
          "    // Faux : l'arbre entier est a refaire.\n"
          "    bool refait_contextes_sous(Layout::Box const&);\n"
+         "    void verifie_contextes();\n"
          "    AccumulatedVisualContextTree prend_arbre_visuel() { return m_visual_context_tree.release_value(); }\n"
          "    bool est_racine_refaite(Layout::NodeWithStyle const& boite) const { return !m_racines_refaites.is_empty() && m_racines_refaites.contains(&boite); }\n"
          "    Vector<RacineDeContextes>& racines_de_contextes() { return m_racines_de_contextes; }\n"),
@@ -347,12 +348,18 @@ void ViewportPaintable::range_les_descendants(Paintable& racine, bool perime)
     if (!tient || m_contextes_renumerotes)
         return false;
     m_visual_context_tree_needs_compositor_update = true;
-    if (Core::Environment::has("LADYBIRD_VERIFY_DISPLAY_LIST_CACHE"sv)) [[unlikely]] {
-        auto const formes = m_arbres_visuels_differents;
-        assign_accumulated_visual_contexts();
-        VERIFY(formes == m_arbres_visuels_differents);
-    }
     return true;
+}
+
+// L'oracle juge une fois TOUTES les boites refaites : entre deux, celles qui attendent
+// encore leur tour different, a raison, d'un calcul entier.
+void ViewportPaintable::verifie_contextes()
+{
+    if (!Core::Environment::has("LADYBIRD_VERIFY_DISPLAY_LIST_CACHE"sv)) [[likely]]
+        return;
+    auto const formes = m_arbres_visuels_differents;
+    assign_accumulated_visual_contexts();
+    VERIFY(formes == m_arbres_visuels_differents);
 }
 
 bool ViewportPaintable::update_accumulated_visual_context_values(Paintable& paintable_box)
@@ -697,6 +704,9 @@ void Document::set_needs_to_record_display_list()
          "                auto paintable_box = weak_paintable_box.strong_ref();\n"
          "                // Remplacee par la mise en page partielle, qui vient de recomposer ses contextes.\n"
          "                if (!paintable_box && !boites_refaites.is_empty())\n                    continue;\n"),
+        ("    // Scroll nodes are (re)created by the visual context tree build above, so scroll offsets and\n",
+         "    if (auto vue = this->unsafe_paintable(); vue && !boites_refaites.is_empty())\n        vue->verifie_contextes(); // " + MARQUE + "\n\n"
+         "    // Scroll nodes are (re)created by the visual context tree build above, so scroll offsets and\n"),
         # Les boites collantes se cherchaient dans tout l'arbre de mise en page, a
         # chaque reconstruction : l'arbre peint le sait sans lire aucun style.
         ("static void rebuild_sticky_insets(Layout::Node const& root)\n{\n    root.for_each_in_inclusive_subtree([&](auto& layout_node) {\n"
