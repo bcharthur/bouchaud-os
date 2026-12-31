@@ -360,6 +360,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     platform::pc::installation::lance_le_montage_differe();
     // Voir la note d'amorcage equivalente dans `stage2.rs` : l'entree ne doit
     // pas dependre de la cadence du rendu.
+    drivers::xhci_active::service::demarre();
     drivers::xhci_active::demarre_le_fil_hid();
 
     // LE PONT EP0 SUR SON PROPRE FIL.

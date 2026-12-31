@@ -299,8 +299,14 @@ def regle_deux_genres_distincts(stage2, wm, fautes):
             "drapeau commun ; elle serait initialisee parce que le CLAVIER "
             "est en PS/2."
         )
-    if re.search(r"^\s*mouse::init\(\);", boucle, re.M) is None:
-        fautes.append("window_manager.rs : mouse::init() a disparu de la boucle.")
+    # La decision vient apres l'inventaire USB : bureau et inventaire passent par la meme porte.
+    if "stage2::demarre_la_souris_ps2()" not in boucle:
+        fautes.append("window_manager.rs : la souris PS/2 n'est plus demarree par la boucle.")
+    porte = corps(stage2, "pub fn demarre_la_souris_ps2(")
+    if porte is None or re.search(r"if legacy_ps2_souris\(\) && .*mouse::init\(\);", porte) is None:
+        fautes.append("stage2.rs : la souris PS/2 ne s'initialise plus sur sa seule decision.")
+    if "service::apres_l_inventaire(decide_des_entrees)" not in stage2:
+        fautes.append("stage2.rs : la decision d'entree n'attend plus l'inventaire de /bin/usbd ; chaque clavier USB paraitrait absent.")
 
 
 def regle_decision_journalisee(stage2, wm, fautes):

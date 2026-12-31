@@ -15,6 +15,9 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 DECODAGE = RACINE / "src/drivers/usb/hid/decodage.rs"
 XHCI = RACINE / "src/drivers/usb/xhci_active.rs"
+# Le decodage et la traversee vivent hors du noyau.
+RAPPORTS = RACINE / "userland/services/usbd/src/rapports.rs"
+ENUMERATION = RACINE / "userland/services/usbd/src/enumeration.rs"
 TEST = RACINE / "tools/platform/test_hid.rs"
 WM = RACINE / "src/gui/window_manager.rs"
 
@@ -237,12 +240,12 @@ def regle_souris(decodage, fautes):
         )
 
 
-def regle_xhci_delegue(xhci, fautes):
+def regle_xhci_delegue(xhci, rapports, fautes):
     """Le pilote ne refait pas le decodage."""
     for nom in ("fn process_keyboard_report(", "fn process_mouse_report("):
-        bloc = corps(xhci, nom)
+        bloc = corps(rapports, nom)
         if bloc is None:
-            fautes.append("xhci_active.rs : %s introuvable." % nom)
+            fautes.append("usbd/rapports.rs : %s introuvable." % nom)
             continue
         # L'appel NOMME, et pas la simple mention du module : `hid::Evenement`
         # suffisait a satisfaire la regle pendant que le decodage etait
@@ -254,7 +257,7 @@ def regle_xhci_delegue(xhci, fautes):
         )
         if attendu not in bloc:
             fautes.append(
-                "xhci_active.rs : %s n'appelle plus %s ; le decodage a ete "
+                "usbd/rapports.rs : %s n'appelle plus %s ; le decodage a ete "
                 "repris sur place, et il redevient intestable."
                 % (nom, attendu)
             )
@@ -264,8 +267,11 @@ def regle_xhci_delegue(xhci, fautes):
             "Deux tables divergent, et l'une des deux n'est relue par personne."
         )
 
+    for nom in ("hid::evenements_clavier(", "hid::decode_souris("):
+        if nom in xhci:
+            fautes.append("xhci_active.rs : %s y est revenu ; un rapport hostile se decode hors du noyau." % nom)
 
-def regle_concentrateur_dit(xhci, fautes):
+def regle_concentrateur_dit(xhci, enumeration, fautes):
     """Un concentrateur non traverse se DIT.
 
     Un clavier branche derriere ne repond pas. Sans ce message, le journal ne
@@ -276,9 +282,9 @@ def regle_concentrateur_dit(xhci, fautes):
             "xhci_active.rs : un concentrateur n'est plus reconnu ; les "
             "peripheriques qui sont derriere disparaissent en silence."
         )
-    if "BOUCHAUD_USB_CONCENTRATEUR" not in xhci:
+    if "BOUCHAUD_USB_CONCENTRATEUR_ECHEC" not in enumeration:
         fautes.append(
-            "xhci_active.rs : le journal ne signale plus un concentrateur non "
+            "usbd/enumeration.rs : le journal ne signale plus un concentrateur non "
             "traverse."
         )
     if "BOUCHAUD_HID_ABSENT_DERRIERE_CONCENTRATEUR" not in xhci:
@@ -361,8 +367,8 @@ def main():
     regle_difference_de_rapports(decodage, fautes)
     regle_identifiant_de_rapport(decodage, fautes)
     regle_souris(decodage, fautes)
-    regle_xhci_delegue(xhci, fautes)
-    regle_concentrateur_dit(xhci, fautes)
+    regle_xhci_delegue(xhci, sans_commentaires(RAPPORTS.read_text(encoding="utf-8")), fautes)
+    regle_concentrateur_dit(xhci, sans_commentaires(ENUMERATION.read_text(encoding="utf-8")), fautes)
     regle_reveil_pendant_la_scrutation(wm, fautes)
     regle_preuves(test, fautes)
 

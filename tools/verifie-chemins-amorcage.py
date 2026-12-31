@@ -69,7 +69,11 @@ def verifie(main: str, stage2: str) -> list:
         return [f"{MAIN} : bifurcation vers stage2 introuvable"]
     apres = km.split(BIFURCATION, 1)[1]
     attendus = {a for a in appels(apres, "") if not IGNORES.match(a)}
-    presents = appels(corps(stage2, "pub fn run("), "platform::pc::")
+    run = corps(stage2, "pub fn run(")
+    # Les entrees PS/2 se decident apres l'inventaire USB, dans une fonction que run() confie.
+    if "apres_l_inventaire(decide_des_entrees)" in run:
+        run += corps(stage2, "fn decide_des_entrees(")
+    presents = appels(run, "platform::pc::")
     for a in sorted(attendus - presents):
         if a not in EXCEPTIONS:
             fautes.append(f"{a} : initialise par main.rs, absent de stage2::run (ajouter, ou justifier dans EXCEPTIONS)")

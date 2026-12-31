@@ -301,6 +301,9 @@ pub struct InterfaceStockage {
     /// Adresse du point de terminaison BULK OUT.
     pub sortie: u8,
     pub sortie_mps: u16,
+    /// Rafales des appareils USB 3 (descripteur compagnon), zero sinon.
+    pub entree_rafale: u8,
+    pub sortie_rafale: u8,
 }
 
 /// Cherche l'interface BOT/SCSI et SES DEUX points de terminaison bulk.
@@ -330,6 +333,8 @@ pub fn trouve_interface_stockage(bytes: &[u8]) -> Option<InterfaceStockage> {
     }
     let mut trouvee = InterfaceStockage { configuration: bytes[5], ..Default::default() };
     let mut dans_la_bonne_interface = false;
+    let complete = |i: &InterfaceStockage| i.entree != 0 && i.sortie != 0;
+    let mut dernier = 0u8;
     let mut offset = 0usize;
 
     while offset + 2 <= bytes.len() {
@@ -341,6 +346,7 @@ pub fn trouve_interface_stockage(bytes: &[u8]) -> Option<InterfaceStockage> {
         match genre {
             // Descripteur d'interface.
             4 if len >= 9 => {
+                if complete(&trouvee) { break; }
                 let alternatif = bytes[offset + 3];
                 let classe = bytes[offset + 5];
                 let sous_classe = bytes[offset + 6];
@@ -350,11 +356,9 @@ pub fn trouve_interface_stockage(bytes: &[u8]) -> Option<InterfaceStockage> {
                     && sous_classe == SOUS_CLASSE_SCSI
                     && protocole == PROTOCOLE_BOT;
                 if dans_la_bonne_interface {
-                    trouvee.interface = bytes[offset + 2];
-                    // Une seconde interface de stockage recommence a zero : ce
-                    // qui a ete trouve sous la precedente ne lui appartient pas.
-                    trouvee.entree = 0;
-                    trouvee.sortie = 0;
+                    // Une interface sans ses deux points ne leguera rien a la suivante.
+                    trouvee = InterfaceStockage { configuration: bytes[5], interface: bytes[offset + 2], ..Default::default() };
+                    dernier = 0;
                 }
             }
             // Descripteur de point de terminaison.
@@ -375,15 +379,18 @@ pub fn trouve_interface_stockage(bytes: &[u8]) -> Option<InterfaceStockage> {
                     trouvee.sortie = adresse;
                     trouvee.sortie_mps = mps;
                 }
-                if trouvee.entree != 0 && trouvee.sortie != 0 {
-                    return Some(trouvee);
-                }
+                dernier = adresse;
+            }
+            // Compagnon USB 3 du point qui precede.
+            0x30 if len >= 6 && dernier != 0 && dans_la_bonne_interface => {
+                if dernier == trouvee.entree { trouvee.entree_rafale = bytes[offset + 2]; }
+                if dernier == trouvee.sortie { trouvee.sortie_rafale = bytes[offset + 2]; }
             }
             _ => {}
         }
         offset += len;
     }
-    None
+    complete(&trouvee).then_some(trouvee)
 }
 
 /// Le numero de point de terminaison (DCI xHCI) d'une adresse USB.

@@ -24,7 +24,8 @@ Tout ce tableau tourne **dans le noyau**, sauf mention contraire.
 | Trames Wi‑Fi, balises, poignée WPA2 | toute personne à portée radio | `userland/services/wifid`, hors du noyau ; la carte reste à `src/drivers/network/iwx` | `tools/fuzz/test_radio_fuzz.rs`, `tools/wifi/hote/tests`, `tools/wifi/banc_wifid.py` |
 | Bluetooth : HCI, L2CAP, SMP, ATT, AVDTP | un appareil à portée que l'on choisit | `userland/services/bluetoothd`, hors du noyau | les mêmes, `tools/bt`, `tools/ci/banc_bluetooth.py` |
 | Ethernet, IP, TCP, DHCP, DNS | le réseau local, un serveur | `src/net` | `tools/net` |
-| Descripteurs USB, HID, disques GPT et FAT32 | qui branche un appareil | `src/drivers/usb`, `src/fs/{gpt,fat32,cle_usb}.rs` | `tools/fuzz/test_decodeurs_fuzz.rs` |
+| Descripteurs USB, concentrateurs, rapports de clavier et de souris | qui branche un appareil | `userland/services/usbd`, hors du noyau ; ce que le noyau accepte de lui : `src/drivers/usb/service.rs` | `tools/usb/test_usbd.rs`, `tools/ci/banc_usbd.py` |
+| Disques USB : commandes, GPT, FAT32 | qui branche une clé | `src/drivers/usb/stockage`, `src/fs/{gpt,fat32,cle_usb}.rs` | `tools/fuzz/test_decodeurs_fuzz.rs` |
 | Images PNG | un paquet installé, un fichier ouvert ; toujours dans un programme, jamais dans le noyau | `userland/libs/image/png.rs` | `tools/fuzz/test_radio_fuzz.rs` |
 | Archives compressées | un paquet installé | `src/net/encoding/inflate.rs` | `tools/fuzz/test_radio_fuzz.rs` |
 | Programmes ACPI du fabricant | le micrologiciel | `system/aml-core` (sans `unsafe`) | ses tests, 361 tables de vrais portables |

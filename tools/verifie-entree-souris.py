@@ -43,6 +43,8 @@ RACINE = Path(__file__).resolve().parents[1]
 ETAT = RACINE / "src/drivers/input/mouse/etat.rs"
 PAQUET = RACINE / "src/drivers/input/mouse/paquet.rs"
 XHCI = RACINE / "src/drivers/usb/xhci_active.rs"
+# Le descripteur de rapport se lit et se classe hors du noyau.
+ENUMERATION = RACINE / "userland/services/usbd/src/enumeration.rs"
 BUREAU = RACINE / "src/gui/window_manager.rs"
 DETECTEUR = RACINE / "src/gui/windowing/hit_test.rs"
 PS2 = RACINE / "src/drivers/input/mouse/ps2.rs"
@@ -119,22 +121,16 @@ def main():
             "xhci_active.rs : `retire_slot` ne rend plus la source de boutons "
             "du peripherique debranche."
         )
-    if "BOUCHAUD_HID_HEURISTIC_MOUSE" in xhci:
-        # Le repli existe encore : il doit s'effacer devant le descripteur.
-        avant = xhci.split("BOUCHAUD_HID_HEURISTIC_MOUSE", 1)[0]
-        condition = avant.rsplit("let mut kind = descriptor.kind;", 1)[-1]
-        if "!descriptor.classe_par_rapport" not in condition:
-            fautes.append(
-                "xhci_active.rs : le repli aveugle promeut de nouveau en "
-                "souris une interface dont le descripteur de rapport a DEJA "
-                "dit qu'elle n'en etait pas. C'est ainsi que l'interface "
-                "vendeur d'un recepteur sans fil injectait des boutons et des "
-                "deplacements tires de ses notifications."
-            )
-    if "classe_par_rapport = true" not in xhci:
+    usbd = sans_commentaires(ENUMERATION.read_text(encoding="utf-8"))
+    # Le repli aveugle s'efface devant un descripteur lu : le retour vient AVANT lui.
+    lu, aveugle = usbd.find("return (p.genre != 0).then_some(p);"), usbd.find("if p.genre == 0 && p.paquet >= 3")
+    if lu < 0 or (aveugle >= 0 and aveugle < lu):
         fautes.append(
-            "xhci_active.rs : le verdict du descripteur de rapport n'est plus "
-            "retenu ; le repli aveugle reprend la main sur tout."
+            "usbd/enumeration.rs : le repli aveugle promeut de nouveau en "
+            "souris une interface dont le descripteur de rapport a DEJA dit "
+            "qu'elle n'en etait pas. C'est ainsi que l'interface vendeur d'un "
+            "recepteur sans fil injectait des boutons et des deplacements "
+            "tires de ses notifications."
         )
 
     bureau = sans_commentaires(BUREAU.read_text(encoding="utf-8"))
@@ -211,9 +207,9 @@ def main():
                 "qu'il arrive."
             )
 
-    if "BOUCHAUD_HID_REPORT_OCTETS" not in xhci:
+    if "BOUCHAUD_HID_REPORT_OCTETS" not in usbd:
         fautes.append(
-            "xhci_active.rs : les octets du descripteur de rapport ne sont "
+            "usbd/enumeration.rs : les octets du descripteur de rapport ne sont "
             "plus journalises. Sans eux, un mauvais classement ne peut pas "
             "etre distingue d'un peripherique qui ment."
         )

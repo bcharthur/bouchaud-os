@@ -22,6 +22,9 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 DECODAGE = RACINE / "src/drivers/usb/concentrateur/decodage.rs"
 XHCI = RACINE / "src/drivers/usb/xhci_active.rs"
+# La traversee vit hors du noyau : `/bin/usbd` lit, le noyau declare et adresse.
+USBD = RACINE / "userland/services/usbd/src/enumeration.rs"
+SERVICE = RACINE / "src/drivers/usb/service.rs"
 TEST = RACINE / "tools/platform/test_concentrateur.rs"
 CAMPAGNE = RACINE / "tools/ci/run_usb_arbre.sh"
 WORKFLOW = RACINE / ".github/workflows/integration.yml"
@@ -101,7 +104,7 @@ def corps(source, signature):
     return None
 
 
-def regle_arithmetique_a_part(decodage, xhci, fautes):
+def regle_arithmetique_a_part(decodage, xhci, usbd, fautes):
     """Le calcul des champs ne touche aucun registre.
 
     C'est ce qui permet de l'eprouver sur l'hote, champ par champ. Un seul
@@ -118,7 +121,7 @@ def regle_arithmetique_a_part(decodage, xhci, fautes):
     # Et le pilote ne doit pas recomposer les champs sur place : deux copies
     # divergent, et l'une des deux n'est relue par personne.
     for fonction in ("fn route_enfant", "fn slot_dw0", "fn slot_dw1", "fn slot_dw2"):
-        if fonction in xhci:
+        if fonction in xhci or fonction in usbd:
             fautes.append(
                 "xhci_active.rs : « %s » y a ete recopie ; deux versions du "
                 "meme calcul divergeront." % fonction
@@ -210,7 +213,7 @@ def regle_bit_hub(decodage, xhci, fautes):
         )
 
 
-def regle_transactionneur(decodage, xhci, fautes):
+def regle_transactionneur(decodage, usbd, fautes):
     """Un peripherique lent derriere un concentrateur rapide.
 
     C'est le cas COURANT : la quasi-totalite des claviers filaires sont basse
@@ -232,13 +235,13 @@ def regle_transactionneur(decodage, xhci, fautes):
                 "regarde plus la vitesse du peripherique ; un clavier basse "
                 "vitesse serait adresse sans traducteur, et resterait muet."
             )
-    traversee = corps(xhci, "fn traverse_concentrateur(")
+    traversee = corps(usbd, "fn traverse_concentrateur(")
     if traversee is None:
-        fautes.append("xhci_active.rs : traverse_concentrateur a disparu.")
+        fautes.append("usbd/enumeration.rs : traverse_concentrateur a disparu.")
         return
     if "requiert_transactionneur(" not in traversee:
         fautes.append(
-            "xhci_active.rs : la traversee ne pose plus de transactionneur ; "
+            "usbd/enumeration.rs : la traversee ne pose plus de transactionneur ; "
             "un clavier basse vitesse derriere un concentrateur haute vitesse "
             "-- le cas courant -- serait adresse et resterait muet."
         )
@@ -246,7 +249,7 @@ def regle_transactionneur(decodage, xhci, fautes):
     # transactionneur nul.
     if "chemin.tt_slot != 0" not in traversee:
         fautes.append(
-            "xhci_active.rs : le transactionneur ne s'herite plus d'un etage a "
+            "usbd/enumeration.rs : le transactionneur ne s'herite plus d'un etage a "
             "l'autre ; un concentrateur pleine vitesse derriere un "
             "concentrateur haute vitesse perdrait le sien, et tout ce qui est "
             "derriere deviendrait muet."
@@ -272,56 +275,56 @@ def regle_port_racine(xhci, fautes):
         )
 
 
-def regle_traversee_bornee(xhci, fautes):
+def regle_traversee_bornee(usbd, fautes):
     """La traversee ne doit ni deborder la pile, ni bloquer le demarrage."""
     # A PLAT, et non en recursion : cinq etages de tampons de descripteurs sur
     # une pile de noyau, c'est un debordement qu'on ne diagnostique pas.
-    traversee = corps(xhci, "fn traverse_concentrateur(")
+    traversee = corps(usbd, "fn traverse_concentrateur(")
     if traversee is None:
         return
-    if "file.pousse(" not in traversee:
+    if "file.push_back(" not in traversee:
         fautes.append(
-            "xhci_active.rs : la traversee n'empile plus les peripheriques "
+            "usbd/enumeration.rs : la traversee n'empile plus les peripheriques "
             "trouves dans une file ; si elle s'appelle elle-meme, cinq etages "
             "de tampons de descripteurs deborderaient la pile du noyau -- une "
             "machine qui redemarre sans rien dire."
         )
     if "enumerate_device(" in traversee:
         fautes.append(
-            "xhci_active.rs : la traversee enumere de nouveau EN PLACE ; la "
+            "usbd/enumeration.rs : la traversee enumere de nouveau EN PLACE ; la "
             "recursion revient, et avec elle le debordement de pile."
         )
-    file = corps(xhci, "fn pousse(")
-    if file is None or "CHEMINS_EN_ATTENTE" not in (file or ""):
+    port = corps(usbd, "pub fn port(")
+    if port is None or "vus > APPAREILS_MAX" not in port:
         fautes.append(
-            "xhci_active.rs : la file des peripheriques a enumerer n'est plus "
+            "usbd/enumeration.rs : la file des peripheriques a enumerer n'est plus "
             "bornee."
         )
-    elif "debordements" not in file:
+    elif "BOUCHAUD_USB_ARBRE_TRONQUE" not in port:
         fautes.append(
-            "xhci_active.rs : un debordement de la file n'est plus compte ; "
+            "usbd/enumeration.rs : un debordement de la file ne se dit plus ; "
             "des peripheriques disparaitraient en silence."
         )
     # L'ATTENTE : un port qui ne sort jamais de reinitialisation -- un cable a
     # moitie enfonce -- ne doit pas suspendre le demarrage.
-    reinit = corps(xhci, "fn reinitialise_port_concentrateur(")
+    reinit = corps(usbd, "fn reinitialise_port_concentrateur(")
     if reinit is None:
-        fautes.append("xhci_active.rs : reinitialise_port_concentrateur a disparu.")
+        fautes.append("usbd/enumeration.rs : reinitialise_port_concentrateur a disparu.")
     else:
         if "REINITIALISATION_MAX_MS" not in reinit:
             fautes.append(
-                "xhci_active.rs : l'attente de reinitialisation d'un port n'est "
+                "usbd/enumeration.rs : l'attente de reinitialisation d'un port n'est "
                 "plus bornee ; un cable a moitie enfonce suspendrait le "
                 "demarrage de la machine."
             )
-        if "restant" not in reinit:
+        if "for _ in 0..REINITIALISATION_MAX_MS" not in reinit:
             fautes.append(
-                "xhci_active.rs : la boucle de reinitialisation n'a plus de "
-                "compteur decroissant."
+                "usbd/enumeration.rs : la boucle de reinitialisation n'est plus "
+                "comptee."
             )
 
 
-def regle_echec_dit(xhci, fautes):
+def regle_echec_dit(xhci, usbd, fautes):
     """Un concentrateur qu'on n'a pas pu traverser SE DIT.
 
     Un clavier derriere lui est simplement absent : rien ne distingue « le
@@ -334,7 +337,7 @@ def regle_echec_dit(xhci, fautes):
         ("BOUCHAUD_USB_ARBRE_TRONQUE", "une file pleine"),
         ("BOUCHAUD_HID_ABSENT_DERRIERE_CONCENTRATEUR", "un clavier introuvable"),
     ):
-        if marqueur not in xhci:
+        if marqueur not in xhci and marqueur not in usbd:
             fautes.append(
                 "xhci_active.rs : « %s » a disparu ; %s ne laisse plus de "
                 "trace, et sur une machine sans console il n'y a rien d'autre."
@@ -354,45 +357,59 @@ def regle_echec_dit(xhci, fautes):
         )
 
 
-def regle_configure_avant_de_traverser(xhci, fautes):
+def regle_demandes_jugees(service, fautes):
+    """Le noyau n'execute que ce qu'il a juge : `usbd` lit des appareils hostiles."""
+    for attendu, sens in (
+        ('return Err("port-non-confie")', "une demande hors du port en cours d'enumeration"),
+        ('return Err("sans-concentrateur")', "une adresse sans concentrateur declare au-dessus"),
+        ('return Err("deja-la")', "deux slots pour un meme appareil"),
+        ('return Err("requete")', "une requete dont la longueur ou le sens ment"),
+        ('return Err("en-service")', "un ordre a un appareil deja en service"),
+        ("Point::liste(m)", "des points de terminaison incoherents"),
+    ):
+        if attendu not in service:
+            fautes.append("service.rs : le noyau ne refuse plus %s." % sens)
+
+
+def regle_configure_avant_de_traverser(usbd, fautes):
     """Un concentrateur non configure se comporte comme un concentrateur vide.
 
     Il refuse les requetes de ses ports. Rien ne distingue les deux cas.
     """
-    if corps(xhci, "fn valeur_de_configuration(") is None:
+    if corps(usbd, "fn valeur_de_configuration(") is None:
         fautes.append(
-            "xhci_active.rs : la valeur de configuration n'est plus lue ; un "
+            "usbd/enumeration.rs : la valeur de configuration n'est plus lue ; un "
             "concentrateur non configure refuse les requetes de ses ports et "
             "parait vide."
         )
-    enumeration = corps(xhci, "fn enumerate_device(")
+    enumeration = corps(usbd, "fn enumerate_device(")
     if enumeration is None:
-        fautes.append("xhci_active.rs : enumerate_device a disparu.")
+        fautes.append("usbd/enumeration.rs : enumerate_device a disparu.")
         return
     # La regle doit porter sur la BRANCHE du concentrateur : `enumerate_device`
     # configure aussi les peripheriques ordinaires, et une regle qui regarde
     # toute la fonction resterait verte alors que le concentrateur, lui, ne
     # serait plus configure.
-    branche = corps(enumeration, "if classe_peripherique == CLASSE_CONCENTRATEUR")
+    branche = corps(enumeration, "if classe == concentrateur::CLASSE_CONCENTRATEUR")
     if branche is None:
         fautes.append(
-            "xhci_active.rs : la branche qui traite un concentrateur a "
+            "usbd/enumeration.rs : la branche qui traite un concentrateur a "
             "disparu d'enumerate_device."
         )
         return
     if "set_configuration(" not in branche:
         fautes.append(
-            "xhci_active.rs : le concentrateur n'est plus configure avant "
+            "usbd/enumeration.rs : le concentrateur n'est plus configure avant "
             "d'etre traverse ; il parait vide, et le journal ne distingue pas "
             "ce cas d'un concentrateur sans rien de branche."
         )
 
 
-def regle_changements_effaces(xhci, fautes):
+def regle_changements_effaces(usbd, fautes):
     """Un changement laisse pose est re-signale sans fin."""
-    if corps(xhci, "fn efface_changements(") is None:
+    if corps(usbd, "fn efface_changements(") is None:
         fautes.append(
-            "xhci_active.rs : les bits de changement d'un port ne sont plus "
+            "usbd/enumeration.rs : les bits de changement d'un port ne sont plus "
             "effaces ; le concentrateur les repete, et la traversee rebranche "
             "indefiniment le meme peripherique."
         )
@@ -472,7 +489,7 @@ def regle_campagne_reelle(fautes):
 
 def main():
     fautes = []
-    for chemin in (DECODAGE, XHCI, TEST):
+    for chemin in (DECODAGE, XHCI, USBD, SERVICE, TEST):
         if not chemin.exists():
             fautes.append("fichier absent : %s" % chemin.relative_to(RACINE).as_posix())
     if fautes:
@@ -483,17 +500,20 @@ def main():
 
     decodage = sans_commentaires(DECODAGE.read_text(encoding="utf-8"))
     xhci = sans_commentaires(XHCI.read_text(encoding="utf-8"))
+    usbd = sans_commentaires(USBD.read_text(encoding="utf-8"))
+    service = sans_commentaires(SERVICE.read_text(encoding="utf-8"))
     test = TEST.read_text(encoding="utf-8")
 
-    regle_arithmetique_a_part(decodage, xhci, fautes)
+    regle_arithmetique_a_part(decodage, xhci, usbd, fautes)
     regle_chaine_de_route(decodage, fautes)
     regle_bit_hub(decodage, xhci, fautes)
-    regle_transactionneur(decodage, xhci, fautes)
+    regle_transactionneur(decodage, usbd, fautes)
     regle_port_racine(xhci, fautes)
-    regle_traversee_bornee(xhci, fautes)
-    regle_echec_dit(xhci, fautes)
-    regle_configure_avant_de_traverser(xhci, fautes)
-    regle_changements_effaces(xhci, fautes)
+    regle_traversee_bornee(usbd, fautes)
+    regle_echec_dit(xhci, usbd, fautes)
+    regle_demandes_jugees(service, fautes)
+    regle_configure_avant_de_traverser(usbd, fautes)
+    regle_changements_effaces(usbd, fautes)
     regle_preuves(test, fautes)
     regle_campagne_reelle(fautes)
 

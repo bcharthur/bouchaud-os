@@ -153,7 +153,7 @@ pub fn tient() {
     // Le programme et le noyau partagent le tampon arriere : il en faut un.
     crate::drivers::gfx::partage_le_tampon(true);
     crate::gui::framebuffer::enter();
-    if crate::platform::pc::stage2::legacy_ps2_souris() { crate::drivers::mouse::init(); }
+    crate::platform::pc::stage2::demarre_la_souris_ps2();
     let _ = super::abi::realtime_ns();
     let _ = crate::fs::dossiers::prepare_session();
     crate::gui::reprise::admis();

@@ -112,7 +112,7 @@ fn main() {
 
     images_embarquees(&output);
     commandes_de_fichiers(&output);
-    for nom in ["bluetoothd", "wifid", "bureau"] { service(nom, &output); }
+    for nom in ["bluetoothd", "wifid", "usbd", "bureau"] { service(nom, &output); }
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -206,6 +206,8 @@ fn service(nom: &str, output: &std::path::Path) {
     let options: Vec<&str> = [("BO_RR_INDEX", "volume_rr"), ("BO_RR_RUST_INDEX", "volume_rr_rust")].into_iter().filter(|(v, _)| env::var_os(v).is_some()).map(|(_, c)| c).collect();
     cargo.env("BOUCHAUD_BUREAU_CFG", options.join(","));
     let mut variantes_du_noyau = String::new();
+    // Il lit les descripteurs avec les memes sources que le noyau.
+    if nom == "usbd" { println!("cargo:rerun-if-changed=src/drivers/usb"); }
     if nom == "bureau" {
         let variantes: Vec<&str> = [("REFERENCE_DESKTOP", "reference-desktop"), ("INSTALLATEUR", "installateur"), ("BANC_GPU_PERTE_SCANOUT", "banc-gpu-perte-scanout")]
             .into_iter().filter(|(v, _)| env::var_os(format!("CARGO_FEATURE_{v}")).is_some()).map(|(_, f)| f).collect();

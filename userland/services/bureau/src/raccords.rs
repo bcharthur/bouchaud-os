@@ -534,6 +534,8 @@ pub mod platform {
         pub mod stage2 {
             pub fn legacy_ps2_souris() -> bool { false }
             pub fn legacy_ps2_clavier() -> bool { false }
+            /// Le noyau s'en charge.
+            pub fn demarre_la_souris_ps2() {}
         }
     }
 }

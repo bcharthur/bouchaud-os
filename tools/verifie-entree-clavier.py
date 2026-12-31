@@ -103,13 +103,14 @@ def main():
             "il se compterait de nouveau comme une entree."
         )
     else:
-        for fonction in ("fn process_keyboard_report(", "fn process_mouse_report("):
+        # `usbd` decode ; le noyau juge le transport, clavier et souris au meme endroit.
+        for fonction in ("fn juge_le_rapport(",):
             entete = xhci[xhci.find(fonction):xhci.find(fonction) + 200]
             if "-> Verdict" not in entete:
                 fautes.append(
                     "xhci_active.rs : %s ne rend plus de verdict distinct." % fonction
                 )
-        clavier = corps(xhci, "fn process_keyboard_report(")
+        clavier = corps(xhci, "fn juge_le_rapport(")
         if clavier is not None and "Verdict::Analyse" not in clavier:
             fautes.append(
                 "xhci_active.rs : un rapport clavier VIDE ne se distingue plus "

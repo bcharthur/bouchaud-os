@@ -27,6 +27,11 @@ pub enum Genre {
 }
 
 impl Genre {
+    pub const TOUS: [Genre; 12] = [Genre::Clavier, Genre::Souris, Genre::ClavierSouris, Genre::Stockage, Genre::Concentrateur, Genre::Audio,
+        Genre::Camera, Genre::Imprimante, Genre::Radio, Genre::Reseau, Genre::Manette, Genre::Autre];
+
+    pub fn du_code(code: u8) -> Option<Genre> { Self::TOUS.into_iter().find(|g| *g as u8 == code) }
+
     /// Mot stable, lu par l'application et les bancs.
     pub const fn cle(self) -> &'static str {
         match self {

@@ -166,8 +166,9 @@ fn install_programmes() {
     static OUTILS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outils.deflate"));
     static BLUETOOTHD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bluetoothd.deflate"));
     static WIFID: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wifid.deflate"));
+    static USBD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/usbd.deflate"));
     static BUREAU: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bureau.deflate"));
-    for (nom, octets) in [("outils", OUTILS), ("bluetoothd", BLUETOOTHD), ("wifid", WIFID), ("bureau", BUREAU)] {
+    for (nom, octets) in [("outils", OUTILS), ("bluetoothd", BLUETOOTHD), ("wifid", WIFID), ("usbd", USBD), ("bureau", BUREAU)] {
         match crate::net::encoding::inflate::inflate(octets, 16 << 20) {
             Ok(o) => write_binary(mkdir_path("/bin"), nom, &o, 0o755),
             Err(_) => crate::serial_println!("BOUCHAUD_PROGRAMME_ILLISIBLE nom={}", nom),

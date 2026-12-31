@@ -802,9 +802,7 @@ pub(crate) fn boucle() {
     // fois.
     let legacy_souris = crate::platform::pc::stage2::legacy_ps2_souris();
 
-    if legacy_souris {
-        mouse::init();
-    }
+    crate::platform::pc::stage2::demarre_la_souris_ps2();
 
     #[cfg(feature = "reference-desktop")]
     {

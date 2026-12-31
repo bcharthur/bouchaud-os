@@ -20,6 +20,10 @@ use crate::kernel::memory;
 mod politique_xhci;
 #[path = "branchement.rs"]
 mod branchement;
+/// `/bin/usbd` : tout ce que les appareils disent est lu la-bas.
+#[path = "service.rs"]
+pub mod service;
+use service::{Chemin, Point};
 
 const USBCMD_RUN: u32 = 1 << 0;
 const USBCMD_HCRST: u32 = 1 << 1;
@@ -1044,38 +1048,6 @@ struct EventRing {
 }
 
 #[derive(Clone, Copy)]
-struct HidDescriptor {
-    interface: u8,
-    subclass: u8,
-    protocol: u8,
-    kind: u8, // 1 keyboard, 2 mouse, 0 unknown HID
-    /// Le descripteur de RAPPORT de cette interface a-t-il ete lu et classe ?
-    ///
-    /// Il fait autorite : il enumere les usages que l'interface publie. Quand
-    /// il a parle, le repli aveugle de `install_hid_endpoints` n'a plus rien
-    /// a deviner -- et surtout, il ne doit PAS contredire ce qu'il dit.
-    classe_par_rapport: bool,
-    report_len: u16,
-    report_id: u8,
-    endpoint_address: u8,
-    max_packet: u16,
-    interval: u8,
-}
-
-const EMPTY_HID_DESCRIPTOR: HidDescriptor = HidDescriptor {
-    interface: 0,
-    subclass: 0,
-    protocol: 0,
-    kind: 0,
-    classe_par_rapport: false,
-    report_len: 0,
-    report_id: 0,
-    endpoint_address: 0,
-    max_packet: 0,
-    interval: 0,
-};
-
-#[derive(Clone, Copy)]
 struct HidEndpoint {
     active: bool,
     slot_id: u8,
@@ -1096,7 +1068,8 @@ struct HidEndpoint {
     buffer_virt: usize,
     buffer_len: usize,
     /// L'etat du clavier entre deux rapports, tenu par le decodeur pur.
-    clavier: hid::EtatClavier,
+    /// Le dernier rapport : de quoi savoir qu'un point muet se remet a parler.
+    dernier: [u8; 8],
     /// Les voyants tels qu'on les a poses en dernier (clavier d'amorcage).
     temoins: u8,
     /// Evenements de transfert recus par CE point de terminaison.
@@ -1243,7 +1216,7 @@ const EMPTY_HID_ENDPOINT: HidEndpoint = HidEndpoint {
     buffer_phys: 0,
     buffer_virt: 0,
     buffer_len: 0,
-    clavier: hid::EtatClavier { modificateurs: 0, touches: [0; 6] },
+    dernier: [0; 8],
 };
 
 /// Un point de terminaison BULK et son anneau de transfert.
@@ -1319,6 +1292,8 @@ const STOCKAGE_VIDE: Stockage = Stockage {
 };
 
 struct Controller {
+    /// Sa place dans la liste des controleurs.
+    rang: usize,
     dev: PciDevice,
     base: usize,
     op: usize,
@@ -1376,87 +1351,6 @@ struct Runtime {
     controllers: Vec<crate::drivers::cellule_controleur::Cellule<Controller>>,
 }
 
-/// OU un peripherique est branche dans l'arbre USB.
-///
-/// # Pourquoi une structure, et non deux entiers
-///
-/// Adresser un peripherique derriere un concentrateur demande quatre choses
-/// qui vont ensemble et qu'on ne peut pas retrouver l'une sans l'autre : le
-/// port du concentrateur RACINE (jamais celui du concentrateur intermediaire),
-/// la chaine de route qui dit le chemin, la profondeur qui dit ou ecrire le
-/// prochain etage, et le transactionneur du plus proche concentrateur haute
-/// vitesse. Les passer separement, c'est se tromper d'un tot ou tard.
-#[derive(Clone, Copy)]
-struct Chemin {
-    /// Port du concentrateur racine, numerote a partir de un.
-    port_racine: u8,
-    /// Chaine de route xHCI. Zero pour un peripherique branche a la racine.
-    route: u32,
-    /// Zero a la racine, un derriere un concentrateur, et ainsi de suite.
-    profondeur: usize,
-    /// Identifiant de vitesse xHCI du peripherique lui-meme.
-    vitesse: u8,
-    /// Slot du concentrateur haute vitesse qui traduit pour ce peripherique,
-    /// ou zero s'il n'en a pas besoin.
-    tt_slot: u8,
-    /// Port de ce concentrateur ou le peripherique est branche.
-    tt_port: u8,
-}
-
-impl Chemin {
-    const fn racine(port: u8, vitesse: u8) -> Self {
-        Self { port_racine: port, route: 0, profondeur: 0, vitesse, tt_slot: 0, tt_port: 0 }
-    }
-}
-
-/// Combien de peripheriques peuvent attendre leur tour d'etre enumeres.
-const CHEMINS_EN_ATTENTE: usize = 32;
-
-/// La traversee est en LARGEUR, et non en profondeur.
-///
-/// Une descente recursive empilerait, a chaque etage, le tampon de
-/// descripteurs et la table des points de terminaison de cet etage. Cinq
-/// etages de cela sur une pile de noyau, c'est un debordement qu'on ne
-/// diagnostique pas -- la machine redemarre, sans rien dire.
-///
-/// Une file bornee retire cette facon d'echouer : la pile reste plate, et un
-/// arbre plus grand que la file se DIT au lieu de deborder.
-struct FileChemins {
-    entrees: [Chemin; CHEMINS_EN_ATTENTE],
-    tete: usize,
-    queue: usize,
-    debordements: usize,
-}
-
-impl FileChemins {
-    fn neuve() -> Self {
-        Self {
-            entrees: [Chemin::racine(0, 0); CHEMINS_EN_ATTENTE],
-            tete: 0,
-            queue: 0,
-            debordements: 0,
-        }
-    }
-
-    fn pousse(&mut self, chemin: Chemin) {
-        if self.queue >= CHEMINS_EN_ATTENTE {
-            self.debordements = self.debordements.saturating_add(1);
-            return;
-        }
-        self.entrees[self.queue] = chemin;
-        self.queue += 1;
-    }
-
-    fn tire(&mut self) -> Option<Chemin> {
-        if self.tete >= self.queue {
-            return None;
-        }
-        let chemin = self.entrees[self.tete];
-        self.tete += 1;
-        Some(chemin)
-    }
-}
-
 /// Ce qu'on garde d'un peripherique une fois enumere, pour pouvoir le DIRE.
 ///
 /// Sans cette table, la seule trace de l'arbre USB est une suite de lignes de
@@ -1484,12 +1378,6 @@ struct Fiche {
     nom: alloc::boxed::Box<str>,
 }
 
-impl Fiche {
-    fn neuve(genre: inventaire::Genre, fabricant: &str, modele: &str) -> Self {
-        Self { genre, nom: inventaire::nom_affiche(fabricant, modele, genre).into_boxed_str() }
-    }
-}
-
 const NOEUDS_MAX: usize = 32;
 
 #[derive(Clone, Copy)]
@@ -1505,6 +1393,9 @@ struct Device {
     ep0: ProducerRing,
     control_phys: u64,
     control_virt: usize,
+    chemin: Chemin,
+    /// Declare au controleur : on peut adresser derriere lui.
+    concentrateur: bool,
 }
 
 #[inline]
@@ -2134,6 +2025,8 @@ fn address_device(controller: &mut Controller, chemin: &Chemin) -> Result<Device
         ep0,
         control_phys,
         control_virt,
+        chemin: *chemin,
+        concentrateur: false,
     })
 }
 
@@ -2291,23 +2184,6 @@ fn relance_ep0(controller: &mut Controller, device: &mut Device) {
     crate::serial_println!("BOUCHAUD_USB_EP0_RELANCE slot={} ok={}", device.slot_id, ok as u8);
 }
 
-fn get_descriptor(
-    controller: &mut Controller,
-    device: &mut Device,
-    descriptor_type: u8,
-    index: u8,
-    length: usize,
-) -> Result<usize, &'static str> {
-    let setup = setup_packet(
-        0x80,
-        6,
-        ((descriptor_type as u16) << 8) | index as u16,
-        0,
-        length as u16,
-    );
-    control_transfer(controller, device, setup, length, true, BUDGET_ATTENTE_NS)
-}
-
 fn evaluate_ep0_mps(controller: &mut Controller, device: &mut Device, mps: u16) -> Result<(), &'static str> {
     if mps == device.ep0_mps {
         return Ok(());
@@ -2335,12 +2211,6 @@ fn evaluate_ep0_mps(controller: &mut Controller, device: &mut Device, mps: u16) 
         device.slot_id,
     )?;
     device.ep0_mps = mps;
-    Ok(())
-}
-
-fn set_configuration(controller: &mut Controller, device: &mut Device, value: u8) -> Result<(), &'static str> {
-    let setup = setup_packet(0x00, 9, value as u16, 0, 0);
-    let _ = control_transfer(controller, device, setup, 0, false, BUDGET_ATTENTE_NS)?;
     Ok(())
 }
 
@@ -2457,209 +2327,6 @@ fn set_idle(controller: &mut Controller, device: &mut Device, interface: u8) {
     let _ = control_transfer(controller, device, setup, 0, false, BUDGET_ATTENTE_NS);
 }
 
-fn hid_item_value(bytes: &[u8]) -> u32 {
-    let mut value = 0u32;
-    for (shift, byte) in bytes.iter().take(4).enumerate() {
-        value |= (*byte as u32) << (shift * 8);
-    }
-    value
-}
-
-fn classify_hid_report_descriptor(bytes: &[u8]) -> (u8, u8) {
-    // Report-aware classifier. In addition to the canonical top-level Mouse /
-    // Keyboard application usages, keep semantic hints seen in nested
-    // collections. Several wireless receivers put Pointer/X/Y/Button usages in
-    // a report collection whose top-level application is vendor-specific.
-    let mut offset = 0usize;
-    let mut usage_page = 0u32;
-    let mut local_usage = 0u32;
-    let mut kind = 0u8;
-    let mut report_id = 0u8;
-    let mut saw_pointer = false;
-    let mut saw_x = false;
-    let mut saw_y = false;
-    let mut saw_buttons = false;
-    let mut saw_keyboard_page = false;
-    while offset < bytes.len() {
-        let prefix = bytes[offset];
-        offset += 1;
-        if prefix == 0xfe {
-            if offset + 2 > bytes.len() { break; }
-            let size = bytes[offset] as usize;
-            offset = offset.saturating_add(2).saturating_add(size);
-            continue;
-        }
-        let size_code = (prefix & 0x03) as usize;
-        let size = if size_code == 3 { 4 } else { size_code };
-        if offset + size > bytes.len() { break; }
-        let ty = (prefix >> 2) & 0x03;
-        let tag = (prefix >> 4) & 0x0f;
-        let value = hid_item_value(&bytes[offset..offset + size]);
-        offset += size;
-        match (ty, tag) {
-            (1, 0) => {
-                usage_page = value;
-                if usage_page == 0x07 { saw_keyboard_page = true; }
-                if usage_page == 0x09 { saw_buttons = true; }
-            }
-            (1, 8) => {
-                if report_id == 0 { report_id = value as u8; }
-            }
-            (2, 0) => {
-                local_usage = value;
-                if usage_page == 0x01 {
-                    if value == 0x01 || value == 0x02 { saw_pointer = true; }
-                    if value == 0x30 { saw_x = true; }
-                    if value == 0x31 { saw_y = true; }
-                    if value == 0x06 { kind = 1; }
-                }
-            }
-            (0, 10) => { // Collection
-                if usage_page == 0x01 && local_usage == 0x02 {
-                    kind = 2; // Generic Desktop / Mouse
-                } else if usage_page == 0x01 && local_usage == 0x06 {
-                    kind = 1; // Generic Desktop / Keyboard
-                }
-                local_usage = 0;
-            }
-            (0, _) => local_usage = 0,
-            _ => {}
-        }
-    }
-    if kind == 0 && saw_keyboard_page {
-        kind = 1;
-    }
-    if kind == 0 && (saw_pointer || (saw_x && saw_y) || (saw_buttons && (saw_x || saw_y))) {
-        kind = 2;
-    }
-    (kind, report_id)
-}
-
-fn get_hid_report_descriptor(
-    controller: &mut Controller,
-    device: &mut Device,
-    interface: u8,
-    length: usize,
-) -> Result<usize, &'static str> {
-    let length = length.min(4096);
-    if length == 0 { return Err("hid-report-length-zero"); }
-    let setup = setup_packet(
-        0x81, // device-to-host, standard, interface
-        6,    // GET_DESCRIPTOR
-        (0x22u16) << 8,
-        interface as u16,
-        length as u16,
-    );
-    control_transfer(controller, device, setup, length, true, BUDGET_ATTENTE_NS)
-}
-
-fn enrich_hid_descriptor(
-    controller: &mut Controller,
-    device: &mut Device,
-    descriptor: &mut HidDescriptor,
-) {
-    // Boot interfaces have an explicit protocol and are the most reliable path.
-    descriptor.kind = match (descriptor.subclass, descriptor.protocol) {
-        (1, 1) => 1,
-        (1, 2) => 2,
-        _ => 0,
-    };
-
-    // Report-only interfaces (subclass/protocol 0) are extremely common on
-    // wireless receivers and gaming mice. Read their HID Report Descriptor and
-    // classify the application collection instead of dropping them.
-    if descriptor.kind == 0 && descriptor.report_len != 0 {
-        match get_hid_report_descriptor(
-            controller,
-            device,
-            descriptor.interface,
-            descriptor.report_len as usize,
-        ) {
-            Ok(received) if received != 0 => {
-                let bytes = unsafe {
-                    core::slice::from_raw_parts(device.control_virt as *const u8, received)
-                };
-                let (kind, report_id) = classify_hid_report_descriptor(bytes);
-                if descriptor.kind == 0 { descriptor.kind = kind; }
-                descriptor.report_id = report_id;
-                // Le descripteur a parle, y compris quand il dit « ni clavier
-                // ni souris » : c'est un verdict, pas une absence de verdict.
-                descriptor.classe_par_rapport = true;
-                crate::serial_println!(
-                    "BOUCHAUD_HID_REPORT_DESC slot={} if={} subclass={} protocol={} kind={} report_id={} bytes={}",
-                    device.slot_id, descriptor.interface, descriptor.subclass,
-                    descriptor.protocol, descriptor.kind, descriptor.report_id, received,
-                );
-                // LES OCTETS, ET PAS SEULEMENT LE VERDICT.
-                //
-                // Le 18 septembre, ce meme descripteur -- cinquante octets,
-                // `report_id=1` -- a ete classe « ni clavier ni souris », et la
-                // souris de la machine a disparu. Sans les octets, il n'y a
-                // aucun moyen de savoir si c'est le peripherique qui ment ou le
-                // classeur qui se trompe. Quarante-huit octets suffisent a
-                // couvrir l'en-tete d'un descripteur de souris, et le journal
-                // ne les ecrit qu'une fois par interface.
-                let vus = received.min(48);
-                let mut ligne = [0u8; 48 * 3];
-                let mut ecrits = 0usize;
-                for octet in bytes.iter().take(vus) {
-                    const CHIFFRES: &[u8; 16] = b"0123456789abcdef";
-                    ligne[ecrits] = CHIFFRES[(octet >> 4) as usize];
-                    ligne[ecrits + 1] = CHIFFRES[(octet & 0x0f) as usize];
-                    ligne[ecrits + 2] = b' ';
-                    ecrits += 3;
-                }
-                crate::serial_println!(
-                    "BOUCHAUD_HID_REPORT_OCTETS slot={} if={} vus={} {}",
-                    device.slot_id,
-                    descriptor.interface,
-                    vus,
-                    core::str::from_utf8(&ligne[..ecrits]).unwrap_or("?"),
-                );
-            }
-            _ => {
-                crate::serial_println!(
-                    "BOUCHAUD_HID_REPORT_DESC_FAIL slot={} if={} len={}",
-                    device.slot_id, descriptor.interface, descriptor.report_len,
-                );
-            }
-        }
-    }
-}
-
-/// Interface Bluetooth HCI (classe E0, sous-classe 01, protocole 01), alternat 0 :
-/// point interruption IN (evenements, kind 9) et bulk IN (ACL, kind 10). Le bulk OUT
-/// (ACL sortant) est retenu a part par `bt_note_bulk_out`.
-fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
-    let (mut offset, mut dans, mut n, mut iface) = (0usize, false, 0usize, 0u8);
-    while offset + 2 <= bytes.len() {
-        let len = bytes[offset] as usize;
-        if len < 2 || offset + len > bytes.len() { break; }
-        match bytes[offset + 1] {
-            4 if len >= 9 => {
-                iface = bytes[offset + 2];
-                dans = bytes[offset + 3] == 0 && bytes[offset + 5] == 0xE0 && bytes[offset + 6] == 1 && bytes[offset + 7] == 1;
-            }
-            5 if dans && len >= 7 => {
-                let (adr, attr) = (bytes[offset + 2], bytes[offset + 3] & 3);
-                let mps = u16::from_le_bytes([bytes[offset + 4], bytes[offset + 5]]) & 0x07ff;
-                let kind = match (adr & 0x80 != 0, attr) { (true, 3) => 9, (true, 2) => 10, (false, 2) => 11, _ => 0 };
-                if kind != 0 && n < sortie.len() {
-                    sortie[n] = HidDescriptor {
-                        interface: iface, subclass: 1, protocol: 0, kind, classe_par_rapport: true,
-                        report_len: 0, report_id: 0, endpoint_address: adr, max_packet: mps, interval: bytes[offset + 6],
-                    };
-                    n += 1;
-                }
-            }
-            _ => {}
-        }
-        offset += len;
-    }
-    if n > 0 { BT_ENUM.fetch_add(1, Ordering::Relaxed); }
-    n
-}
-
 /// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
 pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
 
@@ -2724,85 +2391,6 @@ pub fn bt_envoie_acl(octets: &[u8]) -> bool {
     false
 }
 
-fn parse_hid_descriptors(bytes: &[u8], output: &mut [HidDescriptor]) -> (u8, usize) {
-    if bytes.len() < 9 || bytes[1] != 2 {
-        return (0, 0);
-    }
-    let configuration_value = bytes[5];
-    let mut current_interface = 0u8;
-    let mut current_subclass = 0u8;
-    let mut current_protocol = 0u8;
-    let mut current_hid = false;
-    let mut current_report_len = 0u16;
-    let mut count = 0usize;
-    let mut offset = 0usize;
-
-    while offset + 2 <= bytes.len() {
-        let len = bytes[offset] as usize;
-        let ty = bytes[offset + 1];
-        if len < 2 || offset + len > bytes.len() {
-            break;
-        }
-        match ty {
-            4 if len >= 9 => {
-                current_interface = bytes[offset + 2];
-                let alternate = bytes[offset + 3];
-                let class = bytes[offset + 5];
-                current_subclass = bytes[offset + 6];
-                current_protocol = bytes[offset + 7];
-                current_hid = alternate == 0 && class == 3;
-                current_report_len = 0;
-                if current_hid {
-                    crate::serial_println!(
-                        "BOUCHAUD_HID_INTERFACE if={} subclass={} protocol={}",
-                        current_interface, current_subclass, current_protocol,
-                    );
-                }
-            }
-            0x21 if current_hid && len >= 9 => {
-                // HID descriptor: first subordinate descriptor is normally the
-                // Report Descriptor (0x22), with its length in bytes 7..8.
-                let count_desc = bytes[offset + 5] as usize;
-                let mut pos = offset + 6;
-                for _ in 0..count_desc {
-                    if pos + 3 > offset + len { break; }
-                    if bytes[pos] == 0x22 {
-                        current_report_len = u16::from_le_bytes([bytes[pos + 1], bytes[pos + 2]]);
-                        break;
-                    }
-                    pos += 3;
-                }
-            }
-            5 if len >= 7 && current_hid && count < output.len() => {
-                let address = bytes[offset + 2];
-                let attributes = bytes[offset + 3] & 0x03;
-                if address & 0x80 != 0 && attributes == 3 {
-                    let kind = hid::genre_interface(current_subclass, current_protocol);
-                    output[count] = HidDescriptor {
-                        interface: current_interface,
-                        subclass: current_subclass,
-                        protocol: current_protocol,
-                        kind,
-                        classe_par_rapport: false,
-                        report_len: current_report_len,
-                        report_id: 0,
-                        endpoint_address: address,
-                        max_packet: u16::from_le_bytes([
-                            bytes[offset + 4],
-                            bytes[offset + 5],
-                        ]) & 0x07ff,
-                        interval: bytes[offset + 6],
-                    };
-                    count += 1;
-                }
-            }
-            _ => {}
-        }
-        offset += len;
-    }
-    (configuration_value, count)
-}
-
 /// Periode du pont EP0 quand le peripherique n'annonce rien d'exploitable.
 ///
 /// Huit millisecondes : la cadence d'une souris USB pleine vitesse ordinaire
@@ -2850,18 +2438,10 @@ fn xhci_interval(speed: u8, usb_interval: u8) -> u8 {
 fn configure_hids(
     controller: &mut Controller,
     device: &mut Device,
-    descriptors: &mut [HidDescriptor],
+    points: &[Point],
 ) -> Result<usize, &'static str> {
-    if descriptors.is_empty() {
-        return Ok(0);
-    }
-    for descriptor in descriptors.iter_mut() {
-        if descriptor.kind < 9 {
-            enrich_hid_descriptor(controller, device, descriptor);
-        }
-    }
     let available = MAX_HID_ENDPOINTS_PER_CONTROLLER.saturating_sub(controller.hid_count);
-    let wanted = descriptors.len().min(available);
+    let wanted = points.len().min(available);
     if wanted == 0 {
         return Err("hid-endpoint-table-full");
     }
@@ -2883,53 +2463,15 @@ fn configure_hids(
     let mut installed = 0usize;
 
 
-    for descriptor in descriptors.iter().take(wanted) {
-        let mut kind = descriptor.kind;
-        // BOUCHAUD_HID_REPLI_SOURIS_V2
-        //
-        // CE QUE CE REPLI FAISAIT DE TROP
-        // -------------------------------
-        // Il promouvait en souris TOUTE interface HID d'entree non classee,
-        // meme celle dont le descripteur de rapport venait d'etre lu et
-        // repondait « ni clavier ni souris ». Sur la machine de reference,
-        // l'interface VENDEUR d'un recepteur sans fil passait ainsi pour une
-        // souris : ses notifications (etat de pile, association) etaient
-        // relues comme des boutons et un deplacement.
-        //
-        // Deux degats, tous deux rapportes : le curseur se TELEPORTAIT (des
-        // octets de protocole lus comme dx/dy) et le bouton VACILLAIT, ce qui
-        // rendait tout glissement de fenetre impossible.
-        //
-        // Le repli ne parle donc plus que lorsque le descripteur de rapport
-        // s'est TU -- illisible ou absent. C'est bien un repli : la ou on ne
-        // sait rien, une souris presumee vaut mieux qu'un peripherique perdu.
-        if kind == 0
-            && !descriptor.classe_par_rapport
-            && descriptor.max_packet >= 3
-            && descriptor.protocol != 1
-        {
-            kind = 2;
-            crate::serial_println!(
-                "BOUCHAUD_HID_HEURISTIC_MOUSE if={} subclass={} protocol={} ep={:#04x}",
-                descriptor.interface, descriptor.subclass, descriptor.protocol,
-                descriptor.endpoint_address,
-            );
-        }
-        if kind == 0 {
-            crate::serial_println!(
-                "BOUCHAUD_HID_UNSUPPORTED if={} subclass={} protocol={} ep={:#04x}",
-                descriptor.interface, descriptor.subclass, descriptor.protocol,
-                descriptor.endpoint_address,
-            );
-            continue;
-        }
-        let ep_number = descriptor.endpoint_address & 0x0f;
+    for point in points.iter().take(wanted) {
+        let kind = point.genre;
+        let ep_number = point.adresse & 0x0f;
         if ep_number == 0 {
             continue;
         }
         // Bulk OUT (kind 11) : DCI = 2n ; les points IN : 2n + 1.
         let dci = if kind == 11 { ep_number.saturating_mul(2) } else { ep_number.saturating_mul(2).saturating_add(1) };
-        if dci >= 32 || descriptor.max_packet == 0 {
+        if dci >= 32 || point.paquet == 0 {
             continue;
         }
         let Some(ring) = alloc_producer_ring() else {
@@ -2939,9 +2481,9 @@ fn configure_hids(
             continue;
         };
         let buffer_len = if kind >= 9 {
-            (descriptor.max_packet as usize).clamp(3, 512)
+            (point.paquet as usize).clamp(3, 512)
         } else {
-            (descriptor.max_packet as usize).clamp(3, 64)
+            (point.paquet as usize).clamp(3, 64)
         };
         let ep_ctx = context_ptr(
             device.in_ctx_virt,
@@ -2951,8 +2493,8 @@ fn configure_hids(
         fill_endpoint_context(
             ep_ctx,
             match kind { 10 => 6, 11 => 2, _ => 7 }, // Bulk IN (ACL), Bulk OUT (ACL) ou Interrupt IN
-            descriptor.max_packet,
-            if kind >= 10 { 0 } else { xhci_interval(device.speed, descriptor.interval) },
+            point.paquet,
+            if kind >= 10 { 0 } else { xhci_interval(device.speed, point.intervalle) },
             &ring,
         );
         add_flags |= 1u32 << dci;
@@ -2971,40 +2513,39 @@ fn configure_hids(
             trb_attendu: 0,
             echecs_repli: 0,
             quarantaine_annoncee: false,
-            periode_repli_ns: periode_repli_ns(device.speed, descriptor.interval),
+            periode_repli_ns: periode_repli_ns(device.speed, point.intervalle),
             prochain_repli_ns: 0,
             repli_muet_jusqu_a_ns: 0,
             evenements: 0,
             active: false,
             slot_id: device.slot_id,
             dci,
-            interface: descriptor.interface,
-            protocol: descriptor.protocol,
+            interface: point.interface,
+            protocol: point.protocole,
             kind,
             source_souris: if kind == 2 {
                 crate::drivers::mouse::reserve_source_souris()
             } else {
                 usize::MAX
             },
-            report_id: descriptor.report_id,
-            max_packet: descriptor.max_packet,
+            report_id: point.rapport,
+            max_packet: point.paquet,
             ring,
             buffer_phys,
             buffer_virt,
             buffer_len,
-            clavier: hid::EtatClavier { modificateurs: 0, touches: [0; 6] },
+            dernier: [0; 8],
         };
         if kind == 2 {
             // La source est la PREUVE que deux « souris » ne s'ecrasent plus.
             // Sans cette ligne, le releve de vol ne dirait que `souris=3`, ce
             // qui etait deja vrai quand elles partageaient le meme etat.
             crate::serial_println!(
-                "BOUCHAUD_HID_SOURCE_SOURIS slot={} if={} ep={:#04x} source={} classe_par_rapport={}",
+                "BOUCHAUD_HID_SOURCE_SOURIS slot={} if={} ep={:#04x} source={}",
                 device.slot_id,
-                descriptor.interface,
-                descriptor.endpoint_address,
+                point.interface,
+                point.adresse,
                 controller.hids[base_index + installed].source_souris,
-                descriptor.classe_par_rapport as u8,
             );
         }
         installed += 1;
@@ -3117,77 +2658,52 @@ fn arm_all_hids(controller: &mut Controller) {
     }
 }
 
-/// Note ce peripherique dans l'arbre du controleur.
-/// Lit les noms que le peripherique porte (descripteurs de chaine). Un refus
-/// laisse le nom vide : on n'abandonne pas un clavier pour son etiquette.
-fn lit_fiche(controller: &mut Controller, device: &mut Device, genre: inventaire::Genre, index: (u8, u8)) -> Fiche {
-    let mut lis = |i: u8, langue: u16, longueur: u16| -> Option<[u8; 255]> {
-        let setup = setup_packet(0x80, 6, (3 << 8) | i as u16, langue, longueur);
-        control_transfer(controller, device, setup, longueur as usize, true, BUDGET_ATTENTE_NS).ok()?;
-        let mut t = [0u8; 255];
-        unsafe { copy_nonoverlapping(device.control_virt as *const u8, t.as_mut_ptr(), longueur as usize) };
-        Some(t)
-    };
-    if index == (0, 0) {
-        return Fiche::neuve(genre, "", "");
+fn note_noeud(controller: &mut Controller, device: &Device, vendeur: u16, produit: u16, classe: u8, genre_hid: u8, fiche: Fiche) {
+    if controller.compte_noeuds >= NOEUDS_MAX { return; }
+    let chemin = device.chemin;
+    if classe == CLASSE_CONCENTRATEUR {
+        CONCENTRATEURS.fetch_add(1, Ordering::Relaxed);
+        if !device.concentrateur { CONCENTRATEURS_ECHOUES.fetch_add(1, Ordering::Relaxed); }
+    } else if chemin.profondeur != 0 {
+        PERIPHERIQUES_DERRIERE.fetch_add(1, Ordering::Relaxed);
     }
-    let langue = match lis(0, 0, 4) {
-        Some(t) if t[0] >= 4 && t[1] == 3 => u16::from_le_bytes([t[2], t[3]]),
-        _ => return Fiche::neuve(genre, "", ""),
-    };
-    let mut nom = |i: u8| match i {
-        0 => inventaire::Nom::VIDE,
-        _ => lis(i, langue, 255).map_or(inventaire::Nom::VIDE, |t| inventaire::Nom::du_descripteur(&t)),
-    };
-    let (fabricant, modele) = (nom(index.0), nom(index.1));
-    Fiche::neuve(genre, fabricant.texte(), modele.texte())
-}
-
-fn note_noeud(
-    controller: &mut Controller,
-    chemin: &Chemin,
-    slot: u8,
-    vendeur: u16,
-    produit: u16,
-    classe: u8,
-    genre_hid: u8,
-    fiche: Fiche,
-) {
-    if controller.compte_noeuds >= NOEUDS_MAX {
-        return;
-    }
-    let index = controller.compte_noeuds;
-    controller.arbre[index] = Some(NoeudUsb {
-        port_racine: chemin.port_racine,
-        route: chemin.route,
-        profondeur: chemin.profondeur.min(u8::MAX as usize) as u8,
-        vitesse: chemin.vitesse,
-        slot,
-        vendeur,
-        produit,
-        classe,
-        genre_hid,
-        fiche,
+    controller.arbre[controller.compte_noeuds] = Some(NoeudUsb {
+        port_racine: chemin.port_racine, route: chemin.route, profondeur: chemin.profondeur, vitesse: chemin.vitesse,
+        slot: device.slot_id, vendeur, produit, classe, genre_hid, fiche,
     });
-    controller.compte_noeuds = index + 1;
+    controller.compte_noeuds += 1;
+    controller.usb_devices += 1;
+    crate::serial_println!("BOUCHAUD_USB_ENUM_OK port={} slot={} speed={} vid={:04x} pid={:04x}",
+        chemin.port_racine, device.slot_id, chemin.vitesse, vendeur, produit);
 }
 
-/// `bConfigurationValue` de la premiere configuration.
-///
-/// Un concentrateur non configure refuse les requetes de ses ports et se
-/// comporte comme s'il n'avait aucun port occupe -- c'est-a-dire exactement
-/// comme un concentrateur vide. Rien ne distingue les deux cas dans le
-/// journal, d'ou l'importance de ne pas sauter cette etape.
-fn valeur_de_configuration(controller: &mut Controller, device: &mut Device) -> Option<u8> {
-    let recu = get_descriptor(controller, device, 2, 0, 9).ok()?;
-    if recu < 9 {
-        return None;
+/// Deux consommateurs pour une meme cle, et un seul peut l'avoir : l'enregistreur de vol,
+/// si le disque porte sa partition, sinon le pilote de volume.
+fn prends_le_disque(controller: &mut Controller, device: &mut Device, iface: &stockage::InterfaceStockage) -> Result<(), &'static str> {
+    let enregistreur = BlackboxStorageDescriptor {
+        interface: iface.interface, bulk_in: iface.entree, bulk_out: iface.sortie,
+        mps_in: iface.entree_mps, mps_out: iface.sortie_mps, burst_in: iface.entree_rafale, burst_out: iface.sortie_rafale,
+    };
+    match configure_blackbox_storage(controller, device, enregistreur) {
+        Ok(true) => {
+            crate::serial_println!("BOUCHAUD_USB_STOCKAGE_CEDE slot={} raison=enregistreur-de-vol", device.slot_id);
+            return Ok(());
+        }
+        Ok(false) => crate::serial_println!("BOUCHAUD_BLACKBOX_USB_SKIP slot={} cause=partition-absente-ou-support-incompatible", device.slot_id),
+        Err(error) => crate::serial_println!("BOUCHAUD_BLACKBOX_USB_SKIP slot={} cause={}", device.slot_id, error),
     }
-    let valeur = unsafe { read_volatile((device.control_virt + 5) as *const u8) };
-    if valeur == 0 {
-        None
-    } else {
-        Some(valeur)
+    let fait = configure_stockage(controller, device, iface).and_then(|index| demarre_stockage(controller, device, index).map(|_| ()));
+    if let Err(erreur) = &fait { crate::serial_println!("BOUCHAUD_USB_STOCKAGE_ECHEC port={} error={}", device.root_port, erreur); }
+    fait
+}
+
+fn prefere_le_bluetooth(controller: &Controller, slot: u8, (vendeur, produit): (u16, u16)) {
+    BT_ENUM.fetch_add(1, Ordering::Relaxed);
+    let identite = (vendeur as u32) << 16 | produit as u32;
+    if crate::drivers::bluetooth::choix::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
+        BT_IDENTITE.store(identite, Ordering::Relaxed);
+        BT_CONTROLEUR.store(controller.base, Ordering::Relaxed);
+        BT_SLOT.store(slot as usize, Ordering::Relaxed);
     }
 }
 
@@ -3236,569 +2752,6 @@ fn declare_concentrateur(
     Ok(())
 }
 
-/// Lit les quatre octets d'etat d'un port de concentrateur.
-fn etat_port_concentrateur(
-    controller: &mut Controller,
-    device: &mut Device,
-    port: u8,
-    superspeed: bool,
-) -> Option<concentrateur::EtatPort> {
-    let recu = control_transfer(
-        controller,
-        device,
-        concentrateur::requete_etat_port(port),
-        4,
-        true,
-        BUDGET_ATTENTE_NS,
-    )
-    .ok()?;
-    if recu < 4 {
-        return None;
-    }
-    let octets = unsafe { core::slice::from_raw_parts(device.control_virt as *const u8, 4) };
-    concentrateur::etat_port(octets, superspeed)
-}
-
-/// Efface les bits de changement d'un port, un par un.
-///
-/// Un changement qu'on laisse pose est re-signale sans fin : le concentrateur
-/// le repete, et une traversee qui le relit rebranche indefiniment le meme
-/// peripherique.
-fn efface_changements(
-    controller: &mut Controller,
-    device: &mut Device,
-    port: u8,
-    changements: u16,
-) {
-    for (bit, fonctionnalite) in concentrateur::CHANGEMENTS {
-        if changements & bit != 0 {
-            let _ = control_transfer(
-                controller,
-                device,
-                concentrateur::requete_efface_port(fonctionnalite, port),
-                0,
-                false,
-                BUDGET_ATTENTE_NS,
-            );
-        }
-    }
-}
-
-/// Reinitialise un port de concentrateur et rend la vitesse negociee.
-///
-/// La vitesse n'est lisible qu'APRES la reinitialisation : les bits qui la
-/// portent ne veulent rien dire tant que le port n'est pas actif. La lire
-/// avant programme une taille de paquet fausse, donc un peripherique qui ne
-/// repond jamais.
-fn reinitialise_port_concentrateur(
-    controller: &mut Controller,
-    device: &mut Device,
-    port: u8,
-    superspeed: bool,
-) -> Option<u8> {
-    if control_transfer(
-        controller,
-        device,
-        concentrateur::requete_pose_port(concentrateur::PORT_REINITIALISATION, port),
-        0,
-        false,
-        BUDGET_ATTENTE_NS,
-    )
-    .is_err()
-    {
-        return None;
-    }
-    // Bornee : un port qui ne sort jamais de reinitialisation ne doit pas
-    // suspendre le demarrage de la machine.
-    let mut restant = REINITIALISATION_MAX_MS / 10;
-    loop {
-        wait_ms(10);
-        let etat = etat_port_concentrateur(controller, device, port, superspeed)?;
-        if !etat.en_reinitialisation && etat.active {
-            efface_changements(controller, device, port, etat.changements);
-            // Intervalle de reprise apres reinitialisation, USB 2.0 §7.1.7.5.
-            wait_ms(10);
-            return Some(etat.vitesse);
-        }
-        if !etat.connecte {
-            efface_changements(controller, device, port, etat.changements);
-            return None;
-        }
-        restant = restant.saturating_sub(1);
-        if restant == 0 {
-            crate::serial_println!(
-                "BOUCHAUD_USB_CONCENTRATEUR_PORT_TIMEOUT slot={} port={}",
-                device.slot_id, port,
-            );
-            return None;
-        }
-    }
-}
-
-/// Descend d'un etage : alimente, reinitialise, et met en file ce qui repond.
-///
-/// # Ce que cette fonction ne fait PAS
-///
-/// Elle n'enumere rien elle-meme. Chaque peripherique trouve est POUSSE dans
-/// la file, et enumere plus tard, a plat. C'est ce qui garde la pile du noyau
-/// constante quelle que soit la profondeur de l'arbre.
-fn traverse_concentrateur(
-    controller: &mut Controller,
-    device: &mut Device,
-    chemin: &Chemin,
-    file: &mut FileChemins,
-) -> Result<usize, &'static str> {
-    let superspeed = chemin.vitesse >= concentrateur::VITESSE_SUPER;
-    let longueur = if superspeed { 12 } else { 9 };
-    let recu = control_transfer(
-        controller,
-        device,
-        concentrateur::requete_descripteur(superspeed, longueur as u16),
-        longueur,
-        true,
-        BUDGET_ATTENTE_NS,
-    )?;
-    let octets = unsafe { core::slice::from_raw_parts(device.control_virt as *const u8, recu) };
-    let Some(descripteur) = concentrateur::descripteur(octets) else {
-        // LES OCTETS, PAS SEULEMENT LE VERDICT.
-        //
-        // « descripteur invalide » ne dit pas lequel des champs a ete refuse,
-        // et un concentrateur refuse a tort est indiscernable d'un
-        // concentrateur reellement casse. Les six premiers octets suffisent a
-        // trancher, et ils tiennent sur une ligne.
-        let mut apercu = [0u8; 6];
-        for (index, octet) in apercu.iter_mut().enumerate() {
-            *octet = if index < octets.len() { octets[index] } else { 0 };
-        }
-        crate::serial_println!(
-            "BOUCHAUD_USB_CONCENTRATEUR_DESCRIPTEUR slot={} lu={} octets={:02x?}",
-            device.slot_id, recu, apercu,
-        );
-        return Err("descripteur-concentrateur-invalide");
-    };
-
-    declare_concentrateur(
-        controller,
-        device,
-        descripteur.ports,
-        descripteur.temps_reflexion,
-    )?;
-
-    // Alimenter TOUS les ports d'abord, puis attendre UNE fois : le delai
-    // d'etablissement court en parallele sur tous les ports.
-    for port in 1..=descripteur.ports {
-        let _ = control_transfer(
-            controller,
-            device,
-            concentrateur::requete_pose_port(concentrateur::PORT_ALIMENTATION, port),
-            0,
-            false,
-            BUDGET_ATTENTE_NS,
-        );
-    }
-    wait_ms(descripteur.delai_alimentation_ms.max(20).min(600) as u64);
-
-    let mut trouves = 0usize;
-    for port in 1..=descripteur.ports {
-        let Some(etat) = etat_port_concentrateur(controller, device, port, superspeed) else {
-            continue;
-        };
-        if etat.changements != 0 {
-            efface_changements(controller, device, port, etat.changements);
-        }
-        if !etat.connecte {
-            continue;
-        }
-        let Some(vitesse) = reinitialise_port_concentrateur(controller, device, port, superspeed)
-        else {
-            continue;
-        };
-        let Some(route) = concentrateur::route_enfant(chemin.route, chemin.profondeur, port) else {
-            CONCENTRATEURS_ECHOUES.fetch_add(1, Ordering::Relaxed);
-            crate::serial_println!(
-                "BOUCHAUD_USB_CONCENTRATEUR_TROP_PROFOND slot={} port={} profondeur={} \
-                 cause=la-chaine-de-route-xhci-ne-compte-que-cinq-etages",
-                device.slot_id, port, chemin.profondeur,
-            );
-            continue;
-        };
-        // Le transactionneur s'HERITE : un concentrateur pleine vitesse
-        // derriere un concentrateur haute vitesse garde celui de son ancetre.
-        // Ne le recalculer qu'au premier saut donnerait, plus bas, un
-        // transactionneur nul et un peripherique muet.
-        let (tt_slot, tt_port) = if chemin.tt_slot != 0 {
-            (chemin.tt_slot, chemin.tt_port)
-        } else if concentrateur::requiert_transactionneur(chemin.vitesse, vitesse) {
-            (device.slot_id, port)
-        } else {
-            (0, 0)
-        };
-        file.pousse(Chemin {
-            port_racine: chemin.port_racine,
-            route,
-            profondeur: chemin.profondeur + 1,
-            vitesse,
-            tt_slot,
-            tt_port,
-        });
-        trouves += 1;
-    }
-    crate::serial_println!(
-        "BOUCHAUD_USB_CONCENTRATEUR_TRAVERSE slot={} ports={} occupes={} \
-         temps_reflexion={} delai_alimentation_ms={}",
-        device.slot_id, descripteur.ports, trouves, descripteur.temps_reflexion,
-        descripteur.delai_alimentation_ms,
-    );
-    Ok(trouves)
-}
-
-fn enumerate_port(controller: &mut Controller, port_index: usize, file: &mut FileChemins) {
-    let port = (port_index + 1) as u8;
-    let portsc = unsafe { r32(controller.op, 0x400 + port_index * 0x10) };
-    if portsc & PORTSC_CCS == 0 { return; }
-    if portsc & PORTSC_PED == 0 {
-        crate::serial_println!(
-            "BOUCHAUD_USB_ENUM_FAIL port={} phase=port-not-enabled portsc={:#010x}",
-            port, portsc
-        );
-        return;
-    }
-    let speed = ((portsc >> PORTSC_SPEED_SHIFT) & 0x0f) as u8;
-    enumerate_device(controller, Chemin::racine(port, speed), file);
-}
-
-/// Enumere UN peripherique, ou qu'il soit dans l'arbre.
-///
-/// Un peripherique branche a la racine et un peripherique branche derriere
-/// trois concentrateurs suivent exactement la meme suite d'etapes ; seul le
-/// `Chemin` change. Avoir deux chemins de code pour les deux cas, c'est
-/// garantir qu'un seul des deux sera corrige quand un defaut apparaitra.
-fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut FileChemins) {
-    let port = chemin.port_racine;
-    let speed = chemin.vitesse;
-    let mut device = match address_device(controller, &chemin) {
-        Ok(device) => device,
-        Err(error) => {
-            crate::serial_println!(
-                "BOUCHAUD_USB_ENUM_FAIL port={} route={:#07x} phase=address error={}",
-                port, chemin.route, error
-            );
-            if chemin.profondeur != 0 {
-                CONCENTRATEURS_ECHOUES.fetch_add(1, Ordering::Relaxed);
-            }
-            return;
-        }
-    };
-
-    // Full-speed devices disclose their real EP0 MPS in the first 8 bytes.
-    if device.speed <= 2 {
-        match get_descriptor(controller, &mut device, 1, 0, 8) {
-            Ok(received) if received >= 8 => {
-                let encoded = unsafe { read_volatile((device.control_virt + 7) as *const u8) };
-                let mps = if device.speed >= 4 {
-                    1u16.checked_shl(encoded as u32).unwrap_or(512)
-                } else {
-                    encoded as u16
-                };
-                if matches!(mps, 8 | 16 | 32 | 64 | 512) {
-                    if let Err(error) = evaluate_ep0_mps(controller, &mut device, mps) {
-                        crate::serial_println!(
-                            "BOUCHAUD_USB_ENUM_FAIL port={} phase=eval-mps error={}",
-                            port,
-                            error
-                        );
-                        abandonne_device(controller, &device);
-                        return;
-                    }
-                }
-            }
-            _ => {
-                abandonne_device(controller, &device);
-                return;
-            }
-        }
-    }
-
-    let device_len = match get_descriptor(controller, &mut device, 1, 0, 18) {
-        Ok(len) if len >= 18 => len,
-        _ => {
-            crate::serial_println!("BOUCHAUD_USB_ENUM_FAIL port={} phase=device-descriptor", port);
-            abandonne_device(controller, &device);
-            return;
-        }
-    };
-    let _ = device_len;
-    let vendor = unsafe {
-        u16::from_le_bytes([
-            read_volatile((device.control_virt + 8) as *const u8),
-            read_volatile((device.control_virt + 9) as *const u8),
-        ])
-    };
-    let product = unsafe {
-        u16::from_le_bytes([
-            read_volatile((device.control_virt + 10) as *const u8),
-            read_volatile((device.control_virt + 11) as *const u8),
-        ])
-    };
-
-    let index_noms = unsafe {
-        (read_volatile((device.control_virt + 14) as *const u8), read_volatile((device.control_virt + 15) as *const u8))
-    };
-
-    // UN CONCENTRATEUR SE TRAVERSE, ET S'IL NE SE TRAVERSE PAS, IL SE DIT
-    //
-    // Un clavier branche derriere un concentrateur ne repond pas tant que
-    // personne n'est descendu chercher ses ports. Et un echec de descente ne
-    // ressemble a rien : le clavier est simplement absent. Les deux moities
-    // comptent donc -- descendre, et nommer l'echec quand on ne peut pas.
-    let classe_peripherique =
-        unsafe { read_volatile((device.control_virt + 4) as *const u8) };
-    if classe_peripherique == CLASSE_CONCENTRATEUR {
-        CONCENTRATEURS.fetch_add(1, Ordering::Relaxed);
-        crate::serial_println!(
-            "BOUCHAUD_USB_CONCENTRATEUR port={} route={:#07x} profondeur={} slot={} \
-             vid={:04x} pid={:04x}",
-            port, chemin.route, chemin.profondeur, device.slot_id, vendor, product,
-        );
-        // Un concentrateur doit etre CONFIGURE avant de repondre aux requetes
-        // de ses ports : non configure, il refuse `GET_STATUS` et se comporte
-        // comme s'il n'avait aucun port occupe.
-        let configuration = valeur_de_configuration(controller, &mut device);
-        match configuration
-            .ok_or("configuration-introuvable")
-            .and_then(|valeur| {
-                set_configuration(controller, &mut device, valeur)?;
-                wait_ms(10);
-                traverse_concentrateur(controller, &mut device, &chemin, file)
-            }) {
-            Ok(_) => {}
-            Err(error) => {
-                CONCENTRATEURS_ECHOUES.fetch_add(1, Ordering::Relaxed);
-                crate::serial_println!(
-                    "BOUCHAUD_USB_CONCENTRATEUR_ECHEC port={} slot={} error={} \
-                     consequence=les-peripheriques-derriere-ce-concentrateur-\
-                     ne-sont-pas-enumeres",
-                    port, device.slot_id, error,
-                );
-            }
-        }
-        if (device.slot_id as usize) < controller.devices.len() {
-            controller.devices[device.slot_id as usize] = Some(device);
-        }
-        let fiche = Fiche::neuve(inventaire::Genre::Concentrateur, "", "");
-        note_noeud(controller, &chemin, device.slot_id, vendor, product, classe_peripherique, 0, fiche);
-        controller.usb_devices += 1;
-        return;
-    }
-    if chemin.profondeur != 0 {
-        PERIPHERIQUES_DERRIERE.fetch_add(1, Ordering::Relaxed);
-    }
-
-    let config_head = match get_descriptor(controller, &mut device, 2, 0, 9) {
-        Ok(len) if len >= 9 => len,
-        _ => {
-            crate::serial_println!("BOUCHAUD_USB_ENUM_FAIL port={} phase=config-header", port);
-            abandonne_device(controller, &device);
-            return;
-        }
-    };
-    let _ = config_head;
-    let total = unsafe {
-        u16::from_le_bytes([
-            read_volatile((device.control_virt + 2) as *const u8),
-            read_volatile((device.control_virt + 3) as *const u8),
-        ]) as usize
-    }
-    .clamp(9, MAX_CONFIG_DESCRIPTOR);
-
-    let config_len = match get_descriptor(controller, &mut device, 2, 0, total) {
-        Ok(len) if len >= 9 => len,
-        _ => {
-            crate::serial_println!("BOUCHAUD_USB_ENUM_FAIL port={} phase=config-descriptor", port);
-            abandonne_device(controller, &device);
-            return;
-        }
-    };
-
-    let mut descriptors = [EMPTY_HID_DESCRIPTOR; MAX_HID_ENDPOINTS_PER_CONTROLLER];
-    let config_slice = unsafe {
-        core::slice::from_raw_parts(device.control_virt as *const u8, config_len)
-    };
-    let blackbox_descriptor = parse_blackbox_storage_descriptor(config_slice);
-    let (configuration_value, mut hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
-    let bluetooth = bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
-    if bluetooth > 0 {
-        let identite = (vendor as u32) << 16 | product as u32;
-        if crate::drivers::bluetooth::choix::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
-            BT_IDENTITE.store(identite, Ordering::Relaxed);
-            BT_CONTROLEUR.store(controller.base, Ordering::Relaxed);
-            BT_SLOT.store(device.slot_id as usize, Ordering::Relaxed);
-        }
-    }
-    hid_count += bluetooth;
-    // LE DESCRIPTEUR EST LU MAINTENANT, PAS PLUS TARD.
-    //
-    // `config_slice` designe le tampon de controle du peripherique, que le
-    // PROCHAIN transfert de controle reecrira. Le lire apres un
-    // `SET_CONFIGURATION` chercherait l'interface de stockage dans la reponse
-    // d'une autre requete.
-    let interface_stockage = stockage::trouve_interface_stockage(config_slice);
-    let genre_hid = descriptors[..hid_count]
-        .iter()
-        .map(|d| d.kind)
-        .find(|k| *k != 0)
-        .unwrap_or(0);
-    let genre = inventaire::genre(classe_peripherique, config_slice);
-    // A partir d'ici `config_slice` est perime : lire un nom reecrit le tampon.
-    let fiche = lit_fiche(controller, &mut device, genre, index_noms);
-    note_noeud(
-        controller, &chemin, device.slot_id, vendor, product, classe_peripherique, genre_hid, fiche,
-    );
-    controller.usb_devices += 1;
-    crate::serial_println!(
-        "BOUCHAUD_USB_ENUM_OK port={} slot={} speed={} vid={:04x} pid={:04x} hid_in_endpoints={}",
-        port,
-        device.slot_id,
-        speed,
-        vendor,
-        product,
-        hid_count
-    );
-
-    // LE PERIPHERIQUE EST ENREGISTRE MEME QUAND IL N'A RIEN QUI NOUS SERVE.
-    //
-    // Une cle USB, une carte son, un lecteur d'empreintes : rien a piloter,
-    // mais un slot pris et quatre pages de contextes. Sans enregistrement, le
-    // debranchement ne rend ni l'un ni les autres -- et le journal ne dit rien
-    // non plus, puisque l'arbre ne le connait pas.
-    //
-    // L'enregistrement est REFAIT plus bas apres la configuration : l'anneau
-    // de controle avance a chaque transfert, et garder une copie perimee
-    // ferait ecrire au mauvais endroit.
-    if (device.slot_id as usize) < controller.devices.len() {
-        controller.devices[device.slot_id as usize] = Some(device);
-    }
-
-    // DEUX CONSOMMATEURS POUR UN MEME PERIPHERIQUE, ET UN SEUL PEUT L'AVOIR.
-    //
-    // L'enregistreur de vol reclame une cle dont le disque porte la partition
-    // `BOUCHAUD-BLACKBOX` ; le pilote de volume reclame n'importe quelle
-    // interface BOT/SCSI. Sur la meme cle, ce sont LES MEMES points de
-    // terminaison : les configurer deux fois creerait deux anneaux pour un
-    // seul DCI, et le second ecraserait le premier sans que rien ne le dise.
-    //
-    // L'enregistreur passe donc en premier -- c'est la ligne de vie du
-    // diagnostic physique, et il ne prend que les cles qui portent SA
-    // partition. Ce qu'il n'a pas pris revient au pilote de volume.
-    //
-    // La configuration est posee UNE fois, avant les deux : un peripherique
-    // composite doit garder toutes ses moities, et un second
-    // `SET_CONFIGURATION` reinitialiserait ce que le premier vient d'etablir.
-    let veut_stockage = interface_stockage.is_some();
-    let veut_blackbox = blackbox_descriptor.is_some();
-    if (hid_count == 0 && !veut_stockage && !veut_blackbox) || configuration_value == 0 {
-        // L'enumeration est verte, mais il n'y a rien a piloter ici.
-        if (device.slot_id as usize) < controller.devices.len() {
-            controller.devices[device.slot_id as usize] = Some(device);
-        }
-        return;
-    }
-
-    if let Err(error) = set_configuration(controller, &mut device, configuration_value) {
-        crate::serial_println!(
-            "BOUCHAUD_HID_CONFIG_FAIL port={} phase=set-configuration error={}",
-            port,
-            error
-        );
-        if (device.slot_id as usize) < controller.devices.len() {
-            controller.devices[device.slot_id as usize] = Some(device);
-        }
-        return;
-    }
-    wait_ms(10);
-
-    // BOUCHAUD_TRIGKEY_BLACKBOX_V2
-    // Une interface Mass Storage n'est conservee comme cible d'ecriture que si
-    // SON PROPRE disque contient la partition GPT BOUCHAUD-BLACKBOX.
-    let mut pris_par_la_blackbox = false;
-    if let Some(storage_descriptor) = blackbox_descriptor {
-        match configure_blackbox_storage(controller, &mut device, storage_descriptor) {
-            Ok(true) => pris_par_la_blackbox = true,
-            Ok(false) => {
-                crate::serial_println!(
-                    "BOUCHAUD_BLACKBOX_USB_SKIP slot={} cause=partition-absente-ou-support-incompatible",
-                    device.slot_id
-                );
-            }
-            Err(error) => {
-                crate::serial_println!(
-                    "BOUCHAUD_BLACKBOX_USB_SKIP slot={} cause={}",
-                    device.slot_id,
-                    error
-                );
-            }
-        }
-    }
-
-    // UN SUPPORT DE MASSE N'EST PAS UN HID, ET C'EST TOUT CE QUI LES SEPARE.
-    //
-    // Le peripherique etait enumere, il apparaissait dans `lsusb`, et il ne
-    // servait a rien : le pilote ne savait armer qu'un point INTERRUPT IN. Une
-    // cle USB demande deux points BULK, dans les deux sens.
-    if let Some(iface) = interface_stockage {
-        if pris_par_la_blackbox {
-            crate::serial_println!(
-                "BOUCHAUD_USB_STOCKAGE_CEDE slot={} raison=enregistreur-de-vol",
-                device.slot_id
-            );
-        } else {
-            match configure_stockage(controller, &mut device, &iface) {
-                Ok(index) => {
-                    if let Err(erreur) = demarre_stockage(controller, &mut device, index) {
-                        crate::serial_println!(
-                            "BOUCHAUD_USB_STOCKAGE_ECHEC port={} phase=demarrage error={}",
-                            port, erreur,
-                        );
-                    }
-                }
-                Err(erreur) => {
-                    crate::serial_println!(
-                        "BOUCHAUD_USB_STOCKAGE_ECHEC port={} phase=configure-endpoint error={}",
-                        port, erreur,
-                    );
-                }
-            }
-        }
-    }
-
-    if hid_count == 0 {
-        if (device.slot_id as usize) < controller.devices.len() {
-            controller.devices[device.slot_id as usize] = Some(device);
-        }
-        return;
-    }
-
-    match configure_hids(controller, &mut device, &mut descriptors[..hid_count]) {
-        Ok(installed) => {
-            crate::serial_println!(
-                "BOUCHAUD_HID_CONFIG_OK port={} endpoints={}",
-                port,
-                installed
-            );
-        }
-        Err(error) => {
-            crate::serial_println!(
-                "BOUCHAUD_HID_CONFIG_FAIL port={} phase=configure-endpoint error={}",
-                port,
-                error
-            );
-        }
-    }
-    if (device.slot_id as usize) < controller.devices.len() {
-        controller.devices[device.slot_id as usize] = Some(device);
-    }
-}
-
 /// Retire du systeme tout ce qui appartenait a un slot.
 ///
 /// # Ce qu'un debranchement laisse derriere lui, si on ne fait rien
@@ -3812,11 +2765,12 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
 /// Le tableau est COMPACTE plutot que troue : `hid_count` borne les boucles,
 /// et une entree morte au milieu ferait sauter celles d'apres.
 fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
+    // Ses touches encore enfoncees se relachent la-bas.
+    service::retire(controller.rang, slot);
     let mut retires = 0usize;
     let mut index = 0usize;
     while index < controller.hid_count {
         if controller.hids[index].slot_id == slot {
-            relache_tout(&mut controller.hids[index].clavier);
             // L'anneau et le tampon de cette extremite, rendus eux aussi : ils
             // sont alloues PAR EXTREMITE, pas par peripherique, et un clavier
             // composite en a deux.
@@ -3936,6 +2890,11 @@ fn retire_sous_arbre(controller: &mut Controller, port: u8) -> usize {
 /// Rend vrai quand le tour a fait un vrai travail (enumeration, retrait) ; une
 /// simple attente ne doit pas prendre la place d'un autre port.
 fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
+    // `usbd` fait connaissance avec ce port : la suite attend qu'il ait fini.
+    if service::confie(controller.rang, port_index) {
+        controller.ports_a_traiter |= 1u32 << port_index;
+        return false;
+    }
     let off = 0x400 + port_index * 0x10;
     let portsc = unsafe { r32(controller.op, off) };
     let port = (port_index + 1) as u8;
@@ -3978,6 +2937,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
             "P17_XHCI_DISCONNECT_CONFIRMED port={} age_ms={} portsc={:#010x}",
             port, age / 1_000_000, portsc,
         );
+        service::fini_avec(controller.rang, port_index);
         retire_sous_arbre(controller, port);
         return true;
     }
@@ -4010,7 +2970,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
             controller.ports_a_traiter |= 1u32 << port_index;
             return false;
         }
-        branchement::Decision::Abandonner => return false,
+        branchement::Decision::Abandonner => { service::fini_avec(controller.rang, port_index); return false; }
         branchement::Decision::Enumerer { reprise } => reprise,
     };
 
@@ -4030,16 +2990,15 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
         core::hint::spin_loop();
     }
 
-    BRANCHEMENTS.fetch_add(1, Ordering::Relaxed);
     crate::serial_println!("BOUCHAUD_USB_BRANCHEMENT port={}", port);
-    let mut file = FileChemins::neuve();
-    enumerate_port(controller, port_index, &mut file);
-    while let Some(chemin) = file.tire() {
-        enumerate_device(controller, chemin, &mut file);
-    }
-    // Les extremites nouvellement installees ne sont armees qu'ICI, une fois
-    // toute l'enumeration finie : armer plus tot ferait arriver des rapports
-    // au milieu des transferts de controle qui restent a faire.
+    let vitesse = ((unsafe { r32(controller.op, off) } >> PORTSC_SPEED_SHIFT) & 0x0f) as u8;
+    service::confie_un_port(controller.rang, port_index, vitesse);
+    true
+}
+
+/// `usbd` a fini avec ce port : ce qu'il y a trouve entre en service.
+fn port_enumere(controller: &mut Controller, port_index: usize) {
+    let port = (port_index + 1) as u8;
     arm_all_hids(controller);
     crate::serial_println!(
         "BOUCHAUD_USB_BRANCHEMENT_OK port={} claviers={} souris={}",
@@ -4054,12 +3013,22 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
         .any(|n| n.port_racine == port);
     if enumere {
         controller.branchements[port_index].oublie();
-        note_changements(controller, port, true);
+        // Ce qui etait la au demarrage n'est pas un branchement a annoncer.
+        if service::fini_avec(controller.rang, port_index) {
+            GENERATION_USB.fetch_add(1, Ordering::Release);
+        } else {
+            BRANCHEMENTS.fetch_add(1, Ordering::Relaxed);
+            note_changements(controller, port, true);
+        }
     } else {
         reprogramme_branchement(controller, port_index);
     }
-    true
+    note_hid_du_controleur(controller.rang, controller);
+    HID_A_RECOMPTER.store(true, Ordering::Release);
 }
+
+/// Des claviers ou des souris sont arrives par `usbd` depuis le dernier compte.
+static HID_A_RECOMPTER: AtomicBool = AtomicBool::new(false);
 
 static CHANGEMENTS: crate::kernel::sync::SpinLock<inventaire::File> =
     crate::kernel::sync::SpinLock::new(inventaire::File::neuve());
@@ -4173,6 +3142,8 @@ fn reprogramme_branchement(controller: &mut Controller, port_index: usize) {
     );
     if encore {
         controller.ports_a_traiter |= 1u32 << port_index;
+    } else {
+        service::fini_avec(controller.rang, port_index);
     }
 }
 
@@ -4446,6 +3417,7 @@ fn init_controller(dev: PciDevice) -> Result<(Controller, usize), &'static str> 
         w64(intr0, 0x18, event_phys | (1 << 3));
 
         let mut controller = Controller {
+            rang: 0,
             dev,
             base,
             op,
@@ -4544,52 +3516,18 @@ impl Verdict {
     }
 }
 
-fn process_keyboard_report(endpoint: &mut HidEndpoint, data: &[u8]) -> Verdict {
-    let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false };
-        hid::EVENEMENTS_MAX];
-    let Some(n) = hid::evenements_clavier(
-        &mut endpoint.clavier,
-        endpoint.report_id,
-        data,
-        &mut sortie,
-    ) else {
-        return Verdict::Refuse;
-    };
-    for evenement in sortie.iter().take(n) {
-        push_ps2(evenement.code, evenement.etendu, evenement.appui);
-    }
-    if let Some(usage) = hid::usage_inconnu(endpoint.report_id, data) {
-        static DERNIER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-        if DERNIER.swap(usage, Ordering::Relaxed) != usage {
-            crate::serial_println!("BOUCHAUD_CLAVIER_TOUCHE_INCONNUE usage={:#04x}", usage);
-        }
-    }
-    if n == 0 {
-        Verdict::Analyse
-    } else {
-        Verdict::Entree
-    }
-}
-
-fn process_mouse_report(endpoint: &HidEndpoint, data: &[u8]) -> Verdict {
-    let Some(souris) = hid::decode_souris(endpoint.report_id, data) else {
-        return Verdict::Refuse;
-    };
-    // Une souris immobile, boutons relaches, rend un rapport valide et vide.
-    // Comme pour le clavier, cela prouve que le transport marche, pas qu'une
-    // entree a ete produite.
-    let entree = souris.dx != 0
-        || souris.dy != 0
-        || souris.roue != 0
-        || souris.boutons != 0;
-    crate::drivers::mouse::inject_usb_report(
-        endpoint.source_souris, souris.boutons, souris.dx, souris.dy, souris.roue,
-    );
-    if entree {
-        Verdict::Entree
-    } else {
-        Verdict::Analyse
-    }
+/// Passe un rapport a `usbd`. Le noyau n'en lit que l'essentiel pour veiller sur le
+/// transport : est-il a nous, et quelque chose a-t-il bouge ?
+fn juge_le_rapport(ep: &mut HidEndpoint, ic: usize, data: &[u8]) -> Verdict {
+    let minimum = if ep.kind == 1 { 8 } else { 3 };
+    let Some(d) = hid::charge_utile(ep.report_id, data).filter(|d| d.len() >= minimum) else { return Verdict::Refuse };
+    service::rapport(ic, ep.slot_id, ep.dci, data);
+    let mut lu = [0u8; 8];
+    let n = d.len().min(8);
+    lu[..n].copy_from_slice(&d[..n]);
+    let avant = core::mem::replace(&mut ep.dernier, lu);
+    // Un clavier dit ce qui est enfonce, une souris ce qui vient de bouger.
+    if (ep.kind == 1 && lu != avant) || (ep.kind == 2 && lu[..4] != [0; 4]) { Verdict::Entree } else { Verdict::Analyse }
 }
 
 fn process_hid_event(controller: &mut Controller, event: Trb) {
@@ -4644,7 +3582,7 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
         // jamais atteint le bureau.
         let verdict = match controller.hids[index].kind {
             1 => {
-                let verdict = process_keyboard_report(&mut controller.hids[index], data);
+                let verdict = juge_le_rapport(&mut controller.hids[index], controller.rang, data);
                 if verdict.entree() {
                     let previous = HID_KEYBOARD_REPORTS.fetch_add(1, Ordering::Relaxed);
                     if previous == 0 {
@@ -4654,7 +3592,7 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
                 verdict
             }
             2 => {
-                let verdict = process_mouse_report(&controller.hids[index], data);
+                let verdict = juge_le_rapport(&mut controller.hids[index], controller.rang, data);
                 if verdict.entree() {
                     let previous = HID_MOUSE_REPORTS.fetch_add(1, Ordering::Relaxed);
                     if previous == 0 {
@@ -5063,8 +4001,7 @@ fn control_get_report(controller: &mut Controller, endpoint_index: usize) -> Ver
         core::slice::from_raw_parts(device.control_virt as *const u8, received)
     };
     let verdict = match controller.hids[endpoint_index].kind {
-        1 => process_keyboard_report(&mut controller.hids[endpoint_index], data),
-        2 => process_mouse_report(&controller.hids[endpoint_index], data),
+        1 | 2 => juge_le_rapport(&mut controller.hids[endpoint_index], controller.rang, data),
         _ => Verdict::Refuse,
     };
     // Le pont EP0 a REPONDU des que le rapport se decode : c'est cela qui
@@ -5346,27 +4283,6 @@ const QUARANTAINE_TRANSITOIRE_NS: u64 = 20_000_000;
 const CC_ERREUR_TRANSACTION: u8 = 4;
 /// Points de terminaison mis en quarantaine, pour le diagnostic.
 static REPLIS_EN_QUARANTAINE: AtomicUsize = AtomicUsize::new(0);
-
-fn push_ps2(code: u8, extended: bool, pressed: bool) {
-    crate::drivers::keyboard::pousse_hid(code, extended, pressed);
-}
-
-/// Un clavier qui disparait ne relachera jamais ses touches : un rapport vide
-/// le fait a sa place, sans quoi Ctrl ou Maj resteraient enfonces et la
-/// derniere touche se repeterait sans fin.
-fn relache_tout(clavier: &mut hid::EtatClavier) {
-    let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false };
-        hid::EVENEMENTS_MAX];
-    if let Some(n) = hid::evenements_clavier(clavier, 0, &[0u8; 8], &mut sortie) {
-        for e in sortie.iter().take(n) {
-            push_ps2(e.code, e.etendu, e.appui);
-        }
-    }
-}
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Le transport BULK, et le stockage de masse qui s'en sert
@@ -6896,6 +5812,48 @@ pub fn hid_keyboards() -> usize {
     HID_KEYBOARDS.load(Ordering::Acquire)
 }
 
+/// Ce que `usbd` a trouve au demarrage.
+fn annonce_l_inventaire(raison: &str) {
+    let usb_total = (0..nombre_controleurs()).filter_map(|ic| attends_controleur(Proprietaire::Diagnostic, ic, 50_000_000))
+        .map(|c| c.usb_devices).sum::<usize>();
+    USB_DEVICES.store(usb_total, Ordering::Release);
+    let (keyboard_total, mouse_total) = (hid_keyboards(), hid_mice());
+    if usb_total != 0 {
+        crate::serial_println!("BOUCHAUD_USB_ENUM_GREEN devices={}", usb_total);
+    }
+    if keyboard_total != 0 {
+        crate::serial_println!("BOUCHAUD_HID_KEYBOARD_GREEN count={}", keyboard_total);
+    }
+    if mouse_total != 0 {
+        crate::serial_println!("BOUCHAUD_HID_MOUSE_GREEN count={}", mouse_total);
+    }
+    crate::serial_println!(
+        "BOUCHAUD_XHCI_V34_SUMMARY inventaire={} controllers={} ports={} enabled={} addressed={} control_ok={} usb={} keyboards={} mice={} polling={} concentrateurs={} concentrateurs_non_traverses={} derriere_concentrateur={}",
+        raison,
+        CONTROLLERS.load(Ordering::Acquire),
+        CONNECTED.load(Ordering::Acquire),
+        ENABLED.load(Ordering::Acquire),
+        ADDRESS_OK.load(Ordering::Acquire),
+        CONTROL_OK.load(Ordering::Acquire),
+        usb_total,
+        keyboard_total,
+        mouse_total,
+        (keyboard_total + mouse_total != 0) as u8,
+        CONCENTRATEURS.load(Ordering::Acquire),
+        CONCENTRATEURS_ECHOUES.load(Ordering::Acquire),
+        PERIPHERIQUES_DERRIERE.load(Ordering::Acquire),
+    );
+    // Un clavier absent ALORS QU'un concentrateur n'a pas pu etre traverse a
+    // une cause nommee. Le dire ici evite de chercher le defaut dans le code
+    // du clavier, qui marche.
+    if keyboard_total == 0 && CONCENTRATEURS_ECHOUES.load(Ordering::Acquire) != 0 {
+        crate::serial_println!(
+            "BOUCHAUD_HID_ABSENT_DERRIERE_CONCENTRATEUR remede=brancher-le-\
+             clavier-sur-un-port-de-la-machine"
+        );
+    }
+}
+
 /// Recompte les extremites HID de TOUS les controleurs et publie le total.
 ///
 /// # Pourquoi ce recompte existe
@@ -7626,7 +6584,7 @@ fn poll_interne(mesure: Option<u64>) {
                 }
                 note_hid_du_controleur(ic, controller);
             }
-            if changement_hid {
+            if HID_A_RECOMPTER.swap(false, Ordering::AcqRel) || changement_hid {
                 recompte_les_hid();
                 HID_RECOMPTES.fetch_add(1, Ordering::Relaxed);
                 let claviers = HID_KEYBOARDS.load(Ordering::Acquire);
@@ -7647,6 +6605,7 @@ fn poll_interne(mesure: Option<u64>) {
             }
         }
     }
+    service::tour();
     if hid_refuses != 0 {
         if mesure.is_some() {
             CHRONO.note_echec_verrou(
@@ -7690,6 +6649,11 @@ fn allume_a_part() {
         return;
     }
     while !FAIT.load(Ordering::Acquire) { crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(5)); }
+    service::demarre();
+    while controleurs() != 0 && !service::inventaire_fini() {
+        poll();
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(5));
+    }
 }
 
 /// L'arbre USB, tel qu'il a ete enumere.
@@ -7947,9 +6911,6 @@ pub fn bring_up() -> ActiveSummary {
     let mut scratchpads_total = 0usize;
     let mut connected_total = 0usize;
     let mut enabled_total = 0usize;
-    let mut usb_total = 0usize;
-    let mut keyboard_total = 0usize;
-    let mut mouse_total = 0usize;
 
     for dev in devices {
         match init_controller(dev) {
@@ -7964,32 +6925,14 @@ pub fn bring_up() -> ActiveSummary {
                 let ports = controller.max_ports.min(MAX_PORTS_PER_CONTROLLER as u8) as usize;
                 // Les ports racine d'abord, puis ce que la traversee des
                 // concentrateurs a mis en file -- a plat, sans recursion.
-                let mut file = FileChemins::neuve();
-                for port in 0..ports {
-                    enumerate_port(&mut controller, port, &mut file);
-                }
-                while let Some(chemin) = file.tire() {
-                    enumerate_device(&mut controller, chemin, &mut file);
-                }
-                if file.debordements != 0 {
-                    crate::serial_println!(
-                        "BOUCHAUD_USB_ARBRE_TRONQUE en_attente_max={} ignores={} \
-                         consequence=des-peripheriques-branches-derriere-un-\
-                         concentrateur-ne-sont-pas-enumeres",
-                        CHEMINS_EN_ATTENTE, file.debordements,
-                    );
-                }
-                arm_all_hids(&mut controller);
+                // `usbd` fera connaissance avec ce qui est branche des qu'il tournera.
+                let occupes = (0..ports).filter(|port| unsafe { r32(controller.op, 0x400 + port * 0x10) } & PORTSC_CCS != 0)
+                    .fold(0u32, |m, port| m | 1 << port);
+                controller.ports_a_traiter = occupes;
+                controller.rang = runtime.controllers.len();
+                service::attend_ces_ports(controller.rang, occupes);
                 connected_total = connected_total.saturating_add(controller.connected_ports);
                 enabled_total = enabled_total.saturating_add(controller.enabled_ports);
-                usb_total = usb_total.saturating_add(controller.usb_devices);
-                for endpoint in controller.hids[..controller.hid_count].iter() {
-                    match endpoint.kind {
-                        1 => keyboard_total += 1,
-                        2 => mouse_total += 1,
-                        _ => {}
-                    }
-                }
                 if runtime.controllers.len() < MAX_CONTROLEURS {
                     note_hid_du_controleur(runtime.controllers.len(), &controller);
                     runtime.controllers.push(crate::drivers::cellule_controleur::Cellule::new(controller));
@@ -8017,49 +6960,11 @@ pub fn bring_up() -> ActiveSummary {
     ACTIVE.store(active, Ordering::Release);
     CONNECTED.store(connected_total, Ordering::Release);
     ENABLED.store(enabled_total, Ordering::Release);
-    USB_DEVICES.store(usb_total, Ordering::Release);
-    HID_KEYBOARDS.store(keyboard_total, Ordering::Release);
-    HID_MICE.store(mouse_total, Ordering::Release);
     CONTROLLERS.store(active_controllers, Ordering::Release);
 
     if connected_total != 0 {
         crate::serial_println!("BOUCHAUD_XHCI_ROOT_PORT_GREEN count={}", connected_total);
     }
-    if usb_total != 0 {
-        crate::serial_println!("BOUCHAUD_USB_ENUM_GREEN devices={}", usb_total);
-    }
-    if keyboard_total != 0 {
-        crate::serial_println!("BOUCHAUD_HID_KEYBOARD_GREEN count={}", keyboard_total);
-    }
-    if mouse_total != 0 {
-        crate::serial_println!("BOUCHAUD_HID_MOUSE_GREEN count={}", mouse_total);
-    }
-    crate::serial_println!(
-        "BOUCHAUD_XHCI_V34_SUMMARY controllers={}/{} ports={} enabled={} addressed={} control_ok={} usb={} keyboards={} mice={} polling={} concentrateurs={} concentrateurs_non_traverses={} derriere_concentrateur={}",
-        active_controllers,
-        seen,
-        connected_total,
-        enabled_total,
-        ADDRESS_OK.load(Ordering::Acquire),
-        CONTROL_OK.load(Ordering::Acquire),
-        usb_total,
-        keyboard_total,
-        mouse_total,
-        (keyboard_total + mouse_total != 0) as u8,
-        CONCENTRATEURS.load(Ordering::Acquire),
-        CONCENTRATEURS_ECHOUES.load(Ordering::Acquire),
-        PERIPHERIQUES_DERRIERE.load(Ordering::Acquire),
-    );
-    // Un clavier absent ALORS QU'un concentrateur n'a pas pu etre traverse a
-    // une cause nommee. Le dire ici evite de chercher le defaut dans le code
-    // du clavier, qui marche.
-    if keyboard_total == 0 && CONCENTRATEURS_ECHOUES.load(Ordering::Acquire) != 0 {
-        crate::serial_println!(
-            "BOUCHAUD_HID_ABSENT_DERRIERE_CONCENTRATEUR remede=brancher-le-\
-             clavier-sur-un-port-de-la-machine"
-        );
-    }
-
     ActiveSummary {
         present: true,
         active,
@@ -8072,9 +6977,9 @@ pub fn bring_up() -> ActiveSummary {
         scratchpads: scratchpads_total,
         connected_ports: connected_total,
         enabled_ports: enabled_total,
-        usb_devices: usb_total,
-        hid_keyboards: keyboard_total,
-        hid_mice: mouse_total,
+        usb_devices: 0,
+        hid_keyboards: 0,
+        hid_mice: 0,
         error: if active { None } else { Some("all-xhci-init-failed") },
     }
 }

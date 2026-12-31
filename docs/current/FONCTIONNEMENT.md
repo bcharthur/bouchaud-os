@@ -78,7 +78,7 @@ Les réglages FIFO du RTL8168h (`regle_le_8168h`) reprennent `rtl_hw_start_8168h
 |---|---|---|---|---|
 | NVMe | Disque interne : système A/B, données, boîte noire | Demandes de blocs (LBA, nombre, tampon) | Blocs lus/écrits par DMA, files de soumission/complétion | `drivers/block/nvme.rs`, `nvme/` |
 | ATA | Disques IDE sous QEMU | Idem | Idem (DMA, repli PIO) | `drivers/block/ata*.rs` |
-| xHCI + USB | Clavier, souris, clés USB, Bluetooth sur le Trigkey | Événements de l'anneau d'événements xHCI | Rapports HID, blocs de stockage, commandes HCI | `drivers/usb/xhci_active.rs`, `hid/`, `stockage/` |
+| xHCI + USB | Clavier, souris, clés USB, Bluetooth sur le Trigkey | Événements de l'anneau xHCI ; descripteurs et rapports transmis tels quels à `/bin/usbd` | Touches et mouvements bornés, blocs de stockage, commandes HCI | `drivers/usb/xhci_active.rs`, `service.rs`, `stockage/` ; descripteurs, concentrateurs et rapports dans `userland/services/usbd` |
 | PS/2 | Clavier et souris sous QEMU | Scancodes, paquets souris (IRQ 1 et 12) | Événements `Key`, déplacements | `drivers/input/` |
 | RTL8168 | Ethernet du Trigkey | Trames DMA de la carte | Trames vers `net/` ; trames émises | `drivers/network/rtl8168.rs`, `anneau_rx.rs` |
 | e1000 | Ethernet sous QEMU ; façade commune des deux cartes filaires | Idem | Idem | `drivers/network/e1000.rs` |
