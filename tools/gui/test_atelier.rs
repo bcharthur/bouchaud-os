@@ -1151,13 +1151,17 @@ fn le_lanceur_range_ses_applications_sans_chevauchement_et_le_clic_les_designe()
 #[test]
 fn la_recherche_ignore_accents_et_majuscules_et_classe_les_debuts_de_nom() {
     let noms = ["Terminal", "Notes", "Téléchargements", "mes notes.txt", "Insights", "annotes"];
-    assert_eq!(recherche::meilleurs("tele", noms.iter().copied()), vec![2]);
+    assert_eq!(recherche::meilleurs("tele", noms.iter().map(|n| (*n, ""))), vec![2]);
     // Debut du nom, puis debut d'un mot, puis milieu.
-    assert_eq!(recherche::meilleurs("NOTE", noms.iter().copied()), vec![1, 3, 5]);
-    assert!(recherche::meilleurs("", noms.iter().copied()).is_empty());
-    assert!(recherche::meilleurs("zzz", noms.iter().copied()).is_empty());
+    assert_eq!(recherche::meilleurs("NOTE", noms.iter().map(|n| (*n, ""))), vec![1, 3, 5]);
+    assert!(recherche::meilleurs("", noms.iter().map(|n| (*n, ""))).is_empty());
+    // Le nom passe devant le mot-cle, meme place apres ; le mot-cle trouve encore.
+    let veille = [("Énergie", "batterie veille"), ("Mettre en veille", ""), ("Notes", "")];
+    assert_eq!(recherche::meilleurs("veille", veille.iter().copied()), vec![1, 0]);
+    assert_eq!(recherche::meilleurs("batterie", veille.iter().copied()), vec![0]);
+    assert!(recherche::meilleurs("zzz", noms.iter().map(|n| (*n, ""))).is_empty());
     let beaucoup: Vec<String> = (0..30).map(|i| format!("note {i}")).collect();
-    assert_eq!(recherche::meilleurs("note", beaucoup.iter().map(|s| s.as_str())).len(),
+    assert_eq!(recherche::meilleurs("note", beaucoup.iter().map(|s| (s.as_str(), ""))).len(),
         recherche::MAX_RESULTATS);
 }
 

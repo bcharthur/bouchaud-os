@@ -65,6 +65,9 @@ pub struct Client {
     face: usize,
     drapeaux: (bool, bool, bool),
     composable: (usize, usize),
+    /// Le banc de dechirure mesure-t-il, et ce qu'a lu la composition en cours.
+    mesure: bool,
+    dechirure: core::cell::Cell<(bool, u32, bool)>,
     // Ce que le noyau sait deja : inutile de le lui redire a chaque tour.
     accorde: Option<(usize, usize, bool)>,
     foyer: Option<bool>,
@@ -91,7 +94,7 @@ impl Client {
         let mut c = Client { pid, etat: Etat::Demarrage, titre: titre.into(), image: image.into(), surface, taille_demandee: None,
             taille_accordee: None, plein_ecran_demande: None, avis: Vec::new(), ilots: None, degat_gpu: Rect::default(),
             fermeture_demandee: false, trames: 0, evenements_perdus: 0, jauge: Jauge::neuve(crate::kernel::timer::monotonic_ms()),
-            degat: Rect::default(), sorti: false, face: 0, drapeaux: (false, false, false), composable: (0, 0), accorde: None, foyer: None, ide: None };
+            degat: Rect::default(), sorti: false, face: 0, drapeaux: (false, false, false), composable: (0, 0), mesure: f.mesure, dechirure: Default::default(), accorde: None, foyer: None, ide: None };
         if let Some(e) = appel::client_etat(pid) { c.recoit(e); }
         c.abime_tout();
         Ok(c)
@@ -117,6 +120,9 @@ impl Client {
     }
 
     pub fn pompe(&mut self) -> bool {
+        // Le bilan est tenu par le noyau : deux points suffisent a lui dire si la face lue etait mixte.
+        let (vu, reference, mixte) = self.dechirure.take();
+        if vu { appel::client_lu(self.pid, alloc::vec![reference, if mixte { !reference } else { reference }]); }
         let Some((change, e)) = appel::client_pompe(self.pid) else {
             self.sorti = true;
             self.etat = Etat::Termine;
@@ -148,8 +154,9 @@ impl Client {
         visibles: &'a [crate::drivers::composition_gpu::R]) -> crate::drivers::virtio_gpu::CoucheGpu<'a> {
         crate::drivers::virtio_gpu::CoucheGpu { pid: self.pid, face: self.face as u32, sale, origine, visibles }
     }
-    /// La mesure de dechirure lit la face depuis le noyau (banc) : rien a en dire ici.
-    pub fn note_lecture(&self, _pixels: &[u32]) {}
+    pub fn note_lecture(&self, pixels: &[u32]) {
+        if self.mesure { self.dechirure.set(crate::gui::surface_tampons::releve(self.dechirure.get(), pixels)); }
+    }
 
     pub fn tic_jauge(&mut self, maintenant_ms: u64) -> bool {
         let avant = self.jauge.visible();
