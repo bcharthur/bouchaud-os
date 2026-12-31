@@ -49,7 +49,7 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 
 Annuler est un geste comme un autre : il s'inscrit et s'annule. Un curseur tiré compte pour un geste.
 
-`BOUCHAUD_POURQUOI_V1`. La même page répond à « qui a utilisé Internet, aujourd'hui et hier » et « quel programme a modifié mes derniers documents ». Fichiers y répond pour un document (clic droit, « Pourquoi ce fichier a changé »), le Terminal avec `pourquoi FICHIER` et `pourquoi internet [hier]`, l'Assistant en français.
+`BOUCHAUD_POURQUOI_V1`. La même page répond à « qui a utilisé Internet, aujourd'hui et hier » et « quel programme a modifié mes derniers documents ». Fichiers y répond pour un document (clic droit, « Qui a changé ce fichier »), le Terminal avec `pourquoi FICHIER` et `pourquoi internet [hier]`, l'Assistant en français.
 
 - Un document est un fichier de votre dossier personnel, hors fichiers cachés et applications. On retient le dernier programme qui l'a écrit, quand, et combien de fois (1 000 fichiers).
 - Pour Internet on retient, trente jours, le volume par programme et par destination. Du navigateur, seulement le volume : jamais les sites.

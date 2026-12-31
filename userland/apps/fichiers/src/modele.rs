@@ -621,7 +621,7 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::OuvrirNotes => "Ouvrir dans Notes",
         Action::CopierChemin => if sur_element { "Copier le chemin" } else { "Copier le chemin du dossier" },
         Action::Proprietes => "Propri\u{e9}t\u{e9}s",
-        Action::Pourquoi => "Pourquoi ce fichier a chang\u{e9}",
+        Action::Pourquoi => "Qui a chang\u{e9} ce fichier",
         Action::VueGrille => "Afficher en grille",
         Action::VueListe => "Afficher en liste",
         Action::NouveauDossier => "Nouveau dossier",

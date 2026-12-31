@@ -111,7 +111,6 @@ pub fn installe() {
     mono.dedup();
     if let Some(octets) = crate::gui::font::ascendante_mono(MONO).and_then(|asc| serialise(MONO, asc, &mono, |c| crate::gui::font::glyphe_mono(c, MONO))) {
         crate::kernel::sysroot::ecrit_binaire_public(dossier, &alloc::format!("mono-{}.bin", MONO), &octets, 0o444);
-        publies += 1;
     }
     crate::serial_println!("BOUCHAUD_ATLAS_POLICE tailles={} repertoire={} mono={}", publies, REPERTOIRE, mono.len());
 }
