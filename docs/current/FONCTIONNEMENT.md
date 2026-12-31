@@ -37,8 +37,8 @@ Le code de `src/net/` est rangé par couche (`src/net/mod.rs`, en-tête). Le tab
 | **2 Liaison** | Trames Ethernet entre deux machines du même réseau, adresses MAC | `drivers/network/{rtl8168,e1000}.rs` (anneaux DMA), `net/link/ethernet.rs`, `net/link/arp.rs`, `net/wifi/` (802.11, WPA2) | Trame brute de l'anneau de réception de la carte | Charge utile IPv4 ou ARP ; une trame ARP-réponse pour qui nous demande |
 | **3 Réseau** | Datagrammes IPv4 de bout en bout, routage vers la passerelle | `net/internet/ipv4.rs`, `icmp.rs`, `net/stack.rs` | Paquet IPv4 | Segment TCP ou datagramme UDP vers la bonne socket ; réponse `ping` |
 | **4 Transport** | Flux fiable (TCP) ou datagrammes (UDP), ports | `net/transport/tcp.rs` (`TcpConn` : retransmission, RTT), `udp.rs`, `smol_tcp.rs` (smoltcp, utilisé par BRDP) | Segment ou datagramme | Octets ordonnés et acquittés pour l'application |
-| **5 Session** | Négociation et clés d'une session chiffrée | `net/security/tls/handshake.rs` | ClientHello / ServerHello | Clés de trafic, certificat vérifié |
-| **6 Présentation** | Chiffrement des enregistrements, décompression | `net/security/tls/record.rs` (AES-GCM, ChaCha20), `net/encoding/inflate.rs` | Enregistrements chiffrés, corps compressés | Texte clair, corps décompressé |
+| **5 Session** | Négociation et clés d'une session chiffrée | `system/tls-core/src/handshake.rs` (anneau 3) | ClientHello / ServerHello | Clés de trafic, certificat vérifié |
+| **6 Présentation** | Chiffrement des enregistrements, décompression | `system/tls-core/src/record.rs` (AES-GCM, ChaCha20, anneau 3), `net/encoding/inflate.rs` | Enregistrements chiffrés, corps compressés | Texte clair, corps décompressé |
 | **7 Application** | Les protocoles que voit l'utilisateur | `net/application/{dhcp,dns,http,http2,hpack,cookies}.rs` | Réponses des serveurs | Adresse IP (DHCP), noms résolus (DNS), pages (HTTP) |
 
 ### Chemin d'une trame reçue

@@ -140,10 +140,12 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Mesures : températures, fréquences, puissance, carte graphique | ✅ AMD Cezanne seulement | Machine réelle |
 | Les mêmes mesures en JSON (`/proc/bouchaud/metrics.json`), pour un outil ou une IA | ✅ | Machine réelle |
 | Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
+| Sauvegarder Documents et Images sur une clé USB, en gardant les anciennes versions | ✅ à la demande | Émulateur |
 | Notes, Fichiers | ✅ | Machine réelle |
 | Bouchaud Commande : demander en français, chercher une commande avec `/`, ouvrir ou fermer une application, interroger l'Assistant | ✅ | Machine réelle |
 | Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
 | L'Assistant agit : « passe le bureau en mode sombre », « baisse le son », « ouvre la calculatrice » ; le système demande l'accord | ✅ | Machine réelle pour l'apparence, émulateur pour le reste |
+| Loupe d'écran de 125 à 400 % et contraste renforcé, dans toutes les applications | ✅ | Émulateur |
 | Permissions par application : réseau, documents, clés USB, carte graphique | ✅ [limites](docs/current/KNOWN_LIMITATIONS.md) | Machine réelle pour la carte graphique ; les quatre sous émulateur |
 | `diagnostic` : dire en français ce qui ralentit ou chauffe | ✅ | Machine réelle |
 | Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
@@ -158,12 +160,15 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Une application tombe : le bureau reste, elle se rouvre d'un clic | ✅ | Émulateur |
 | Relais : un fichier entre un téléphone et l'ordinateur, par un code à scanner | ⚠️ non chiffré, chez soi seulement ; jamais essayé avec un vrai téléphone | Machine réelle depuis un PC |
 | Les applications se mettent à jour seules, et reviennent en arrière si la nouvelle version tombe | ✅ | Émulateur |
+| Versions d'avant de vos fichiers, et « Remettre à sa place » | ✅ [comment](docs/current/STOCKAGE_S1.md#5-les-versions-davant-bouchaud_avant_v1) | Émulateur |
+| Mot de passe à l'ouverture, fichiers illisibles sans lui | ⚠️ à activer dans les Réglages ; réglages et mots de passe Wi‑Fi restent en clair | Émulateur |
 | Une clé d'éditeur volée se retire de toutes les machines | ✅ | Émulateur |
 | Échange de clés et signatures qui résistent à un ordinateur quantique | ✅ [ce qui est couvert](docs/current/SECURITY_MODEL.md#face-à-un-ordinateur-quantique-bouchaud_post_quantique_v1) | Machine réelle pour les connexions, émulateur pour les signatures |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
 | 3D par le GPU AMD, en fenêtre : OpenGL et Vulkan | ⚠️ endurance et suites publiques de tests non jouées | Machine réelle |
-| Gestion d'énergie, veille | ❌ | — |
+| Ordinateur portable : batterie, autonomie, chargeur, capot, bouton de marche, pavé tactile | ✅ [ce qui est lu](docs/current/MATERIEL.md) | Émulateur ; aucun vrai portable essayé |
+| Mise en veille : applications gelées, écran éteint, réveil au clavier ou à la souris | ✅ à la demande ou après un délai. Le processeur ralentit mais la mémoire reste alimentée | Émulateur |
 
 ## Construire et démarrer
 
@@ -195,7 +200,7 @@ Profil Performance, GPU, DOOM, UEFI : [guide de construction](docs/current/CONST
 
 ## Ce qui manque encore
 
-Le plus important, sans détour : les données gardées tiennent dans 64 Mio non chiffrés, le bureau et les pilotes tournent encore dans le noyau, et une seule machine réelle est qualifiée. [La liste complète](docs/VISION.md#ce-qui-manque-du-plus-grave-au-moins-grave)
+Le plus important, sans détour : le nouveau stockage n'est prouvé que dans l'émulateur, le bureau et les pilotes tournent encore dans le noyau, et une seule machine réelle est qualifiée. [La liste complète](docs/VISION.md#ce-qui-manque-du-plus-grave-au-moins-grave)
 
 Aucune version stable n'est publiée à ce jour : [ce qui reste à prouver](docs/current/STATUS_CURRENT.md#où-en-est-la-stabilisation). Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/current/CI_AND_PROOFS.md)
 

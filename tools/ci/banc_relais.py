@@ -63,6 +63,7 @@ class Banc(banc_service.Banc):
                         "-I", str(RACINE / "userland/libs/mesures"), "-o", str(scen / "bin/permissions-gui"),
                         str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True, stdout=subprocess.DEVNULL)
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/usr/share/bouchaud/applications/Relais.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",

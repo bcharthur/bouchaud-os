@@ -718,6 +718,24 @@ impl FileSystem {
         self.recycle(idx);
     }
 
+    /// Retire un dossier vide qu'un programme designe peut-etre encore : il ne
+    /// contient plus rien, ne se nomme plus, et son numero ne sert a rien d'autre
+    /// avant `oublie_dossier`.
+    pub fn enterre_dossier(&mut self, idx: usize) -> bool {
+        if idx == 0 || !self.nodes.get(idx).is_some_and(|n| n.used && n.kind == NodeKind::Dir && n.parent != idx) || !self.is_empty_dir(idx) {
+            return false;
+        }
+        self.detache(idx);
+        self.nodes[idx].parent = idx;
+        self.nodes[idx].supprime = true;
+        self.nodes[idx].set_name("(dossier retir\u{e9})");
+        true
+    }
+
+    pub fn oublie_dossier(&mut self, idx: usize) {
+        if self.nodes.get(idx).is_some_and(|n| n.used && n.supprime && n.kind == NodeKind::Dir) { self.recycle(idx); }
+    }
+
     pub fn touch_at(&mut self, parent: usize, name: &str) -> Result<usize, &'static str> {
         if !self.nodes.get(parent).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
             return Err("parent not a directory");

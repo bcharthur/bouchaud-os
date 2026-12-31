@@ -140,7 +140,10 @@ pub fn oublie(application: &str) {
 /// `pourquoi [internet [hier] | FICHIER]`
 pub fn raconte(argv: &[&str], cwd: usize) -> Result<String, String> {
     // Sans ce qui est garde sur le disque, « personne ne l'a modifie » serait faux.
-    crate::fs::atelier::attend(3_000);
+    let debut = crate::kernel::timer::monotonic_ms();
+    while crate::platform::pc::installation::montage_en_cours() && !crate::fs::atelier::pret() && crate::kernel::timer::monotonic_ms() - debut < 5_000 {
+        task::sleep_ticks(1);
+    }
     if !charge() && crate::fs::atelier::attendu() { return Err(String::from("votre dossier personnel n'est pas ouvert : réessayez dans un instant")); }
     range();
     let maintenant = maintenant_s();
@@ -174,6 +177,13 @@ fn phrase(chemin: &str) -> String {
         None if !document(chemin) => String::from("Ce n'est pas un de vos documents : le système ne suit que votre dossier personnel."),
         None => String::from("Personne ne l'a modifié depuis que ce suivi existe."),
     }
+}
+
+/// Pour la page Historique des Reglages.
+pub fn lignes(t: &mut String) {
+    let maintenant = maintenant_s();
+    t.push_str(&INTERNET.lock().lignes(jour_local(maintenant)));
+    t.push_str(&AUTEURS.lock().lignes(maintenant));
 }
 
 /// `/proc/bouchaud/pourquoi`, pour Fichiers : `chemin TAB phrase`.

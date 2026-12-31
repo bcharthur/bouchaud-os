@@ -14,7 +14,8 @@
 //! Aucune ecriture hors du volume STATE, aucune si la relecture n'a pas ete
 //! complete.
 
-use super::atelier_format::{self as format, Entree, Etendue, Superbloc, SECTEUR};
+use super::atelier_format::{self as format, Avant, Entree, Etendue, Superbloc, SECTEUR};
+use super::chiffrement;
 use super::durabilite::{Echec, Verdict};
 use super::ramfs::{fs, FileSystem, NodeKind};
 use crate::drivers::bloc::{self, Volume};
@@ -39,6 +40,8 @@ const ABSENT: u8 = 0;
 const PRET: u8 = 1;
 const ECHEC: u8 = 2;
 const LECTURE: u8 = 3;
+/// Chiffre, il attend le mot de passe.
+const FERME: u8 = 4;
 static ETAT: AtomicU8 = AtomicU8::new(ABSENT);
 static RACINE_NOEUD: AtomicUsize = AtomicUsize::new(usize::MAX);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -62,6 +65,15 @@ pub fn pret() -> bool { ETAT.load(Acquire) == PRET }
 /// Un disque porte le dossier personnel, et il n'est pas (encore) relu.
 pub fn attendu() -> bool { !pret() && (crate::platform::pc::installation::montage_en_cours() || disque_utilisable()) }
 
+/// BOUCHAUD_CHIFFREMENT_V1 : le volume attend son mot de passe.
+pub fn ferme() -> bool { ETAT.load(Acquire) == FERME }
+
+/// Sait-on deja si ce volume attend un mot de passe ?
+pub fn connu() -> bool { ETAT.load(Acquire) != ABSENT }
+
+/// Le chiffrement peut-il se proposer ?
+pub fn chiffrable() -> bool { pret() && !chiffrement::actif() && super::chiffre_format::processeur() }
+
 /// Attend la fin d'une relecture en cours, `ms` au plus. Vrai : la zone est la.
 pub fn attend(ms: u64) -> bool {
     let fin = crate::kernel::timer::monotonic_ms() + ms;
@@ -78,7 +90,7 @@ fn lit(lba: u64, octets: usize) -> Option<Vec<u8>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n * SECTEUR).ok()?;
     v.resize(n * SECTEUR, 0);
-    if n != 0 && bloc::lit(Volume::DONNEES, lba, n, &mut v).blocs() != n {
+    if n != 0 && chiffrement::lit(lba, n, &mut v) != n {
         return None;
     }
     v.truncate(octets);
@@ -88,7 +100,7 @@ fn lit(lba: u64, octets: usize) -> Option<Vec<u8>> {
 fn ecrit(lba: u64, octets: &[u8]) -> bool {
     let entiers = octets.len() / SECTEUR;
     let (tete, fin) = octets.split_at(entiers * SECTEUR);
-    if entiers != 0 && bloc::ecrit(Volume::DONNEES, lba, entiers, tete).blocs() != entiers {
+    if !chiffrement::ecrit(lba, tete) {
         return false;
     }
     if fin.is_empty() {
@@ -96,7 +108,7 @@ fn ecrit(lba: u64, octets: &[u8]) -> bool {
     }
     let mut s = [0u8; SECTEUR];
     s[..fin.len()].copy_from_slice(fin);
-    bloc::ecrit(Volume::DONNEES, lba + entiers as u64, 1, &s).blocs() == 1
+    chiffrement::ecrit(lba + entiers as u64, &s)
 }
 
 /// STATE est monte, assez grand, en secteurs de 512 octets.
@@ -173,6 +185,10 @@ pub fn cache_ecrit(empreinte: &[u8], octets: &[u8], sert: &dyn Fn(&[u8; 32]) -> 
 struct Disque {
     emplacement: usize,
     generation: u64,
+    /// L'etat commis, `None` tant que la zone n'a jamais servi.
+    commis: Option<Avant>,
+    /// Les etats d'avant et leurs etendues, du plus ancien au plus recent.
+    avant: Vec<(Avant, Vec<(u64, u64)>)>,
     /// Etendues de l'etat commis, table comprise.
     occupees: Vec<(u64, u64)>,
     /// Version de noeud -> contenu deja sur le disque. Une version n'est
@@ -181,6 +197,64 @@ struct Disque {
 }
 
 static DISQUE: SleepMutex<Option<Disque>> = SleepMutex::new(None);
+
+impl Disque {
+    /// Tout ce qu'une transaction ne doit pas reecrire : l'etat commis, les etats
+    /// d'avant, et les contenus que quelqu'un lit encore.
+    fn tenues(&self) -> Vec<(u64, u64)> {
+        let lus: Vec<(u64, u64)> = super::backing::contenus_tenus().iter().map(|e| (e.lba, format::secteurs(e.octets as usize))).collect();
+        format::etendues_uniques(self.avant.iter().map(|a| a.1.as_slice()).chain([self.occupees.as_slice(), lus.as_slice()]))
+    }
+
+    /// Bascule sur `etat`. En echec, le superbloc a peut-etre atteint le disque :
+    /// on ne sait plus quel etat est commis, donc plus ce qui est libre. Plus
+    /// rien n'est ecrit.
+    fn bascule(&mut self, etat: Avant, avant: Vec<(Avant, Vec<(u64, u64)>)>) -> Result<(), &'static str> {
+        let mut cases = [Avant::default(); format::AVANT_MAX];
+        for (case, a) in cases.iter_mut().zip(&avant) { *case = a.0; }
+        let s = Superbloc {
+            generation: self.generation + 1, table_lba: etat.table_lba, table_octets: etat.table_octets,
+            entrees: etat.entrees, somme_table: etat.somme_table, date: etat.date, avant: cases,
+            chiffree: chiffrement::actif(),
+        };
+        let place = 1 - self.emplacement;
+        if !ecrit(format::ZONE_DEBUT + format::EMPLACEMENTS[place], &s.encode()) || !bloc::vidange_aboutie(Volume::DONNEES) {
+            ETAT.store(ECHEC, Release);
+            return Err("superbloc_incertain");
+        }
+        (self.emplacement, self.generation, self.commis, self.avant) = (place, s.generation, Some(etat), avant);
+        super::avant::montre(self.avant.iter().map(|a| a.0));
+        Ok(())
+    }
+
+    /// Plus de place : l'etat le plus ancien rend la sienne. Faux s'il n'y en a pas.
+    fn oublie_le_plus_ancien(&mut self) -> Result<bool, &'static str> {
+        let Some(commis) = self.commis.filter(|_| !self.avant.is_empty()) else { return Ok(false) };
+        let parti = self.avant[0].0;
+        self.bascule(commis, self.avant[1..].to_vec())?;
+        crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=place restent={}", parti.date, self.avant.len());
+        Ok(true)
+    }
+}
+
+/// La table d'un etat d'avant, si elle est encore entiere.
+pub fn table_avant(a: &Avant) -> Option<Vec<Entree>> {
+    let table = lit(format::ZONE_DEBUT + a.table_lba, a.table_octets as usize)?;
+    if format::somme(&table) != a.somme_table { return None; }
+    format::decode_table(&table, a.entrees as usize)
+}
+
+/// Un petit contenu d'un etat d'avant (la cible d'un lien).
+pub fn contenu_avant(e: &Etendue) -> Option<Vec<u8>> {
+    lit(format::ZONE_DEBUT + e.lba, e.octets as usize).filter(|c| format::somme(c) == e.somme)
+}
+
+fn etendues_de(a: &Avant, entrees: &[Entree]) -> Vec<(u64, u64)> {
+    let mut v: Vec<(u64, u64)> = entrees.iter().filter(|e| e.contenu.octets != 0)
+        .map(|e| (e.contenu.lba, format::secteurs(e.contenu.octets as usize))).collect();
+    v.push((a.table_lba, format::secteurs(a.table_octets as usize)));
+    format::etendues_uniques([v.as_slice()].into_iter())
+}
 
 /// Un releve coherent de l'arborescence, sans les contenus.
 struct Releve {
@@ -273,6 +347,15 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     r
 }
 
+/// Octets que seuls les etats d'avant occupent, et leur nombre.
+pub fn occupation_avant() -> Option<(u64, usize)> {
+    let garde = DISQUE.try_lock()?;
+    let d = garde.as_ref()?;
+    let total: u64 = format::etendues_uniques(d.avant.iter().map(|a| a.1.as_slice()).chain([d.occupees.as_slice()])).iter().map(|e| e.1).sum();
+    let present: u64 = d.occupees.iter().map(|e| e.1).sum();
+    Some((total.saturating_sub(present) * SECTEUR as u64, d.avant.len()))
+}
+
 /// Octets (occupes, total) du volume personnel. `None` sans volume, ou pendant
 /// une ecriture : un releve n'attend pas le disque.
 pub fn occupation() -> Option<(u64, u64)> {
@@ -285,7 +368,7 @@ pub fn occupation() -> Option<(u64, u64)> {
 pub fn synchronise() -> Verdict {
     match ETAT.load(Acquire) {
         ABSENT => return Err(Echec::SansZone),
-        ECHEC => return Err(Echec::MontageIncomplet),
+        ECHEC | FERME => return Err(Echec::MontageIncomplet),
         _ => {}
     }
     let mut garde = DISQUE.lock();
@@ -295,7 +378,17 @@ pub fn synchronise() -> Verdict {
         return Ok(0);
     }
     let debut = crate::kernel::timer::monotonic_ms();
-    match transaction(disque) {
+    let resultat = loop {
+        match transaction(disque) {
+            Err("zone_pleine") => match disque.oublie_le_plus_ancien() {
+                Ok(true) => continue,
+                Ok(false) => break Err("zone_pleine"),
+                Err(raison) => break Err(raison),
+            },
+            r => break r,
+        }
+    };
+    match resultat {
         Ok((entrees, ecrits, octets)) => {
             ECRITE.fetch_max(generation, AcqRel);
             let ms = crate::kernel::timer::monotonic_ms().saturating_sub(debut);
@@ -390,7 +483,7 @@ pub fn lit_contenu(e: &Etendue, debut: usize, sortie: &mut [u8]) -> usize {
     }
     if debut % SECTEUR == 0 && voulu % SECTEUR == 0 {
         let n = fin - premier;
-        return bloc::lit(Volume::DONNEES, lba, n, &mut sortie[..voulu]).blocs().min(n) * SECTEUR;
+        return chiffrement::lit(lba, n, &mut sortie[..voulu]).min(n) * SECTEUR;
     }
     match lit(lba, (fin - premier) * SECTEUR) {
         Some(v) => {
@@ -575,7 +668,7 @@ fn allege() -> (usize, usize) {
 
 fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static str> {
     let racine = racine_noeud();
-    let mut libre = format::Allocateur::depuis(disque.occupees.clone()).ok_or("etendues")?;
+    let mut libre = format::Allocateur::depuis(disque.tenues()).ok_or("etendues")?;
     // Les etendues ecrites ici ne deviennent « connues » qu'au commit.
     let mut neufs: BTreeMap<u64, Etendue> = BTreeMap::new();
     let mut octets = 0;
@@ -614,8 +707,10 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
             for &(e, _, version) in &r.fichiers {
                 r.entrees[e].contenu = *neufs.get(&version).or_else(|| disque.connus.get(&version)).ok_or("version")?;
             }
-            disque.connus.append(&mut neufs.clone());
-            let vivantes: BTreeMap<u64, Etendue> = r.fichiers.iter().filter_map(|f| disque.connus.get_key_value(&f.2)).map(|(k, v)| (*k, *v)).collect();
+            // `connus` ne change qu'au commit : ce qu'une transaction manquee a
+            // ecrit n'est garde par rien, la suivante peut passer dessus.
+            let vivantes: BTreeMap<u64, Etendue> = r.fichiers.iter()
+                .filter_map(|f| neufs.get_key_value(&f.2).or_else(|| disque.connus.get_key_value(&f.2))).map(|(k, v)| (*k, *v)).collect();
             break (r, vivantes);
         }
         tour += 1;
@@ -646,29 +741,29 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
     if !ecrit(format::ZONE_DEBUT + lba, &table) || !bloc::vidange_aboutie(Volume::DONNEES) {
         return Err("table");
     }
-    let s = Superbloc {
-        generation: disque.generation + 1,
+    let maintenant = crate::kernel::abi::unix_time();
+    let etat = Avant {
+        date: maintenant,
         table_lba: lba,
         table_octets: table.len() as u32,
         entrees: releve.entrees.len() as u32,
         somme_table: format::somme(&table),
     };
-    let place = 1 - disque.emplacement;
-    if !ecrit(format::ZONE_DEBUT + format::EMPLACEMENTS[place], &s.encode()) || !bloc::vidange_aboutie(Volume::DONNEES) {
-        // Le superbloc a peut-etre atteint le disque : on ne sait plus quel
-        // etat est commis, donc plus ce qui est libre. Plus rien n'est ecrit.
-        ETAT.store(ECHEC, Release);
-        return Err("superbloc_incertain");
+    // L'etat remplace est encore entier : le garder ne coute que sa place.
+    let mut avant = disque.avant.clone();
+    if let Some(commis) = disque.commis.filter(|c| c.entrees != 0 && format::avant_du(avant.last().map(|a| a.0.date), maintenant)) {
+        avant.push((commis, disque.occupees.clone()));
     }
+    let dates: Vec<u64> = avant.iter().map(|a| a.0.date).collect();
+    for i in format::avant_a_oublier(&dates, maintenant).into_iter().rev() { avant.remove(i); }
+    disque.bascule(etat, avant)?;
     let mut occupees: Vec<(u64, u64)> = vivantes.values().map(|e| (e.lba, format::secteurs(e.octets as usize))).collect();
     occupees.push((lba, format::secteurs(table.len())));
-    // Supprime mais encore ouvert, un fichier garde sa place jusqu'a la fin.
-    let commises: alloc::collections::BTreeSet<u64> = vivantes.values().map(|e| e.lba).collect();
-    occupees.extend(super::backing::contenus_atelier().iter()
-        .filter(|(_, e)| !commises.contains(&e.lba))
-        .map(|(_, e)| (e.lba, format::secteurs(e.octets as usize))));
-    *disque = Disque { emplacement: place, generation: s.generation, occupees, connus: entrees.1.clone() };
-    Ok((s.entrees as usize, neufs.len(), octets))
+    // Un fichier supprime mais encore ouvert garde sa place : `Disque::tenues`.
+    occupees = format::etendues_uniques([occupees.as_slice()].into_iter());
+    let nombre = releve.entrees.len();
+    (disque.occupees, disque.connus) = (occupees, entrees.1.clone());
+    Ok((nombre, neufs.len(), octets))
 }
 
 // --- demarrage -----------------------------------------------------------------
@@ -684,8 +779,21 @@ pub fn demarre() {
         crate::serial_println!("ATELIER_ABSENT blocs={}", bloc::descripteur(Volume::DONNEES).blocs);
         return;
     }
+    match chiffrement::prepare() {
+        Ok(false) => ETAT.store(LECTURE, Release),
+        Ok(true) => {
+            ETAT.store(FERME, Release);
+            crate::serial_println!("ATELIER_FERME raison=mot_de_passe_attendu");
+            // Ce fil-ci n'a plus que cela a faire : la suite depend du volume.
+            while ETAT.load(Acquire) == FERME { crate::kernel::task::sleep_ticks(20); }
+        }
+        Err(raison) => {
+            ETAT.store(ECHEC, Release);
+            crate::serial_println!("ATELIER_MONTAGE_ECHEC raison={} consequence=disque_preserve", raison);
+            return;
+        }
+    }
     let debut = crate::kernel::timer::monotonic_ms();
-    ETAT.store(LECTURE, Release);
     match monte() {
         Ok((disque, fichiers, octets)) => {
             crate::serial_println!("ATELIER_MONTE generation={} entrees={} octets={} ms={}",
@@ -693,9 +801,10 @@ pub fn demarre() {
             *DISQUE.lock() = Some(disque);
             ECRITE.store(GENERATION.load(Acquire), Release);
             ETAT.store(PRET, Release);
-            super::dossiers::relie_telechargements();
+            super::dossiers::relie_au_grand_volume();
             crate::kernel::task::spawn_noyau(fil, "atelier-durable");
             crate::kernel::task::spawn_noyau(verifie, "atelier-verifie");
+            if chiffrement::progression().is_some() { crate::kernel::task::spawn_noyau(convertit, "atelier-chiffre"); }
         }
         Err(raison) => {
             ETAT.store(ECHEC, Release);
@@ -704,6 +813,79 @@ pub fn demarre() {
     }
     #[cfg(volume_rr)]
     super::volume_rr::charge_depuis_le_cache();
+}
+
+/// Presente le mot de passe, ou la cle de secours, d'un volume ferme.
+pub fn ouvre(secret: &str) -> Result<bool, &'static str> {
+    if !ferme() { return Err("volume_ouvert"); }
+    let ouvert = chiffrement::ouvre(secret)?;
+    if ouvert { let _ = ETAT.compare_exchange(FERME, LECTURE, AcqRel, Acquire); }
+    Ok(ouvert)
+}
+
+/// Chiffre le volume, et ce qu'il contient deja, sous `secret`. Rend la cle de
+/// secours aussitot ; la conversion se fait pendant qu'on travaille.
+pub fn chiffre(secret: &str) -> Result<String, &'static str> {
+    if !chiffrable() { return Err("volume_non_chiffrable"); }
+    let secours = {
+        let mut garde = DISQUE.lock();
+        let disque = garde.as_mut().ok_or("volume_absent")?;
+        let secours = chiffrement::commence(secret)?;
+        // Les deux superblocs disent « chiffre » avant que rien ne le soit : un
+        // noyau d'avant ne doit plus rien ecrire ici.
+        if let Some(commis) = disque.commis {
+            for _ in 0..2 { disque.bascule(commis, disque.avant.clone())?; }
+        }
+        secours
+    };
+    crate::serial_println!("BOUCHAUD_CHIFFREMENT commence");
+    if !crate::kernel::task::spawn_noyau(convertit, "atelier-chiffre") {
+        crate::serial_println!("BOUCHAUD_CHIFFREMENT suspendu raison=fil-refuse reprise=prochain-demarrage");
+    }
+    Ok(secours)
+}
+
+fn convertit() -> ! {
+    let debut = crate::kernel::timer::monotonic_ms();
+    let mut tampon = vec![0u8; chiffrement::TRANCHE as usize * SECTEUR];
+    // D'abord : tant que `/persist` garde l'empreinte du mot de passe, chiffrer ne
+    // vaut que ce qu'elle vaut.
+    match super::persistance::oublie_le_mot_de_passe() {
+        Some(n) => crate::serial_println!("BOUCHAUD_CHIFFREMENT empreintes_retirees={}", n),
+        None => {
+            crate::serial_println!("BOUCHAUD_CHIFFREMENT suspendu raison=empreinte reprise=prochain-demarrage");
+            crate::kernel::task::exit_current(1);
+        }
+    }
+    // Un commit seul peut rendre utile un secteur libre.
+    let mut tenues: (u64, Vec<(u64, u64)>) = (u64::MAX, Vec::new());
+    loop {
+        let r = {
+            let garde = DISQUE.lock();
+            match garde.as_ref() {
+                Some(d) if ETAT.load(Acquire) != ECHEC => {
+                    if tenues.0 != d.generation { tenues = (d.generation, d.tenues()); }
+                    chiffrement::avance(&tenues.1, &mut tampon)
+                }
+                _ => Err("volume_absent"),
+            }
+        };
+        match r {
+            Ok(false) => crate::kernel::task::sleep_ticks(2),
+            Ok(true) => {
+                crate::kernel::historique::note("Vos fichiers sont chiffrés", "La conversion demandée dans les Réglages est finie", "", "");
+                crate::serial_println!("BOUCHAUD_CHIFFREMENT fini ms={}", crate::kernel::timer::monotonic_ms().saturating_sub(debut));
+                crate::kernel::task::exit_current(0);
+            }
+            Err(raison) => {
+                // On ne sait plus ou en est le disque : plus rien n'y est ecrit, et
+                // le prochain demarrage reprend au journal.
+                ETAT.store(ECHEC, Release);
+                crate::serial_println!("BOUCHAUD_CHIFFREMENT echec raison={} consequence=lecture_seule", raison);
+                crate::kernel::task::exit_current(1);
+            }
+        }
+    }
 }
 
 fn monte() -> Result<(Disque, usize, usize), &'static str> {
@@ -728,11 +910,12 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
     let lit_place = |i: usize| lit(format::ZONE_DEBUT + format::EMPLACEMENTS[i], SECTEUR).ok_or("superbloc_illisible");
     let (a, b) = (lit_place(0)?, lit_place(1)?);
     let (emplacement, s) = match format::etat(&a, &b) {
+        format::Etat::Valide(_, s) if s.chiffree && !chiffrement::actif() => return Err("entete_de_cle_absent"),
         format::Etat::Valide(i, s) => (i, s),
         format::Etat::Abime => return Err("superblocs_abimes"),
         format::Etat::Neuf => {
             RACINE_NOEUD.store(racine, Release);
-            return Ok((Disque { emplacement: 1, generation: 0, occupees: Vec::new(), connus: BTreeMap::new() }, 0, 0));
+            return Ok((Disque { emplacement: 1, generation: 0, commis: None, avant: Vec::new(), occupees: Vec::new(), connus: BTreeMap::new() }, 0, 0));
         }
     };
     let table = lit(format::ZONE_DEBUT + s.table_lba, s.table_octets as usize).ok_or("table_illisible")?;
@@ -822,21 +1005,46 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
             }
         }
     }
+    let occupees = format::etendues_uniques([occupees.as_slice()].into_iter());
     format::Allocateur::depuis(occupees.clone()).ok_or("etendues_melees")?;
+    // Un etat d'avant abime s'oublie, seul : il ne vaut jamais un refus de monter.
+    let mut avant: Vec<(Avant, Vec<(u64, u64)>)> = Vec::new();
+    for a in s.avant.iter().filter(|a| a.table_octets != 0) {
+        let Some(e) = table_avant(a).map(|t| etendues_de(a, &t)) else {
+            crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=abime", a.date);
+            continue;
+        };
+        let ensemble = format::etendues_uniques(avant.iter().map(|x| x.1.as_slice()).chain([occupees.as_slice(), e.as_slice()]));
+        if format::Allocateur::depuis(ensemble).is_none() {
+            crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=melange", a.date);
+            continue;
+        }
+        avant.push((*a, e));
+    }
+    super::avant::montre(avant.iter().map(|a| a.0));
     RACINE_NOEUD.store(racine, Release);
-    Ok((Disque { emplacement, generation: s.generation, occupees, connus }, entrees.len(), octets))
+    Ok((Disque { emplacement, generation: s.generation, commis: Some(s.comme_avant()), avant, occupees, connus }, entrees.len(), octets))
 }
 
 fn fil() -> ! {
     let ticks = crate::kernel::timer::TICKS_PER_SECOND.max(1);
     let (mut vue, mut vue_ms, mut depuis, mut reprise, mut delai) = (0, 0, None, 0, 5_000);
+    let mut allegee = 0;
     loop {
         crate::kernel::task::sleep_ticks(ticks);
         // Un fichier remplace par `rename` ou retire par le bureau.
         crate::kernel::partage::balaie();
         let (g, t) = (GENERATION.load(Acquire), crate::kernel::timer::monotonic_ms());
+        // Tout est commis, par ce fil ou par un `sync` : la memoire se rend.
         if g == ECRITE.load(Acquire) {
             depuis = None;
+            if allegee != g {
+                allegee = g;
+                let (fichiers, octets) = allege();
+                if octets >= 16 << 20 {
+                    crate::serial_println!("ATELIER_ALLEGE fichiers={} octets={}", fichiers, octets);
+                }
+            }
             continue;
         }
         if g != vue {
@@ -854,10 +1062,6 @@ fn fil() -> ! {
             reprise = t + delai;
         } else {
             (depuis, reprise, delai) = (None, 0, 5_000);
-            let (fichiers, octets) = allege();
-            if octets >= 16 << 20 {
-                crate::serial_println!("ATELIER_ALLEGE fichiers={} octets={}", fichiers, octets);
-            }
         }
     }
 }

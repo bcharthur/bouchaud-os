@@ -44,6 +44,8 @@ pub enum FsDeny {
     Permission,
     /// BOUCHAUD_API_NATIVE_V1 : une application native n'ouvre pas de chemin.
     Natif,
+    /// BOUCHAUD_AVANT_V1 : un etat d'avant se lit, il ne se modifie pas.
+    Fige,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +74,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::Secret => 10,
         FsDeny::Permission => 11,
         FsDeny::Natif => 12,
+        FsDeny::Fige => 13,
     }
 }
 
@@ -89,6 +92,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::Secret => "secrets-denied",
         FsDeny::Permission => "permission-not-granted",
         FsDeny::Natif => "native-application",
+        FsDeny::Fige => "past-state-read-only",
     }
 }
 
@@ -108,7 +112,7 @@ fn privileged_device(path: &str) -> bool {
 fn kernel_trace(path: &str) -> bool {
     matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/rapide" | "/proc/bouchaud/osi"
         | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic"
-        | "/proc/bouchaud/connexions" | "/proc/bouchaud/pourquoi")
+        | "/proc/bouchaud/connexions" | "/proc/bouchaud/services" | "/proc/bouchaud/pourquoi")
 }
 
 fn wants_write(flags: u32) -> bool {
@@ -155,8 +159,15 @@ pub fn canonical_from_node(base_node: usize, raw_path: &str) -> String {
 /// Le chemin absolu `chemin`, canonique et sans plus aucun lien symbolique a
 /// traverser. Le dernier composant n'est suivi que si `fin`.
 pub fn sans_liens(chemin: &str, fin: bool) -> Result<String, liens::Boucle> {
-    let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
-    Ok(suivi.unwrap_or_else(|| path::normalize_absolute(chemin)))
+    // Un lien peut mener a un etat d'avant dont les noeuds n'existent pas encore,
+    // qui en contient d'autres.
+    crate::fs::avant::ouvre(chemin);
+    for _ in 0..4 {
+        let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
+        let vrai = suivi.unwrap_or_else(|| path::normalize_absolute(chemin));
+        if !crate::fs::avant::ouvre(&vrai) { return Ok(vrai); }
+    }
+    Err(liens::Boucle)
 }
 
 /// Resolve the identity that a path-based security rule must inspect: the
@@ -392,6 +403,9 @@ pub fn open_allowed_canonique(
     if security.natif && (write || !super::natif::ressource_publique(&canonical)) {
         return Err(FsDeny::Natif);
     }
+    if write && chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     secrets_proteges(security, canonical.as_str(), write)?;
     permission_accordee(security, canonical.as_str())?;
     #[cfg(not(feature = "banc-gpu-venus"))]
@@ -460,6 +474,9 @@ pub fn mutation_allowed_canonique(
     canonical: String,
     kind: Mutation,
 ) -> Result<(), FsDeny> {
+    if chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     if !sandbox_path_allowed(security, canonical.as_str(), true) {
         return Err(FsDeny::SandboxPath);
     }

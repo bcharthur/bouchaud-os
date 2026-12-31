@@ -3,7 +3,7 @@
 //! Tout est decoupe aux bords : aucune coordonnee ne fait ecrire dehors.
 
 use crate::png::Image;
-use crate::police::{Corps, Polices};
+use crate::police::{Corps, Glyphe, Police, Polices};
 use crate::theme::Palette;
 
 /// Un rectangle, dans le repere de la fenetre.
@@ -140,15 +140,24 @@ impl Toile<'_> {
         let p = polices.police(corps);
         let mut x = x;
         for g in s.chars().filter_map(|c| p.glyphe(c)) {
-            for (n, &a) in p.couverture(g).iter().enumerate() {
-                let px = x + g.gauche + (n % g.largeur) as i32;
-                let py = y + p.ascendante - g.haut + (n / g.largeur) as i32;
-                for k in 0..=gras as i32 {
-                    self.point(px + k, py, rgb, a as u32);
-                }
-            }
+            self.glyphe(p, g, x, y, rgb, gras);
             x += g.avance;
         }
+    }
+
+    fn glyphe(&mut self, p: &Police, g: &Glyphe, x: i32, y: i32, rgb: u32, gras: bool) {
+        for (n, &a) in p.couverture(g).iter().enumerate() {
+            let px = x + g.gauche + (n % g.largeur) as i32;
+            let py = y + p.ascendante - g.haut + (n / g.largeur) as i32;
+            for k in 0..=gras as i32 {
+                self.point(px + k, py, rgb, a as u32);
+            }
+        }
+    }
+
+    /// Un caractere a chasse fixe (13 px), sommet en `y` : la case d'une console.
+    pub fn case(&mut self, x: i32, y: i32, c: char, rgb: u32, gras: bool) {
+        if let (p, Some(g)) = self.polices.mono(c) { self.glyphe(p, g, x, y, rgb, gras) }
     }
 
     /// Texte C16 agrandi `facteur` fois : un grand chiffre. Le bord des lettres

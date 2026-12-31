@@ -276,29 +276,44 @@ fn alloue(taille: usize) -> Option<Dma> {
 
 /// Un seul demarrage a la fois : le fil du boot et la commande `wifi demarre`
 /// ne doivent pas programmer la carte en meme temps.
-static DEMARRAGE_EN_COURS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static DEMARRAGE_EN_COURS: SleepMutex<()> = SleepMutex::new(());
+
+/// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous du pilote que tient le fil appelant.
+pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + MOTEUR.est_a_moi() as u32 + DEMARRAGE_EN_COURS.est_a_moi() as u32 }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_verrous() {
+    WIFI_CONNECTE.store(false, core::sync::atomic::Ordering::Release);
+    ETAT.rend_abandonne();
+    MOTEUR.rend_abandonne();
+    DEMARRAGE_EN_COURS.rend_abandonne();
+}
+/// `panic-test wifi` : ce fil tombe en tenant la carte.
+pub fn essai_de_releve() {
+    if !crate::kernel::releve::essai_du("wifi") { return; }
+    let (_moteur, _etat) = (MOTEUR.lock(), ETAT.lock());
+    crate::kernel::releve::essai("wifi");
+}
 /// Fil de demarrage automatique : 0 non cree, 1 cree, 2 execute.
 pub static DEMARRAGE_AUTO: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
 /// Demarre l'AX200 jusqu'a `Pret`. Rend l'etape atteinte.
 pub fn demarre() -> Etape {
     use core::sync::atomic::Ordering;
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else {
         crate::serial_println!("BOUCHAUD_IWX demarrage deja en cours");
         return ETAT.lock().etape;
-    }
+    };
     // L'ancien moteur ne doit plus toucher la carte pendant qu'on la reinitialise.
     WIFI_CONNECTE.store(false, Ordering::Release);
     *MOTEUR.lock() = None;
-    let e = demarre_exclusif();
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
-    e
+    demarre_exclusif()
 }
 
 /// Eteint la radio : la carte n'ecrit plus en memoire, puis repart de zero.
 pub fn eteint() {
     use core::sync::atomic::Ordering;
-    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return; }
+    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else { return };
     WIFI_CONNECTE.store(false, Ordering::Release);
     let mut moteur = MOTEUR.lock();
     if let Some(dev) = present() {
@@ -316,7 +331,6 @@ pub fn eteint() {
     *moteur = None;
     drop(moteur);
     etape(Etape::Aucune, "radio eteinte");
-    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
 }
 
 fn demarre_exclusif() -> Etape {

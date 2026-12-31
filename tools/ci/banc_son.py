@@ -45,6 +45,7 @@ class Banc(banc_api_native.Banc):
                              "-o", str(scen / "bin/permissions-gui"), str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         subprocess.run(cc + ["-o", str(scen / "bin/dspton"), str(RACINE / "tools/userland/dsp-ton.c"), "-lm"], check=True)
         (scen / "garde-vm-vivante").write_text("")
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True, stdout=subprocess.DEVNULL)
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Son.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
@@ -124,9 +125,7 @@ class Banc(banc_api_native.Banc):
         time.sleep(1.5)
         self.tape(*"dspton", "ret")
         time.sleep(2)
-        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+) .*titre=Son\b", 5)
-        x, y, l, _ = map(int, g.groups())
-        self.clique(x + l // 2, y + 14)
+        self.mon.cmd("sendkey alt-tab")  # Commande recouvre toute la fenetre Son
         time.sleep(0.6)
         self.presse("u")
         self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=dspton reussi=1", 25, avant) is not None, "le programme finit sans erreur")

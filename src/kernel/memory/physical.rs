@@ -350,6 +350,14 @@ pub fn est_ram_connue(phys: u64, len: u64) -> bool {
     })
 }
 
+/// `[phys, phys + len)` touche-t-il la memoire que le noyau distribue ? Une
+/// longueur qui deborde compte pour oui.
+pub fn est_distribuable(phys: u64, len: u64) -> bool {
+    let Some(fin) = phys.checked_add(len) else { return true };
+    let regions = unsafe { *core::ptr::addr_of!(REGIONS) };
+    regions.iter().any(|r| r.kind == MemoryRegionKind::Usable && r.start < fin && phys < r.start.saturating_add(r.len))
+}
+
 /// Choisit l'allocateur DMA : le compagnon, ou l'arene s'il ne peut pas.
 ///
 /// UN SEUL des deux est configure. Les avoir tous les deux sur la meme memoire

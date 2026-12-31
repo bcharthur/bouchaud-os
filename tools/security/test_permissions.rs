@@ -84,7 +84,7 @@ fn un_nom_trompeur_ne_prend_pas_l_identite_d_une_autre() {
 fn ce_que_protege_chaque_permission() {
     for (chemin, attendu) in [
         ("/persist/home/root/Documents/a", Some(Fichiers)), ("/Documents", Some(Fichiers)), ("/Images/a", Some(Fichiers)), ("/T\u{e9}l\u{e9}chargements/a", Some(Fichiers)),
-        ("/home/atelier/Documents/a", Some(Fichiers)), ("/home/atelier", Some(Fichiers)),
+        ("/home/atelier/Documents/a", Some(Fichiers)), ("/avant", Some(Fichiers)), ("/avant/2026-12-30 23h40/Documents/a", Some(Fichiers)), ("/home/atelier", Some(Fichiers)),
         ("/persist/Downloads/a.gba", Some(Fichiers)), ("/root/x", Some(Fichiers)),
         ("/media/CLE/photo", Some(Cles)), ("/media", Some(Cles)), ("/dev/dri/renderD128", Some(Graphique)),
         ("/home/atelier/Applications/.maison/x", None), ("/home/atelier/Applications/mGBA/programme", None),

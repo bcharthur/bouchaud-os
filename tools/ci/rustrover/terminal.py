@@ -87,6 +87,7 @@ def main():
     out.mkdir()
     scen = out / "scen"
     shutil.copytree(args.stage, scen, ignore=shutil.ignore_patterns("autorun"))
+    subprocess.run([str(CI.parent / "release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True)
     (scen / "autorun").write_text("console-async off\nifup\nexport BO_ATELIER_OUVRE=0\ndesktop\n")
     with (out / "image.log").open("w") as log:
         subprocess.run([CI.parent / "userland/mkdisk.sh", scen], check=True,

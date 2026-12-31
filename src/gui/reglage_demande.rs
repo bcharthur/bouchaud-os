@@ -25,6 +25,8 @@ pub enum Reglage {
     Annule(u32),
     /// Ouvre le panneau du Wi-Fi, ou du Bluetooth.
     Panneau { bluetooth: bool },
+    /// L'ecran du mot de passe et du chiffrement, que tient le bureau.
+    Protege(crate::gui::verrou::protege::Demande),
 }
 
 /// Les reglages demandes au clavier (`apparence`, `luminosite`) : le bureau les
@@ -81,6 +83,10 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "wifi" => Some(Reglage::Radio(if v != 0 { 15 } else { 16 })),
         "bluetooth" => Some(Reglage::Radio(if v != 0 { 6 } else { 17 })),
         "panneau" => Some(Reglage::Panneau { bluetooth: v != 0 }),
+        "protege" => {
+            use crate::gui::verrou::protege::Demande;
+            [Demande::MotDePasse, Demande::Chiffrer, Demande::Retirer].get(v as usize).map(|&d| Reglage::Protege(d))
+        }
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,
     }

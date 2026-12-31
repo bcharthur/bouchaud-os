@@ -23,7 +23,7 @@
       3. le magasin Mozilla de la distribution WSL
          (/etc/ssl/certs/ca-certificates.crt, maintenu par ses mises a jour) ;
       4. a defaut de tout le reste, les racines DER de
-         `src/net/security/tls/ca/`, celles de la pile TLS du noyau.
+         `system/tls-core/src/ca/`, celles de la pile TLS de Bouchaud.
 
     Ce sont des autorites auxquelles CETTE machine fait deja confiance (ou
     fera confiance a la premiere rencontre) : aucune decision nouvelle n'est
@@ -216,7 +216,7 @@ if ($blocs.Count -eq 0) {
     }
 
     if ($blocs.Count -gt 0) {
-        $source = "racines DER du depot (src/net/security/tls/ca)"
+        $source = "racines DER du depot (system/tls-core/src/ca)"
     }
 }
 

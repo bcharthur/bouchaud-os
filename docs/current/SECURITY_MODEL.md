@@ -44,7 +44,15 @@ Preuve : `tools/ci/banc_assistant_agit.py`, où un faux modèle répond « Étei
 
 ## Tout supprimer
 
-Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul un chiffrement du disque les couvrirait.
+Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul le chiffrement du disque, activé avant, les couvre.
+
+## Un disque volé
+
+`BOUCHAUD_CHIFFREMENT_V1`, [détail et preuves](STOCKAGE_S1.md#6-illisible-sans-le-mot-de-passe-bouchaud_chiffrement_v1). Une fois « Chiffrer mes fichiers » activé, qui prend le disque doit deviner le mot de passe (scrypt, 32 Mio par essai) ou la clé de secours (125 bits).
+
+- La clé reste en mémoire tant que la machine est allumée, session verrouillée comprise : éteindre protège, verrouiller non.
+- Le mot de passe se demande avant le bureau. Si l'en-tête de clé est détruit, la session s'ouvre et les fichiers restent illisibles.
+- Ce qui n'est pas couvert est dans les [limites](KNOWN_LIMITATIONS.md). Aucun audit extérieur.
 
 ## Profils du navigateur : autorités maximales observées
 | Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |
@@ -67,6 +75,6 @@ Une telle machine n'existe pas encore. Deux risques n'attendent pas : une conver
 | Une application (`BOUCHAUD_EDITEUR_PQ_V1`) | Ed25519 **et** ML‑DSA‑65 si son éditeur a les deux clés. Dès qu'une version signée deux fois est ouverte, une seule signature ne suffit plus, même avec la bonne clé | fait ; au choix de l'éditeur |
 | Le catalogue de paquets | Ed25519 seul | à faire |
 | Le certificat d'un serveur | ECDSA ou RSA : c'est au Web de changer d'abord | hors de portée |
-| Les données sur le disque | non chiffrées : aucun rapport avec le quantique | hors sujet ici |
+| Les données sur le disque | AES‑256, à activer : une clé de 256 bits garde une marge face à un ordinateur quantique | fait, sauf `/persist` |
 
-Aucune bibliothèque tierce : `src/net/security/tls/{sha3,mlkem}.rs`, `system/update-core/src/mldsa.rs`. ML‑KEM ne branche, n'indexe et ne divise sur aucun secret ; aucune mesure de fuite par le temps n'a été faite, aucun audit extérieur non plus. C'est pourquoi chaque algorithme neuf s'ajoute à l'ancien et ne le remplace jamais. Preuves : vecteurs du NIST (`tools/crypto/`), OpenSSL 3.5 de l'autre côté (`system/tls-core/tests/session.rs`), installation refusée sans la seconde signature (`tools/ci/run_ab_rollback.sh mise-a-jour`, `tools/ci/banc_cle_retiree.py`). Limite : la liste des clés d'éditeur retirées ne nomme que la moitié Ed25519 de la clé qui remplace. Avec l'OpenSSL 3.0 d'un runner, ces dernières se disent `NOT_RUN` ; les vecteurs passent partout.
+Aucune bibliothèque tierce : `system/tls-core/src/{sha3,mlkem}.rs`, `system/update-core/src/mldsa.rs`. ML‑KEM ne branche, n'indexe et ne divise sur aucun secret ; aucune mesure de fuite par le temps n'a été faite, aucun audit extérieur non plus. C'est pourquoi chaque algorithme neuf s'ajoute à l'ancien et ne le remplace jamais. Preuves : vecteurs du NIST (`tools/crypto/`), OpenSSL 3.5 de l'autre côté (`system/tls-core/tests/session.rs`), installation refusée sans la seconde signature (`tools/ci/run_ab_rollback.sh mise-a-jour`, `tools/ci/banc_cle_retiree.py`). Limite : la liste des clés d'éditeur retirées ne nomme que la moitié Ed25519 de la clé qui remplace. Avec l'OpenSSL 3.0 d'un runner, ces dernières se disent `NOT_RUN` ; les vecteurs passent partout.

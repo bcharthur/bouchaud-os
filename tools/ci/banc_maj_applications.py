@@ -68,6 +68,7 @@ class Banc(banc_reseau_sur.Banc):
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
                         "-o", str(scen / "bin/personnalisation-gui"), str(RACINE / "userland/apps/personnalisation/personnalisation-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
+        subprocess.run([str(RACINE / "tools/release/build_commande.sh"), str((scen / "bin/commande-gui").resolve())], check=True, stdout=subprocess.DEVNULL)
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Outil.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
@@ -95,6 +96,13 @@ class Banc(banc_reseau_sur.Banc):
         x, y, l, h = map(int, z.groups())
         time.sleep(0.8)
         self.clique(int(g.group(1)) + 1 + x + l // 2, int(g.group(2)) + 33 + y + h // 2)
+
+    def ferme(self, titre: str):
+        # Commande recouvre Outil : le lanceur le ramene devant, sans le relancer.
+        if titre == "Outil":
+            self.lance(titre)
+            time.sleep(0.8)
+        super().ferme(titre)
 
     def patiente(self, quoi, delai: float = 40) -> bool:
         fin = time.monotonic() + delai
@@ -164,7 +172,7 @@ class Banc(banc_reseau_sur.Banc):
         self.tape(*"perso", "ret")
         g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) .*titre=Personnalisation", 20, avant)
         self.exige(g is not None, "Personnalisation s'ouvre")
-        self.presse_zone(g, r"page valeur=4", avant)
+        self.presse_zone(g, r"page valeur=5", avant)
         self.presse_zone(g, r"maj valeur=\d+", avant)
         self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION maj=0 ok=1", 10, avant) is not None, "« Les installer toutes seules » se decoche")
         self.capture("5-decochee")

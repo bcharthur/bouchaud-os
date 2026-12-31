@@ -18,13 +18,13 @@
 //!   * [`fond`]      fond d'ecran procedural (Atelier 2), calcule une fois puis recopie ;
 //!   * [`assets`]    logo, symboles et fond embarques (manifeste verifie) ;
 //!   * [`matiere`]   peintres de matieres (verre, ombre douce, fenetre) ;
-//!   * [`console`] mise en page pure de Bouchaud Commande, en cases ;
 //!   * [`centre`]    geometrie pure du centre de controle ;
 //!   * [`reglages`]  reglages reels du bureau (diagnostic, mouvement) ;
 //!   * [`animations`] registre borne d'animations datees, pur ;
 //!   * [`effets`]    composition de l'ouverture et de la fermeture des fenetres ;
 //!   * [`fichiers`]  geometrie, cibles et modele purs de l'application Fichiers ;
 //!   * [`theme`]     palettes des apparences claire et sombre (Atelier 2), pures ;
+//!   * [`loupe`]     l'ecran entier agrandi au dernier moment, pur ;
 //!   * [`toile`]     pont vers vibe-gfx (rendu hors ecran : fond, icones agrandies).
 //!
 //! `jetons`, `mouvement`, `notification`, `dock`, `centre`, `animations` et `fichiers` ne connaissent ni le framebuffer ni l'allocateur : les
@@ -43,7 +43,6 @@ pub mod ressort;
 pub mod couleur;
 pub mod dock;
 pub mod ilots;
-pub mod console;
 pub mod fond;
 pub mod fond_anime;
 pub mod fond_frame;
@@ -60,6 +59,7 @@ pub mod composants;
 pub mod assets;
 pub mod echelle;
 pub mod centre;
+pub mod loupe;
 pub mod reglages;
 pub mod animations;
 pub mod effets;

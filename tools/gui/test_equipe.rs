@@ -38,3 +38,22 @@ fn un_appel_imbrique_ne_bloque_pas() {
     p.par_lots(4, &|_| p.par_lots(5, &|_| { n.fetch_add(1, Relaxed); }, || {}, || {}), || {}, || {});
     assert_eq!(n.load(Relaxed), 20);
 }
+
+/// BOUCHAUD_BUREAU_RELEVE_V1 : l'appelant meurt au milieu ; plus personne ne lit
+/// sa pile, et le travail suivant se fait.
+#[test]
+fn un_travail_abandonne_libere_les_aides() {
+    static P: Partage = Partage::neuf();
+    static FIN: AtomicBool = AtomicBool::new(false);
+    let aides: Vec<_> = (0..3).map(|_| std::thread::spawn(|| while !FIN.load(Acquire) { P.aide() })).collect();
+    for _ in 0..200 {
+        let mort = std::panic::catch_unwind(|| P.par_lots(1_000, &|_| {}, || panic!("le bureau tombe"), || {}));
+        assert!(mort.is_err());
+        assert!(P.abandonne(|| { std::thread::yield_now(); true }));
+        let n = AtomicU32::new(0);
+        P.par_lots(20, &|_| { n.fetch_add(1, Relaxed); }, || {}, std::thread::yield_now);
+        assert_eq!(n.load(Relaxed), 20);
+    }
+    FIN.store(true, Release);
+    aides.into_iter().for_each(|a| a.join().unwrap());
+}

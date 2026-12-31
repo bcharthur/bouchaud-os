@@ -27,18 +27,30 @@ pub fn suit(chemin: String) -> String {
 }
 
 /// BOUCHAUD_TELECHARGEMENTS_V1 : le navigateur enregistre sur le grand volume
-/// (`gui::client`) ; « Telechargements » du dossier personnel y mene. Appele au
-/// montage de ce volume. Un dossier qui contient deja quelque chose reste.
-pub fn relie_telechargements() {
+/// (`gui::client`) ; « Telechargements » du dossier personnel y mene. Documents,
+/// Images et la corbeille aussi (BOUCHAUD_AVANT_V1) : 64 Gio au lieu de 64 Mio, et
+/// leurs etats d'avant. Appele au montage de ce volume. Un dossier qui contient
+/// deja quelque chose reste ou il est : rien n'est deplace sans la personne.
+pub fn relie_au_grand_volume() {
+    for (nom, dossier) in [(SOUS_DOSSIERS[2], TELECHARGEMENTS_DU_NAVIGATEUR), (SOUS_DOSSIERS[0], SOUS_DOSSIERS[0]),
+        (SOUS_DOSSIERS[1], SOUS_DOSSIERS[1]), (".corbeille", ".corbeille")]
+    {
+        relie(nom, dossier);
+    }
+}
+
+fn relie(nom: &str, dossier: &str) {
     use crate::fs::ramfs::NodeKind;
     let racine = crate::fs::atelier::RACINE;
-    let vrai = alloc::format!("{racine}/{TELECHARGEMENTS_DU_NAVIGATEUR}");
+    let vrai = alloc::format!("{racine}/{dossier}");
     let personnel = dossier_personnel();
-    let nom = SOUS_DOSSIERS[2];
     let etat = {
         let mut fs = crate::fs::ramfs::fs();
         let (Some(ou), Some(volume)) = (fs.resolve(&personnel, 0), fs.resolve(racine, 0)) else { return };
-        if fs.find_child(volume, TELECHARGEMENTS_DU_NAVIGATEUR).is_none() && fs.mkdir_at(volume, TELECHARGEMENTS_DU_NAVIGATEUR).is_err() { return; }
+        if fs.find_child(volume, dossier).is_none() {
+            let Ok(n) = fs.mkdir_at(volume, dossier) else { return };
+            fs.nodes[n].mode = MODE_SOUS_DOSSIER;
+        }
         let ancien = fs.find_child(ou, nom);
         match ancien {
             Some(n) if fs.nodes[n].kind == NodeKind::Lien => "deja",
@@ -52,7 +64,7 @@ pub fn relie_telechargements() {
             }
         }
     };
-    crate::serial_println!("BOUCHAUD_TELECHARGEMENTS etat={} vers={}", etat, vrai);
+    crate::serial_println!("{} etat={} vers={}", if dossier == TELECHARGEMENTS_DU_NAVIGATEUR { "BOUCHAUD_TELECHARGEMENTS" } else { "BOUCHAUD_GRAND_VOLUME" }, etat, vrai);
 }
 
 /// Sous la racine du grand volume.

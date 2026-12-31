@@ -70,6 +70,18 @@ impl Partage {
         self.pris.store(false, Release);
     }
 
+    /// L'appelant est mort au milieu de `par_lots` : ferme le travail et attend
+    /// les aides, qui lisent encore sa pile. Faux : l'un d'eux ne finit pas.
+    pub fn abandonne(&self, mut patiente: impl FnMut() -> bool) -> bool {
+        self.ouvert.store(false, SeqCst);
+        self.nombre.store(0, SeqCst);
+        while self.dedans.load(SeqCst) != 0 {
+            if !patiente() { return false; }
+        }
+        self.pris.store(false, Release);
+        true
+    }
+
     /// Cote aide : prend part au travail ouvert, s'il y en a un.
     pub fn aide(&self) {
         self.dedans.fetch_add(1, SeqCst);
@@ -123,7 +135,12 @@ mod noyau {
         });
     }
 
+    pub fn abandonne() -> bool {
+        let fin = crate::kernel::timer::monotonic_ms() + 500;
+        PARTAGE.abandonne(|| { yield_now(); crate::kernel::timer::monotonic_ms() < fin })
+    }
+
     pub fn lots_aides() -> usize { PARTAGE.aides.load(Relaxed) }
 }
 #[cfg(target_os = "none")]
-pub use noyau::{demarre, lots_aides, par_lots};
+pub use noyau::{abandonne, demarre, lots_aides, par_lots};

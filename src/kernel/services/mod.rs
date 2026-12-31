@@ -38,6 +38,7 @@
 
 #[path = "registre.rs"]
 pub mod registre;
+pub mod texte;
 // P18_SERVICE_GUARDIAN_V1
 #[path = "reprise.rs"]
 pub mod reprise;

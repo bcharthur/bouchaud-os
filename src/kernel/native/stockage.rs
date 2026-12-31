@@ -121,6 +121,13 @@ fn dossier_prive(nom: &str) -> Result<String> {
     dossier_durable(&[chemins::DONNEES_PRIVEES, nom])
 }
 
+/// Ce que le Catalogue du systeme vient de telecharger chez lui.
+pub fn fichier_du_catalogue(fichier: &str) -> Option<String> {
+    if !natif::nom_valide(fichier) { return None; }
+    // Le nom sous lequel le noyau la range, comme `ACCES_PRIVE`.
+    dossier_prive("Catalogue.bo").ok().map(|d| alloc::format!("{d}/{fichier}"))
+}
+
 /// Ou garder ce que la mise a jour de ce fichier remplace.
 pub fn dossier_d_avant(fichier: &str) -> Result<String> { dossier_durable(&[chemins::VERSIONS_D_AVANT, fichier]) }
 

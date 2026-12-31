@@ -85,6 +85,69 @@ fn termine_l_effacement() -> Result<(), &'static str> {
     if fait { Ok(()) } else { Err("effacement_incomplet") }
 }
 
+/// Retire de `/persist` l'empreinte du mot de passe qui ouvre maintenant le volume
+/// chiffre. `None` : a refaire. Rend combien ont ete vues.
+///
+/// Un fichier de la personne n'est jamais touche, meme s'il contient une ligne
+/// semblable : dans les deux demi-zones, seul le fichier des identifiants est
+/// corrige ; tout ce qu'aucun fichier n'occupe est remis a zero.
+pub fn oublie_le_mot_de_passe() -> Option<usize> {
+    use crate::users::identifiants::{caviarde, persiste};
+    let base = debut()?;
+    // Les deux demi-zones portent d'abord un fichier sans elle.
+    persiste().ok()?;
+    synchronise().ok()?;
+    let _transaction = TRANSACTION.lock();
+    if montage_refuse() { return None; }
+    let mut blocs = [None, None];
+    let mut secteur = vec![0u8; SECTOR_SIZE];
+    for i in 0..2 {
+        if volume_lit(base + i, 1, &mut secteur) != 1 { return None; }
+        if let Some(b) = Superbloc::decode(&secteur) { blocs[b.demi as usize] = Some(b); }
+    }
+    // Une zone au format d'avant n'a pas de demi-zones : `synchronise` l'a convertie.
+    if blocs.iter().all(|b| b.is_none()) { return None; }
+    let mut total = 0;
+    for demi in 0..2 {
+        let (debut, contenu, fin) = (base + debut_demi(demi), base + contenu_demi(demi), base + fin_demi(demi));
+        let (table, occupe) = match blocs[demi as usize] {
+            Some(b) => (secteurs_table_utiles(b.entrees as usize), b.secteurs_contenu),
+            None => (0, 0),
+        };
+        if table as u64 > SECTEURS_TABLE || occupe > fin - contenu { return None; }
+        let mut octets = vec![0u8; table * SECTOR_SIZE];
+        if table != 0 && volume_lit(debut, table, &mut octets) != table { return None; }
+        let mut ou = contenu;
+        for e in octets.chunks_exact(TAILLE_ENTREE).take(blocs[demi as usize].map_or(0, |b| b.entrees as usize)) {
+            let taille = u64::from_le_bytes(e[CHEMIN_MAX..CHEMIN_MAX + 8].try_into().ok()?);
+            let secteurs = taille.div_ceil(SECTOR_SIZE as u64);
+            if secteurs > contenu + occupe - ou { return None; }
+            let chemin = &e[..CHEMIN_MAX];
+            let chemin = &chemin[..chemin.iter().position(|&o| o == 0).unwrap_or(CHEMIN_MAX)];
+            if chemin.strip_prefix(b"/persist").unwrap_or(chemin).strip_prefix(b"/").unwrap_or(chemin) == b".bouchaud/identifiants" {
+                let mut lu = vec![0u8; secteurs as usize * SECTOR_SIZE];
+                if volume_lit(ou, secteurs as usize, &mut lu) != secteurs as usize { return None; }
+                let (n, _) = caviarde(&mut lu);
+                if n != 0 && volume_ecrit(ou, secteurs as usize, &lu) != secteurs as usize { return None; }
+                total += n;
+            }
+            ou += secteurs;
+        }
+        for (de, a) in [(debut + table as u64, contenu), (contenu + occupe, fin)] {
+            let mut lu = vec![0u8; TRANCHE_EFFACEE as usize * SECTOR_SIZE];
+            let mut ici = de;
+            while ici < a {
+                let n = (a - ici).min(TRANCHE_EFFACEE) as usize;
+                if volume_lit(ici, n, &mut lu[..n * SECTOR_SIZE]) != n { return None; }
+                total += caviarde(&mut lu[..n * SECTOR_SIZE]).0;
+                ici += n as u64;
+            }
+            remet_a_zero(de, a - de)?;
+        }
+    }
+    volume_barriere().then_some(total)
+}
+
 /// Rend le nombre de secteurs ecrits : lire d'abord epargne l'usure du disque.
 fn remet_a_zero(lba: u64, secteurs: u64) -> Option<u64> {
     let mut lu = vec![0u8; TRANCHE_EFFACEE as usize * SECTOR_SIZE];

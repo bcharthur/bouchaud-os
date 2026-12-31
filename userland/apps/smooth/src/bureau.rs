@@ -83,6 +83,8 @@ impl Barre {
         let (mut sombre, mut accent, mut memoire, mut processeur) = (true, st.accent, true, true);
         (st.tasks, st.wins, st.apps, st.active) = (vec![], vec![], vec![], 0);
         st.cfg.pill.words.clear();
+        // Une ligne absente : cette machine n'a pas de batterie.
+        st.battery = None;
         for (cle, v) in texte.lines().filter_map(|l| l.split_once('=')) {
             let oui = v == "1";
             match cle {
@@ -111,6 +113,17 @@ impl Barre {
                         st.net.online = relie == 1;
                         st.net.name = if relie == 1 { "Bouchaud OS".into() } else { String::new() };
                         (st.net.wireless, st.net.bars) = (sans_fil == 1, 4);
+                    }
+                }
+                "batterie" => {
+                    if let [percent, charging, plugged, minutes] = valeurs(v)[..] {
+                        st.battery = Some(os::power::Battery {
+                            percent: percent.min(100) as u8,
+                            charging: charging == 1,
+                            plugged: plugged == 1,
+                            saver: false,
+                            minutes: (minutes > 0).then_some(minutes as u32),
+                        });
                     }
                 }
                 "son" => {

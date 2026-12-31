@@ -79,8 +79,13 @@ fn absolute(path: String, fin: bool) -> Result<String, i64> {
         base.push_str(&path);
         base
     };
+    crate::fs::avant::ouvre(&path);
     let suivi = crate::fs::liens::suit(&*ramfs::fs(), &path, fin).map_err(|_| -errno::ELOOP)?;
-    Ok(suivi.unwrap_or(path))
+    match suivi {
+        None => Ok(path),
+        Some(vrai) if crate::fs::avant::ouvre(&vrai) => crate::kernel::security::filesystem::sans_liens(&path, fin).map_err(|_| -errno::ELOOP),
+        Some(vrai) => Ok(vrai),
+    }
 }
 
 /// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : le descripteur OUVERT que designe un
@@ -4059,6 +4064,7 @@ fn plus_proche(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 
 /// `poll` / `ppoll` : `struct pollfd { int fd; short events; short revents; }`.
 pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
+    crate::kernel::releve::essai_du_processus();
     // Comme Linux : pas plus d'entrees que de descripteurs possibles. Sans
     // borne, un balayage d'un million d'entrees tenait un coeur sans fin.
     if count > crate::kernel::fd::LIMITE_FD {
@@ -4711,7 +4717,11 @@ pub fn sys_statfs(path_addr: u64, out: u64) -> i64 {
     if resolve(&path).is_none() && device_for_path(&path).is_none() {
         return -errno::ENOENT;
     }
-    let zone = if sous_persist(&path) { crate::fs::persistance::occupation() } else { None };
+    let zone = if sous_persist(&path) {
+        crate::fs::persistance::occupation()
+    } else {
+        crate::fs::cle_usb::occupation(&path).map(|(pris, tout)| (pris, tout, crate::fs::ramfs::fs().used_nodes(), crate::fs::ramfs::MAX_NODES))
+    };
     if user_write(out, &statfs_bytes(zone)) { 0 } else { -errno::EFAULT }
 }
 

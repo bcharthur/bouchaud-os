@@ -60,18 +60,22 @@ impl Police {
 }
 
 /// Les corps charges. Un atlas absent ne dessine rien et ne casse rien.
-pub struct Polices([Police; 4]);
+pub struct Polices([Police; 4], Police);
 
 impl Polices {
     pub fn charge() -> Polices {
         // `BO_ATLAS` : le banc hote n'a pas `/usr/share/atelier`.
         let dossier = std::env::var("BO_ATLAS").unwrap_or_else(|_| "/usr/share/atelier".into());
-        Polices(TAILLES.map(|px| std::fs::read(format!("{dossier}/glyphes-{px}.bin")).ok()
-            .and_then(Police::lit)
-            .unwrap_or_else(|| { crate::journal(&format!("BO_POLICE_ABSENTE corps={px}")); Police::default() })))
+        let lit = |nom: String| std::fs::read(format!("{dossier}/{nom}.bin")).ok().and_then(Police::lit)
+            .unwrap_or_else(|| { crate::journal(&format!("BO_POLICE_ABSENTE nom={nom}")); Police::default() });
+        Polices(TAILLES.map(|px| lit(format!("glyphes-{px}"))), lit("mono-13".into()))
     }
 
     pub(crate) fn police(&self, c: Corps) -> &Police { &self.0[c as usize] }
+    /// La chasse fixe, et ce qui remplace un caractere qu'elle n'a pas.
+    pub(crate) fn mono(&self, c: char) -> (&Police, Option<&Glyphe>) {
+        (&self.1, self.1.glyphes.get(&c).or_else(|| self.1.glyphes.get(&'\u{b7}')))
+    }
 
     /// Largeur de `s`, en pixels.
     pub fn largeur(&self, s: &str, corps: Corps, gras: bool) -> i32 {
@@ -112,7 +116,7 @@ pub(crate) mod tests {
         o.extend(vec![255u8; codes.len()]);
         o
     }
-    pub fn polices() -> Polices { Polices([0; 4].map(|_| Police::lit(atlas()).unwrap())) }
+    pub fn polices() -> Polices { Polices([0; 4].map(|_| Police::lit(atlas()).unwrap()), Police::lit(atlas()).unwrap()) }
 
     #[test]
     fn un_texte_trop_long_est_coupe_dans_sa_place() {

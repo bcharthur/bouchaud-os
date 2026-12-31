@@ -5,7 +5,8 @@
      chacun, avec ce qu'il a ecrit ou echange ;
   2. un fichier enregistre par renommage, comme le font les editeurs, est suivi ;
   3. ni les fichiers caches, ni ce qui n'est pas a la personne n'y sont ;
-  4. QEMU est tue : au demarrage suivant, les reponses sont les memes.
+  4. QEMU est tue : au demarrage suivant, les reponses sont les memes, et la page
+     Historique des Reglages s'ouvre dessus (01-reglages.png).
 
 Niveau de preuve : QEMU, jamais PHYSICAL.
 Sortie : BANC_POURQUOI_OK, ou BANC_POURQUOI_ECHEC (code 1).
@@ -84,6 +85,8 @@ class Banc(eff.Banc):
         source.write_text(PROGRAMME)
         for nom in ("Plume", "Pigeon", "Attente"):
             subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin" / nom), str(source)], check=True)
+        subprocess.run(["sh", "userland/apps/visuels/construit_reglages.sh", str(scen / "bin/visuels-reglages")], cwd=RACINE, check=True)
+        shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices")
         (scen / "garde-vm-vivante").write_text("")
         self.nvme = self.sortie / "nvme.img"
         self.nvme.unlink(missing_ok=True)
@@ -93,7 +96,7 @@ class Banc(eff.Banc):
 
     def scene(self, avant: str):
         questions = "".join(f"echo Q{i}\npourquoi {q}\n" for i, q in enumerate((f"{DOCS}/lettre.txt", f"{DOCS}/rapport final.txt", "", "internet", "internet hier", "/bin/Plume")))
-        (self.sortie / "scen/autorun").write_text(f"{avant}/bin/Attente\n{questions}echo Q9\ndesktop\n")
+        (self.sortie / "scen/autorun").write_text(f"{avant}/bin/Attente\n{questions}echo Q9\nexport BO_ATELIER_OUVRE=8\nexport VISUELS_PAGE=historique\ndesktop\n")
         subprocess.run(["./mkdisk.sh", str(self.sortie / "scen")], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
 
@@ -128,6 +131,9 @@ class Banc(eff.Banc):
         tot = self.reponse(7)
         self.exige("n'est pas ouvert" in tot or "lettre.txt : Plume" in tot, "avant la relecture du disque, il le dit au lieu de repondre « rien »")
         self.exige(self.attend(r"BOUCHAUD_POURQUOI_LU fichiers=2 internet=1", 5) is not None, "relu du disque, rien de plus")
+        self.exige(self.attend(r"REGLAGES_PAGE id=historique", 60) is not None, "la page Historique des Reglages s'ouvre")
+        time.sleep(3)
+        self.capture("01-reglages")
         self.qemu.kill()
         self.qemu.wait()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")

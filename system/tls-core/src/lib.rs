@@ -1,45 +1,73 @@
-//! BOUCHAUD_TLS_PARTAGE_V1 -- la pile TLS 1.3 du noyau, compilee hors du noyau.
+//! BOUCHAUD_TLS_PARTAGE_V1 -- la pile TLS 1.3 de Bouchaud, en anneau 3.
 //!
-//! Aucune copie : chaque module est le FICHIER du noyau
-//! (`src/net/security/tls/*.rs`), inclus par `#[path]`. Une correction de la
-//! pile s'applique donc au noyau et a l'anneau 3 dans le meme commit, et les
-//! racines de confiance sont les memes octets (`roots.rs`, `ca/`).
+//! Le noyau n'en a plus (BOUCHAUD_NOYAU_SANS_WEB_V1) : il ne lit ni certificat,
+//! ni reponse HTTP. Il garde le condensat, le chiffre des fichiers et
+//! l'aleatoire ; tout sauf ce dernier est ici le fichier meme du noyau, par `#[path]`.
 //!
-//! Ce que le noyau fournit de son cote (TcpConn, RDRAND, RTC), l'hote le
-//! fournit ici par `handshake::Transport` et `handshake::Plateforme`. Le module
-//! `rng` du noyau n'est PAS inclus : il lit RDRAND sous un verrou noyau ;
-//! l'anneau 3 passe `getrandom`.
+//! L'hote fournit son transport et son horloge (`handshake::Transport`,
+//! `handshake::Plateforme`), et `getrandom`.
 #![no_std]
 extern crate alloc;
 
 pub mod http;
 
-macro_rules! module_du_noyau {
-    ($($nom:ident => $fichier:literal),* $(,)?) => {
-        $( #[path = $fichier] pub mod $nom; )*
-    };
+#[path = "../../../src/net/security/tls/sha256.rs"]
+pub mod sha256;
+#[path = "../../../src/net/security/tls/chacha.rs"]
+pub mod chacha;
+#[path = "../../../src/net/security/tls/bignum.rs"]
+pub mod bignum;
+
+pub mod sha512;
+pub mod hash;
+pub mod aes;
+pub mod gcm;
+pub mod x25519;
+pub mod sha3;
+pub mod mlkem;
+pub mod ec;
+pub mod p256;
+pub mod p384;
+pub mod rsa;
+pub mod asn1;
+pub mod x509;
+pub mod roots;
+pub mod validate;
+pub mod record;
+pub mod alert;
+pub mod handshake;
+
+/// Chaque primitive contre ses vecteurs de reference : nom et verdict.
+pub fn autotest() -> alloc::vec::Vec<(&'static str, Result<(), &'static str>)> {
+    alloc::vec![
+        ("SHA-256/HMAC/HKDF", sha256::selftest()),
+        ("SHA-384/SHA-512", sha512::selftest()),
+        ("HMAC/HKDF SHA-256/SHA-384", hash::selftest()),
+        ("AES-128/256", aes::selftest()),
+        ("AES-GCM", gcm::selftest()),
+        ("ChaCha20-Poly1305", chacha::selftest()),
+        ("X25519", x25519::selftest()),
+        ("SHA-3", sha3::selftest()),
+        ("ML-KEM-768 (FIPS 203)", mlkem::selftest()),
+        ("P-256/ECDSA", p256::selftest()),
+        ("P-384/ECDSA", p384::selftest()),
+        ("RSA PKCS#1v1.5 + PSS", rsa::selftest()),
+        ("Alertes TLS (RFC 8446)", alert::selftest()),
+        ("X.509 (racines)", racines()),
+    ]
 }
 
-module_du_noyau! {
-    sha256 => "../../../src/net/security/tls/sha256.rs",
-    sha512 => "../../../src/net/security/tls/sha512.rs",
-    hash => "../../../src/net/security/tls/hash.rs",
-    aes => "../../../src/net/security/tls/aes.rs",
-    gcm => "../../../src/net/security/tls/gcm.rs",
-    chacha => "../../../src/net/security/tls/chacha.rs",
-    x25519 => "../../../src/net/security/tls/x25519.rs",
-    sha3 => "../../../src/net/security/tls/sha3.rs",
-    mlkem => "../../../src/net/security/tls/mlkem.rs",
-    ec => "../../../src/net/security/tls/ec.rs",
-    p256 => "../../../src/net/security/tls/p256.rs",
-    p384 => "../../../src/net/security/tls/p384.rs",
-    bignum => "../../../src/net/security/tls/bignum.rs",
-    rsa => "../../../src/net/security/tls/rsa.rs",
-    asn1 => "../../../src/net/security/tls/asn1.rs",
-    x509 => "../../../src/net/security/tls/x509.rs",
-    roots => "../../../src/net/security/tls/roots.rs",
-    validate => "../../../src/net/security/tls/validate.rs",
-    record => "../../../src/net/security/tls/record.rs",
-    alert => "../../../src/net/security/tls/alert.rs",
-    handshake => "../../../src/net/security/tls/handshake.rs",
+/// Les racines embarquees se lisent, et une racine verifie sa propre signature.
+fn racines() -> Result<(), &'static str> {
+    let lues = roots::parsed();
+    if lues.len() != roots::count() { return Err("racine non parsable"); }
+    lues.iter().any(|c| c.subject == c.issuer && x509::verify_signed_by(c, &c.pubkey)).then_some(()).ok_or("aucune racine auto-signee verifiee")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn chaque_primitive_tient_ses_vecteurs() {
+        for (nom, verdict) in super::autotest() { assert_eq!(verdict, Ok(()), "{nom}"); }
+    }
 }

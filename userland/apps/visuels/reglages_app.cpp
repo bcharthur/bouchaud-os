@@ -790,6 +790,29 @@ aj::Page page_donnees() {
         ligne(L"Sur cet ordinateur seulement", L"", L"Aucun compte n'est demandé, et Bouchaud OS n'en envoie aucune copie"),
         ligne(L"Accès des applications", L"", L"L'application Permissions montre et retire chaque accès"),
     }));
+    {
+        auto bouton = [](const wchar_t* t, const wchar_t* d, const wchar_t* b, int n) {
+            aj::Row r;
+            r.kind = aj::Kind::Button;
+            r.label = t; r.detail = d; r.button = b;
+            r.click = [n] {
+                char m[32];
+                int l = snprintf(m, sizeof m, "visuels:protege=%d", n);
+                if (g_canal >= 0) envoie(g_canal, 3, m, l);
+            };
+            return r;
+        };
+        bool mot = nombre("protection.mot") == 1;
+        auto it = g_etat.find("protection.disque");
+        std::string disque = it == g_etat.end() ? "non" : it->second;
+        std::vector<aj::Row> l;
+        l.push_back(bouton(L"Mot de passe", mot ? L"Demandé à chaque démarrage" : L"Aucun : qui allume cet ordinateur y entre", mot ? L"Changer…" : L"Choisir…", 0));
+        if (mot && (disque == "possible" || disque == "non")) l.push_back(bouton(L"Ne plus rien demander", L"", L"Retirer…", 2));
+        if (disque == "possible") l.push_back(bouton(L"Chiffrer mes fichiers", L"Un disque volé ne dira plus rien d'eux", L"Chiffrer…", 1));
+        else if (disque == "en_cours") l.push_back(ligne(L"Chiffrement de vos fichiers", entier(nombre("protection.chiffre"), L" %"), L"Vous pouvez travailler, et même éteindre"));
+        else if (disque == "oui") l.push_back(ligne(L"Vos fichiers sont chiffrés", L"Oui", L"Votre mot de passe, ou la clé de secours, les ouvre"));
+        p.groups.push_back(groupe(L"Protection", l));
+    }
     if (!g_efface) {
         aj::Row b;
         b.kind = aj::Kind::Button;
@@ -824,6 +847,22 @@ aj::Page page_donnees() {
 aj::Page page_historique() {
     aj::Page p;
     std::vector<aj::Row> l;
+    // BOUCHAUD_POURQUOI_V1 : qui a utilise Internet, qui a modifie quoi.
+    std::vector<aj::Row> jours[2], documents;
+    auto internet = g_etat.equal_range("internet");
+    for (auto it = internet.first; it != internet.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() >= 4) jours[c[0] == "1"].push_back(ligne(large(c[1]), large(c[2]), large(c[3])));
+    }
+    if (jours[0].empty()) jours[0].push_back(ligne(L"Aucun programme", L""));
+    p.groups.push_back(groupe(L"Internet, aujourd'hui", jours[0]));
+    if (!jours[1].empty()) p.groups.push_back(groupe(L"Internet, hier", jours[1]));
+    auto touches = g_etat.equal_range("document");
+    for (auto it = touches.first; it != touches.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() >= 3) documents.push_back(ligne(large(c[0]), L"", large(c[1]) + L" · " + large(c[2])));
+    }
+    if (!documents.empty()) p.groups.push_back(groupe(L"Vos derniers documents modifiés, et par qui", documents));
     auto plage = g_etat.equal_range("fait");
     for (auto it = plage.first; it != plage.second; ++it) {
         auto c = champs(it->second);
@@ -855,8 +894,8 @@ std::vector<SideItem>& SidebarItems() {
         { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"reseau ethernet cable adresse", L"reseau" },
         { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"systeme sante diagnostic lenteur chaleur version memoire processeur", L"systeme" },
         { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"services processus pilotes", L"services" },
-        { L"Historique", 0xE81C, 0x5856D6, page_historique, 1, L"historique pourquoi annuler changement retour", L"historique" },
-        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"donnees confidentialite vie privee supprimer effacer", L"donnees" },
+        { L"Historique", 0xE81C, 0x5856D6, page_historique, 1, L"historique pourquoi annuler changement retour internet document modifié", L"historique" },
+        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"donnees confidentialite vie privee supprimer effacer mot de passe chiffrement protection", L"donnees" },
         { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"ecran luminosite apparence sombre", L"ecran" },
         { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"son volume audio", L"son" },
         { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"usb clavier souris cle", L"usb" },

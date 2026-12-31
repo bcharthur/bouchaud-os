@@ -438,6 +438,7 @@ fn verse(sock: &mut tcp::Socket, octets: &[u8]) -> usize {
 }
 
 fn fil_brdp() -> ! {
+    crate::kernel::task::si_panique(fil_brdp);
     let mut peripherique = Peripherique;
     let mac = super::mac();
     let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));

@@ -30,17 +30,22 @@ sait produire l'arbre. Il ne prouve pas que la FENETRE s'en sert : le peintre
 peut parfaitement ignorer le modele et repeindre ses six lignes. C'est
 exactement ce qui s'est produit. Cette garde relie les deux.
 
+# Ou elle vit
+
+La fenetre etait dessinee par le noyau. C'est l'application Insights
+(`userland/apps/insights`, BOUCHAUD_INSIGHTS_RING3_V1), et l'ancien ecran de
+compteurs du meme nom n'en est plus qu'une ligne.
+
 # Les invariants defendus
 
-1. Le peintre visible est `src/gui/apps/services.rs::draw`, et le bureau
-   l'appelle par `App::Services`.
-2. `draw` prend un INSTANTANE du registre et passe par le modele visible.
-   Sans instantane, le rendu tiendrait le verrou du registre pendant la
-   peinture et bloquerait toute publication au rythme de l'affichage.
-3. `draw` ne contient AUCUN nom de service en dur. La table des noms de
+1. Le bureau lance `/bin/insights-gui` pour « Insights », et le noyau ne dessine
+   plus aucune vue des services.
+2. Le noyau publie un INSTANTANE du registre, en texte, sans tenir son verrou ;
+   l'application passe par le modele visible.
+3. L'application ne contient AUCUN nom de service en dur. La table des noms de
    processus Ladybird vit chez le PUBLICATEUR (`src/gui/services.rs`), qui
    alimente le registre -- jamais chez le peintre, qui le lit.
-4. Il n'existe qu'UNE application Services. Pas de `ServicesV2`, pas de
+4. Il n'existe qu'UNE fenetre des services. Pas de `ServicesV2`, pas de
    fenetre d'observabilite parallele, pas de prototype non raccorde.
 5. Le peintre dessine les colonnes de la pile, pas seulement un etat : au
    moins l'etat, le CPU, la RAM, le reseau et la latence.
@@ -51,16 +56,17 @@ import sys
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
-PEINTRE = RACINE / "src/gui/apps/services.rs"
-AIGUILLAGE = RACINE / "src/gui/apps/mod.rs"
+APPLICATION = RACINE / "userland/apps/insights/src"
+PEINTRE = APPLICATION / "dessin.rs"
+ETAT = APPLICATION / "etat.rs"
+AIGUILLAGE = RACINE / "src/gui/window_manager.rs"
 PUBLICATEUR = RACINE / "src/gui/services.rs"
 FENETRE = RACINE / "src/gui/window.rs"
-FACADE = RACINE / "src/kernel/services/mod.rs"
+FACADE = RACINE / "src/gui/apps/releve.rs"
 
-SIGNATURE_DRAW = "pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {"
-SIGNATURE_ATELIER = "pub fn avec_atelier<R>(travail: impl FnOnce(&mut Atelier) -> R) -> R {"
-SIGNATURE_ACTION = "fn action_de(id: &str) -> Option<(&'static str, bool)> {"
-SIGNATURE_BARRE = "fn peins_la_barre(bx: usize, by: usize, bw: usize, etat: &mut EtatVue) {"
+SIGNATURE_RELEVE = "pub(crate) fn services() -> Vec<u8> {"
+SIGNATURE_ACTION = "pub fn action_de(id: &str, navigateur: u64) -> Option<(&'static str, bool)> {"
+SIGNATURE_BARRE = "fn peins_la_barre(t: &mut Toile, arbre: Boite, e: &Etat) {"
 
 # Les six lignes de la photo. Un peintre qui les nomme est retombe dans le
 # defaut : ces noms appartiennent au publicateur.
@@ -126,107 +132,74 @@ def main():
     publicateur = code_seul(brut_publicateur)
     fenetre = code_seul(brut_fenetre)
 
+    etat = code_seul(lit(ETAT, fautes) or "")
+    application = peintre + etat + code_seul(lit(APPLICATION / "main.rs", fautes) or "")
+
     # ------------------------------------------------------------------ 1
     #
-    # Le bureau appelle CE peintre. Sans cette arete, tout le reste peut etre
-    # parfait sans qu'un pixel change a l'ecran.
-    if "App::Services" not in aiguillage or "services::draw(" not in aiguillage:
+    # Le bureau lance CETTE application. Sans cette arete, tout le reste peut
+    # etre parfait sans qu'un pixel change a l'ecran.
+    if 'CHEMIN_INSIGHTS: &str = "/bin/insights-gui"' not in aiguillage \
+            or "window::KIND_INSIGHTS => Some((CHEMIN_INSIGHTS," not in aiguillage:
         fautes.append(
-            "src/gui/apps/mod.rs n'aiguille plus `App::Services` vers "
-            "`services::draw` : la fenetre visible n'est plus ce peintre."
+            "src/gui/window_manager.rs ne lance plus `/bin/insights-gui` pour "
+            "`KIND_INSIGHTS` : la fenetre visible n'est plus cette application."
         )
-    if "KIND_SERVICES" not in fenetre or "App::Services" not in fenetre:
+    if "KIND_INSIGHTS" not in fenetre:
         fautes.append(
-            "src/gui/window.rs ne cree plus de fenetre `App::Services` : "
-            "l'icone du bureau n'ouvre plus rien."
+            "src/gui/window.rs ne propose plus Insights : l'icone du bureau "
+            "n'ouvre plus rien."
         )
-
-    corps_draw = corps(peintre, SIGNATURE_DRAW)
-    if corps_draw is None:
-        fautes.append(
-            "`%s` est introuvable dans src/gui/apps/services.rs : le peintre "
-            "visible a change de signature, et cette garde ne protege plus "
-            "rien." % SIGNATURE_DRAW
-        )
-        corps_draw = ""
+    for ancien in ("services.rs", "insights.rs"):
+        if (RACINE / "src/gui/apps" / ancien).exists():
+            fautes.append(
+                "src/gui/apps/%s est revenu : le noyau dessine de nouveau une "
+                "vue des services." % ancien
+            )
 
     # ------------------------------------------------------------------ 2
     #
     # L'instantane est la difference entre lire le registre et le LIRE SANS LE
-    # BLOQUER. Le rendu prend des millisecondes ; le verrou tenu pendant ce
-    # temps gele la carte reseau, le navigateur et l'ordonnanceur.
-    par_atelier = "crate::kernel::services::avec_atelier(" in corps_draw
-    if "crate::kernel::services::instantane(" not in corps_draw and not par_atelier:
+    # BLOQUER. Le verrou tenu pendant la mise en texte gelerait la carte
+    # reseau, le navigateur et l'ordonnanceur.
+    releve = code_seul(lit(FACADE, fautes) or "")
+    corps_releve = corps(releve, SIGNATURE_RELEVE)
+    if corps_releve is None:
+        fautes.append("`%s` est introuvable : cette garde ne protege plus rien." % SIGNATURE_RELEVE)
+        corps_releve = ""
+    if "services::instantane(&mut entrees)" not in corps_releve or "ecris(&entrees[..n]" not in corps_releve:
         fautes.append(
-            "`draw` ne prend pas d'instantane du registre "
-            "(`instantane` ou `avec_atelier`) : soit il n'affiche pas le "
-            "registre, soit il tient son verrou pendant la peinture."
+            "`/proc/bouchaud/services` n'est plus ecrit depuis un instantane du "
+            "registre : l'application montrerait un arbre fige, ou bloquerait "
+            "les publications."
         )
-
-    # L'ATELIER N'EST PAS UN LAISSEZ-PASSER.
-    #
-    # Accepter `avec_atelier` sur son nom ferait de cette garde un tampon :
-    # il suffirait d'appeler ainsi une fonction qui garde le verrou du
-    # registre ouvert pendant la peinture. On verifie donc ce que
-    # `avec_atelier` FAIT.
-    if par_atelier:
-        facade = code_seul(lit(FACADE, fautes) or "")
-        corps_atelier = corps(facade, SIGNATURE_ATELIER)
-        if corps_atelier is None:
+    for interdit in ("REGISTRE", "avec_atelier("):
+        if interdit in releve:
             fautes.append(
-                "`%s` est introuvable : la fenetre passe par un atelier que "
-                "cette garde ne sait plus verifier." % SIGNATURE_ATELIER
+                "src/gui/apps/releve.rs passe par `%s` : la mise en texte doit "
+                "travailler sur une copie, aucun verrou tenu." % interdit
             )
-        else:
-            if "instantane(" not in corps_atelier:
-                fautes.append(
-                    "`avec_atelier` ne prend pas d'instantane : la fenetre "
-                    "peindrait un arbre fige, ou tiendrait le registre."
-                )
-            if "REGISTRE.lock()" in corps_atelier:
-                fautes.append(
-                    "`avec_atelier` prend le verrou du registre lui-meme : "
-                    "il resterait tenu pendant la peinture, ce que tout ce "
-                    "chemin existe pour eviter."
-                )
-        # Le tampon doit etre STATIQUE. Pose sur la pile, `SERVICES_MAX`
-        # entrees et autant de lignes demandaient quatre-vingt-sept
-        # kilo-octets a une pile noyau de trente mille : un debordement dans
-        # le fil du compositeur, c'est-a-dire un ecran fige sans trace.
-        if "static ATELIER" not in facade:
-            fautes.append(
-                "l'atelier des vues n'est plus un tampon statique : "
-                "`SERVICES_MAX` entrees sur la pile noyau la font deborder."
-            )
-    for pose_sur_la_pile in ["[Entree::vide(); SERVICES_MAX]", "; SERVICES_MAX]"]:
-        if pose_sur_la_pile in peintre:
-            fautes.append(
-                "src/gui/apps/services.rs pose un tableau de `SERVICES_MAX` "
-                "elements sur la pile (« %s ») : la pile noyau deborde."
-                % pose_sur_la_pile
-            )
-            break
-    if "vue::lignes(" not in corps_draw:
+    # `SERVICES_MAX` entrees sur la pile noyau la font deborder.
+    if re.search(r"(?<!vec!)\[Entree::vide\(\); SERVICES_MAX\]", releve):
         fautes.append(
-            "`draw` ne passe pas par le modele visible (`vue::lignes`) : "
+            "src/gui/apps/releve.rs pose `SERVICES_MAX` entrees sur la pile : "
+            "la pile noyau deborde."
+        )
+    if '"/proc/bouchaud/services"' not in etat or "texte::lis(" not in etat:
+        fautes.append("Insights ne lit plus l'instantane du registre (`/proc/bouchaud/services`).")
+    if "vue::lignes(" not in etat or "e.lignes" not in peintre:
+        fautes.append(
+            "Insights ne passe pas par le modele visible (`vue::lignes`) : "
             "l'arbre affiche n'est plus celui que les tests verifient."
         )
-
-    # Le verrou du registre ne se prend pas a la main dans le peintre.
-    for interdit in ["REGISTRE.lock()", "registre().lock()", "crate::kernel::services::REGISTRE"]:
-        if interdit in peintre:
-            fautes.append(
-                "src/gui/apps/services.rs prend le verrou du registre "
-                "(`%s`) : la peinture doit travailler sur une copie." % interdit
-            )
 
     # ------------------------------------------------------------------ 3
     #
     # LE DEFAUT DE LA PHOTO. Le peintre ne nomme personne.
     for nom in NOMS_EN_DUR:
-        if nom in peintre:
+        if nom in application:
             fautes.append(
-                "src/gui/apps/services.rs cite « %s » dans son code : la "
+                "userland/apps/insights cite « %s » dans son code : la "
                 "fenetre est retombee sur une liste de noms en dur. Ces noms "
                 "appartiennent au publicateur src/gui/services.rs." % nom
             )
@@ -249,7 +222,7 @@ def main():
     # ------------------------------------------------------------------ 4
     #
     # Une seule application Services dans tout l'arbre.
-    for chemin in sorted(RACINE.joinpath("src").rglob("*.rs")):
+    for chemin in sorted([*RACINE.joinpath("src").rglob("*.rs"), *RACINE.joinpath("userland/apps").rglob("*.rs")]):
         try:
             pur = code_seul(chemin.read_text(encoding="utf-8", errors="replace"))
         except OSError:
@@ -261,14 +234,6 @@ def main():
                     "Services, celle que l'utilisateur voit." % (chemin.name, sosie)
                 )
 
-    variantes = len(re.findall(r"\bServices\b(?:\s*\{)?\s*,", code_seul(brut_fenetre)))
-    declarations = re.findall(r"^\s*Services\s*,\s*$", code_seul(brut_fenetre), flags=re.M)
-    if len(declarations) > 1:
-        fautes.append(
-            "src/gui/window.rs declare %d variantes `Services` dans `App` : "
-            "une seule fenetre Services doit exister." % len(declarations)
-        )
-
     # ------------------------------------------------------------------ 5
     #
     # Les colonnes de la pile. Une fenetre qui n'affiche qu'un etat ne dit
@@ -276,7 +241,7 @@ def main():
     for colonne in ["etat", "cpu", "ram", "disque", "reseau", "latence", "erreurs", "raison"]:
         if ("cols.%s" % colonne) not in peintre:
             fautes.append(
-                "src/gui/apps/services.rs n'affiche plus la colonne « %s » : "
+                "Insights n'affiche plus la colonne « %s » : "
                 "la fenetre a perdu une mesure de la pile." % colonne
             )
 
@@ -289,7 +254,7 @@ def main():
     # reseau. Un moniteur systeme dont l'en-tete pilote une application est un
     # panneau d'application deguise -- c'est de la que cette fenetre vient, et
     # c'est la qu'elle retournerait sans une regle.
-    corps_action = corps(peintre, SIGNATURE_ACTION)
+    corps_action = corps(etat, SIGNATURE_ACTION)
     if corps_action is None:
         fautes.append(
             "`%s` est introuvable : l'action contextuelle a disparu, et rien "
@@ -317,9 +282,9 @@ def main():
     #
     # Ni « N/A » repete cent fois -- une colonne entiere de « N/A » ne se lit
     # plus --, ni un zero, qui est une mesure.
-    if '"N/A"' in peintre:
+    if "N/A" in application:
         fautes.append(
-            "src/gui/apps/services.rs affiche encore « N/A » : une colonne "
+            "Insights affiche encore « N/A » : une colonne "
             "entiere de « N/A » ne se lit plus, et le jour ou une vraie "
             "valeur y apparait l'oeil la saute aussi."
         )
@@ -330,7 +295,7 @@ def main():
             print("  - %s" % f)
         return 1
 
-    print("fenetre Services : registre -> instantane -> modele visible -> peinture.")
+    print("fenetre des services : registre -> instantane -> modele visible -> peinture.")
     return 0
 
 

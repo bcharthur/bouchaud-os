@@ -84,6 +84,11 @@ impl Auteurs {
     pub fn recents(&self, maintenant_s: i64) -> String {
         self.0.iter().rev().take(15).map(|t| format!("  {} : {}, {}\n", t.chemin, t.qui, il_y_a(maintenant_s - t.quand_s))).collect()
     }
+
+    /// Pour les Reglages : `document=nom<TAB>programme<TAB>quand`.
+    pub fn lignes(&self, maintenant_s: i64) -> String {
+        self.0.iter().rev().take(5).map(|t| format!("document={}\t{}\t{}\n", t.chemin.rsplit('/').next().unwrap_or(""), t.qui, il_y_a(maintenant_s - t.quand_s))).collect()
+    }
 }
 
 // --- Internet ---------------------------------------------------------------------
@@ -128,28 +133,40 @@ impl Internet {
         for u in recents { self.ajoute(u.jour, &u.qui, &u.ou, u.recus, u.emis, u.quand_s); }
     }
 
-    /// Le jour demande, du plus gourmand au moins gourmand.
-    pub fn raconte(&self, jour: i64, nom_du_jour: &str) -> String {
-        let du_jour: Vec<&Usage> = self.0.iter().filter(|u| u.jour == jour).collect();
-        let mut noms: Vec<(&str, u64, u64)> = Vec::new();
-        for u in &du_jour {
-            match noms.iter_mut().find(|n| n.0 == u.qui) {
-                Some(n) => (n.1, n.2) = (n.1 + u.recus, n.2 + u.emis),
-                None => noms.push((&u.qui, u.recus, u.emis)),
-            }
+    /// Un jour, du plus gourmand au moins gourmand : (programme, recus, emis, ou).
+    fn jour(&self, jour: i64) -> Vec<(&str, u64, u64, Vec<&str>)> {
+        let mut usages: Vec<&Usage> = self.0.iter().filter(|u| u.jour == jour).collect();
+        usages.sort_by_key(|u| core::cmp::Reverse(u.recus + u.emis));
+        let mut noms: Vec<(&str, u64, u64, Vec<&str>)> = Vec::new();
+        for u in usages {
+            let i = noms.iter().position(|n| n.0 == u.qui).unwrap_or_else(|| { noms.push((&u.qui, 0, 0, Vec::new())); noms.len() - 1 });
+            (noms[i].1, noms[i].2) = (noms[i].1 + u.recus, noms[i].2 + u.emis);
+            if !u.ou.is_empty() { noms[i].3.push(&u.ou); }
         }
-        if noms.is_empty() { return format!("{nom_du_jour}, aucun programme n'a utilisé Internet.\n"); }
         noms.sort_by_key(|n| core::cmp::Reverse(n.1 + n.2));
+        noms
+    }
+
+    pub fn raconte(&self, jour: i64, nom_du_jour: &str) -> String {
+        let noms = self.jour(jour);
+        if noms.is_empty() { return format!("{nom_du_jour}, aucun programme n'a utilisé Internet.\n"); }
         let mut t = format!("{nom_du_jour}, {} :\n", if noms.len() == 1 { "un programme a utilisé Internet".to_string() } else { format!("{} programmes ont utilisé Internet", noms.len()) });
-        for (qui, recus, emis) in noms {
+        for (qui, recus, emis, ou) in noms {
             t.push_str(&format!("  {qui} : {} reçus, {} envoyés\n", octets(recus), octets(emis)));
-            let mut ou: Vec<&&Usage> = du_jour.iter().filter(|u| u.qui == qui && !u.ou.is_empty()).collect();
-            ou.sort_by_key(|u| core::cmp::Reverse(u.recus + u.emis));
-            for u in ou.iter().take(4) { t.push_str(&format!("      {}\n", u.ou)); }
+            for o in ou.iter().take(4) { t.push_str(&format!("      {o}\n")); }
             if ou.len() > 4 { t.push_str(&format!("      et {} autres adresses\n", ou.len() - 4)); }
             if qui == "Le navigateur" { t.push_str("      les sites visités ne sont pas retenus\n"); }
         }
         t
+    }
+
+    /// Pour les Reglages : `internet=JOURS<TAB>programme<TAB>volume<TAB>ou`,
+    /// aujourd'hui (0) puis hier (1).
+    pub fn lignes(&self, aujourd_hui: i64) -> String {
+        (0..2).flat_map(|d| self.jour(aujourd_hui - d).into_iter().take(8).map(move |(qui, recus, emis, ou)| {
+            let ou = match ou.len() { 0 if qui == "Le navigateur" => "Les sites visités ne sont pas retenus".into(), n if n > 2 => format!("{}, {} et {} autres", ou[0], ou[1], n - 2), _ => ou.join(", ") };
+            format!("internet={d}\t{qui}\t{}\t{ou}\n", octets(recus + emis))
+        })).collect()
     }
 }
 
@@ -174,6 +191,7 @@ mod tests {
         assert_eq!(a.raconte("/home/lettre.txt", 1_420).unwrap(), "Notes l'a modifié il y a 2 minutes. C'est sa 2e écriture, la première il y a 7 minutes.");
         a.note("/home/lettre.txt", "Carnet", 1_400);
         assert!(a.raconte("/home/lettre.txt", 1_420).unwrap().starts_with("Carnet l'a modifié"));
+        assert_eq!(a.lignes(1_420), "document=lettre.txt\tCarnet\tà l'instant\n");
         assert_eq!(a.raconte("/home/autre.txt", 1_420), None);
         let mut b = Auteurs::neufs();
         b.note("/home/lettre.txt", "Notes", 2_000);
@@ -196,6 +214,7 @@ mod tests {
         i.ajoute(10, "Météo", "api.exemple.org", 1_000, 100, 6);
         i.ajoute(11, "Le navigateur", "un-site-prive.example", 2_500_000, 9_000, 7);
         assert_eq!(i.raconte(10, "Hier"), "Hier, un programme a utilisé Internet :\n  Météo : 13 Ko reçus, 1 Ko envoyés\n      api.exemple.org\n");
+        assert_eq!(i.lignes(11), "internet=0\tLe navigateur\t2,5 Mo\tLes sites visités ne sont pas retenus\ninternet=1\tMétéo\t14 Ko\tapi.exemple.org\n");
         let t = i.raconte(11, "Aujourd'hui");
         assert!(t.contains("2,5 Mo") && !t.contains("un-site-prive") && !i.exporte().contains("un-site-prive"), "{t}");
         let mut j = Internet::neuf();

@@ -28,6 +28,9 @@ KIND = 22
 
 
 class Banc(BancUtilisable):
+    # Ce qu'un banc branche en plus.
+    materiel = []
+
     def construit(self):
         scen = self.sortie / "scen"
         shutil.rmtree(scen, ignore_errors=True)
@@ -52,7 +55,7 @@ class Banc(BancUtilisable):
              "-drive", f"format=raw,snapshot=on,file={self.o.boot}", "-drive", f"format=raw,snapshot=on,file={self.disque}",
              "-drive", f"format=raw,if=none,id=n,cache=writeback,file={self.sortie / 'nvme.img'}",
              "-device", "nvme,drive=n,serial=ATELIER", "-display", "none", "-no-reboot",
-             "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
+             "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}", *self.materiel],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)
 
@@ -105,6 +108,35 @@ class Banc(BancUtilisable):
         time.sleep(0.3)
         self.accepte(demande, depuis)
 
+    # --- la loupe ----------------------------------------------------------------
+    def image(self, nom: str):
+        """Les pixels de l'ecran : (largeur, octets RVB)."""
+        self.capture(nom)
+        entete, _, reste = (self.sortie / f"{nom}.ppm").read_bytes().partition(b"\n255\n")
+        return int(entete.split()[1]), reste
+
+    def loupe(self):
+        """A 200 %, l'ecran montre le meme pixel sous le pointeur, et chaque pixel
+        voisin deux fois plus loin."""
+        x, y = self.ox + 330, self.oy + 90  # au milieu d'un texte
+        self.mon.va(x, y)
+        time.sleep(0.6)
+        l, avant = self.image("08c-taille-normale")
+        for i, touche in enumerate(("equal", "equal", "equal"), 1):
+            depuis = self.taille()
+            self.mon.cmd(f"sendkey ctrl-alt-{touche}")
+            self.accepte(f"zoom={i}", depuis)
+            time.sleep(0.3)
+        time.sleep(0.6)
+        _, apres = self.image("08d-loupe-200")
+        px = lambda v, a, b: v[3 * (b * l + a):3 * (b * l + a) + 3]
+        points = [(i, j) for i in range(-120, 101) for j in range(-24, 25) if abs(i) > 22 or abs(j) > 22]  # hors du pointeur
+        egaux = sum(all(abs(p - q) <= 3 for p, q in zip(px(avant, x + i, y + j), px(apres, x + 2 * i, y + 2 * j))) for i, j in points)
+        nets = len({px(avant, x + i, y + j) for i, j in points})
+        self.exige(nets > 8 and egaux >= len(points) * 0.99, f"l'ecran est agrandi autour du pointeur ({egaux}/{len(points)}, {nets} couleurs)")
+        # Cliquer sous la loupe tombe juste.
+        self.choisit("zoom", 2, "zoom=2")
+
     def joue(self):
         if not self.ouverte():
             return
@@ -144,6 +176,11 @@ class Banc(BancUtilisable):
         time.sleep(0.8)
         self.capture("08-barre")
         self.page(4)
+        self.choisit("contraste", None, "contraste=1")
+        time.sleep(0.8)
+        self.capture("08b-contraste")
+        self.loupe()
+        self.page(5)
         self.choisit("barre", 11, "barre=6,0,1,9,4,3,7,16,8,11")
         self.choisit("barre", 0, "barre=6,1,9,4,3,7,16,8,11")
         time.sleep(0.8)
@@ -154,7 +191,7 @@ class Banc(BancUtilisable):
 
     def rejoue(self):
         """Apres redemarrage."""
-        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=19", self.o.attente_boot) is not None, "les dix-neuf choix sont relus")
+        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=23", self.o.attente_boot) is not None, "les vingt-trois choix sont relus")
         if not self.ouverte():
             return
         self.capture("10-redemarre")

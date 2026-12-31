@@ -131,6 +131,7 @@ fn connecte_appareil(adresse: [u8; 6], type_adresse: u8) -> bool {
 }
 
 fn fil_appareil() -> ! {
+    crate::kernel::task::si_panique(appareil_tombe);
     let vise = *APPAREIL.lock();
     if let Some((adresse, type_adresse)) = vise {
         let debut = crate::kernel::timer::monotonic_ms();
@@ -174,7 +175,48 @@ pub fn dernier() -> Option<(u8, bool, String)> {
     Some((r.action, r.reussie, r.texte.clone()))
 }
 
+// --- Apres une panique (BOUCHAUD_NOYAU_RELEVE_V1) ------------------------------
+
+/// Les pilotes a relancer : 1 le Wi-Fi, 2 le Bluetooth.
+static A_RELEVER: AtomicU8 = AtomicU8::new(0);
+
+pub fn wifi_releve(repart: bool) { if repart { A_RELEVER.fetch_or(1, Ordering::AcqRel); } }
+pub fn bluetooth_releve(repart: bool) { if repart { A_RELEVER.fetch_or(2, Ordering::AcqRel); } }
+
+/// Appele par le veilleur du reseau. La liaison perdue, `surveille_la_liaison`
+/// la rejoint ensuite.
+pub fn releves_dues() {
+    if A_RELEVER.load(Ordering::Acquire) != 0 && !crate::kernel::task::spawn_noyau(fil_releve, "radio-releve") {
+        crate::serial_println!("BOUCHAUD_RADIO releve refusee : nouvel essai");
+    }
+}
+
+fn fil_releve() -> ! {
+    crate::kernel::task::si_panique(|| crate::kernel::task::exit_current(1));
+    let quoi = A_RELEVER.swap(0, Ordering::AcqRel);
+    if quoi & 1 != 0 { crate::serial_println!("BOUCHAUD_RADIO releve wifi etape={:?}", wifi::demarre()); }
+    if quoi & 2 != 0 { crate::serial_println!("BOUCHAUD_RADIO releve bluetooth etape={:?}", bluetooth::pilote::demarre()); }
+    crate::kernel::task::exit_current(0)
+}
+
+/// Une action qui panique finit en echec, au lieu de rester « en cours ».
+fn fil_tombe() -> ! {
+    let n = EN_COURS.load(Ordering::Acquire);
+    *RELEVE.lock() = Releve { action: n, reussie: false, texte: String::from("Le pilote est tomb\u{e9} ; il repart") };
+    TERMINEES.fetch_add(1, Ordering::AcqRel);
+    EN_COURS.store(0, Ordering::Release);
+    crate::kernel::task::exit_current(1)
+}
+
+fn appareil_tombe() -> ! {
+    APPAREIL.lock().take();
+    APPAREIL_ACTIF.store(false, Ordering::Release);
+    APPAREIL_VOULU.store(false, Ordering::Release);
+    crate::kernel::task::exit_current(1)
+}
+
 fn fil() -> ! {
+    crate::kernel::task::si_panique(fil_tombe);
     let n = EN_COURS.load(Ordering::Acquire);
     let (reussie, texte) = execute(n);
     crate::serial_println!("BOUCHAUD_RADIO action={} reussie={}\n{}", ACTIONS[n as usize - 1], reussie, texte);

@@ -68,6 +68,7 @@ pub enum Action {
     Fonds,
     Energie,
     Reglages,
+    Veille,
     Redemarrer,
     Eteindre,
 }
@@ -79,14 +80,14 @@ pub const PETITES: [Action; 8] = [
 ];
 
 /// Les boutons du pied, de gauche a droite.
-pub const PIED: [Action; 3] = [Action::Reglages, Action::Redemarrer, Action::Eteindre];
+pub const PIED: [Action; 4] = [Action::Reglages, Action::Veille, Action::Redemarrer, Action::Eteindre];
 
-pub const ACTIONS: [Action; 19] = [
+pub const ACTIONS: [Action; 20] = [
     Action::Wifi, Action::WifiPage, Action::Bluetooth, Action::BluetoothPage,
     Action::Sortie, Action::Cadence, Action::LuminositePiste, Action::VolumePiste,
     Action::VolumeMuet, Action::Apparence, Action::Animations, Action::TesterSon,
     Action::Fonds, Action::Energie, Action::VerifierMisesAJour, Action::Diagnostic,
-    Action::Reglages, Action::Redemarrer, Action::Eteindre,
+    Action::Reglages, Action::Veille, Action::Redemarrer, Action::Eteindre,
 ];
 
 pub const fn hauteur() -> u32 { (Y_PIED + PIED_H + MARGE_PIED) as u32 }
@@ -139,7 +140,7 @@ pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
         Action::Cadence => tuile(l, barre, 3),
         Action::LuminositePiste => curseur(0),
         Action::VolumePiste => curseur(1),
-        Action::Reglages | Action::Redemarrer | Action::Eteindre => {
+        Action::Reglages | Action::Veille | Action::Redemarrer | Action::Eteindre => {
             let rang = PIED.iter().position(|x| *x == action).unwrap_or(0) as i32;
             let p = pied(l, barre);
             Boite { x: p.x + p.w - (PIED.len() as i32 - rang) * (PIED_H + 4) + 4, y: p.y, w: PIED_H, h: PIED_H }

@@ -66,11 +66,16 @@ tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
 tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 # BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
 tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
+# BOUCHAUD_COMMANDE_RING3_V1 : le terminal et son agent.
+tools/release/build_commande.sh "$SORTIE/bin/commande-gui" >/dev/null
+# BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services et ce qu'ils consomment.
+tools/release/build_insights.sh "$SORTIE/bin/insights-gui" >/dev/null
 # BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
 tools/release/build_application.sh userland/apps/relais "$SORTIE/usr/share/bouchaud/applications/Relais.bo" >/dev/null
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 tools/release/build_application.sh userland/apps/meteo "$SORTIE/usr/share/bouchaud/applications/Météo.bo" >/dev/null
 tools/release/build_application.sh userland/apps/minuteur "$SORTIE/usr/share/bouchaud/applications/Minuteur.bo" >/dev/null
+tools/release/build_application.sh userland/apps/catalogue "$SORTIE/usr/share/bouchaud/applications/Catalogue.bo" >/dev/null
 
 # BOUCHAUD_CLE_RETIREE_V1 : les cles d'editeur auxquelles ne plus se fier.
 install -Dm644 system/editeurs-retires "$SORTIE/usr/share/bouchaud/editeurs-retires"

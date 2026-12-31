@@ -290,6 +290,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
             crate::gui::window_manager::CHEMIN_FICHIERS => 3,
+            crate::gui::window_manager::CHEMIN_COMMANDE => 2,
             crate::gui::window_manager::CHEMIN_LOGICIELS => LOGICIELS,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
@@ -305,12 +306,10 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_PERSONNALISATION => PERSONNALISATION,
             crate::gui::window_manager::CHEMIN_TACHES => TACHES,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
+            crate::gui::window_manager::CHEMIN_INSIGHTS => 7,
             _ => return None,
         },
         App::Navigateur { .. } => 0,
         App::Doom { .. } => 11,
-        App::Terminal { .. } => 2,
-        App::Services => 5,
-        App::Insights => 7,
     })
 }

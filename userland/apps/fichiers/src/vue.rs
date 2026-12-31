@@ -21,7 +21,7 @@ const SYMBOLES: [&[u8]; 13] = [symbole!("house"), symbole!("file-text"), symbole
     symbole!("chevron-right"), symbole!("arrow-up"), symbole!("copy"), symbole!("circle-alert")];
 
 /// Une icone par raccourci, exige a la compilation.
-const RACCOURCIS: [S; f::RACCOURCIS.len()] = [S::Accueil, S::Documents, S::Images, S::Telechargements, S::Dossier,
+const RACCOURCIS: [S; f::RACCOURCIS.len()] = [S::Accueil, S::Documents, S::Images, S::Telechargements, S::Dossier, S::Dossier,
     S::Racine, S::Dossier, S::Grille, S::Dossier];
 
 macro_rules! type_fichier {
@@ -212,6 +212,15 @@ impl Peintre<'_, '_, '_> {
         let (b, p) = (self.g.etat(), self.t.palette);
         self.t.bande(b, p.titre_actif);
         self.t.bande(Boite { h: 1, ..b }, p.separateur);
+        if self.a.cle().is_some() {
+            let s = self.g.sauvegarde();
+            let survole = self.a.survol == Cible::Sauvegarde;
+            self.t.pave(s, 6, p.accent, if self.a.tache.is_some() { 0x50 } else if survole { 0xff } else { 0xd8 });
+            self.t.texte_centre(s.x, s.w, s.y + 3, "Sauvegarder Documents et Images", 0xffffff, Corps::C12, true);
+            let etat = self.t.polices.tient(&self.a.etat(), s.x - 26, Corps::C12, false);
+            self.t.texte(b.x + 14, b.y + 6, &etat, p.encre_douce, Corps::C12, false);
+            return;
+        }
         let support = self.a.support();
         let place = b.w - 40 - self.t.polices.largeur(support, Corps::C12, false);
         let etat = self.t.polices.tient(&self.a.etat(), place, Corps::C12, false);
@@ -242,7 +251,7 @@ impl Peintre<'_, '_, '_> {
 
 fn glyphe(a: Action) -> S {
     match a {
-        Action::Ouvrir | Action::NouveauDossier | Action::Corbeille | Action::Restaurer => S::Dossier,
+        Action::Ouvrir | Action::NouveauDossier | Action::Corbeille | Action::Restaurer | Action::Remettre => S::Dossier,
         Action::OuvrirNotes | Action::Proprietes | Action::Pourquoi | Action::NouveauFichier | Action::Renommer => S::Documents,
         Action::CopierChemin | Action::Copier | Action::Couper | Action::Coller => S::Copier,
         Action::VueGrille => S::Grille,

@@ -30,6 +30,7 @@ class Banc(BancCommande):
         (scen / "bin").mkdir(parents=True)
         subprocess.run(["bash", "tools/release/build_smooth.sh", str(scen / "bin/smooth")], cwd=RACINE, check=True)
         subprocess.run(["bash", "tools/release/build_fichiers.sh", str(scen / "bin/fichiers-gui")], cwd=RACINE, check=True)
+        subprocess.run(["bash", "tools/release/build_commande.sh", str(scen / "bin/commande-gui")], cwd=RACINE, check=True)
         icones = scen / "usr/share/smooth/icones"
         icones.mkdir(parents=True)
         for i in (RACINE / "src/assets/atelier/apps").glob("*-72.png"):

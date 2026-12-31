@@ -27,6 +27,9 @@ enum BackingSource {
     /// `/home/atelier`. Contrairement aux autres sources, il redevient
     /// modifiable : `atelier::rend_modifiable` le reprend en memoire.
     Atelier(crate::fs::atelier_format::Etendue),
+    /// BOUCHAUD_AVANT_V1 : le meme contenu, dans un etat d'avant (`/avant`).
+    /// Il ne redevient jamais modifiable.
+    Avant(crate::fs::atelier_format::Etendue),
     /// BOUCHAUD_CLE_USB_V1 : fichier d'une cle montee (`cle_usb::lit_contenu`).
     /// Il redevient modifiable comme `Atelier`.
     Cle(u64),
@@ -135,6 +138,18 @@ pub fn register_atelier(node: usize, contenu: crate::fs::atelier_format::Etendue
     enregistre(node, BackingSource::Atelier(contenu), contenu.octets as usize);
 }
 
+pub fn register_avant(node: usize, contenu: crate::fs::atelier_format::Etendue) {
+    enregistre(node, BackingSource::Avant(contenu), contenu.octets as usize);
+}
+
+/// Les contenus du grand volume que lit encore un nœud, etats d'avant compris.
+pub fn contenus_tenus() -> Vec<crate::fs::atelier_format::Etendue> {
+    EXTENTS.lock().values().filter_map(|x| match x.source {
+        BackingSource::Atelier(e) | BackingSource::Avant(e) => Some(e),
+        _ => None,
+    }).collect()
+}
+
 pub fn register_cle(node: usize, fiche: u64, size: usize) {
     enregistre(node, BackingSource::Cle(fiche), size);
 }
@@ -163,7 +178,7 @@ pub fn contenus_atelier() -> Vec<(usize, crate::fs::atelier_format::Etendue)> {
     }).collect()
 }
 
-/// Un fichier de l'image systeme : ni modifiable ni supprimable.
+/// Un fichier de l'image systeme, ou d'un etat d'avant : ni modifiable ni supprimable.
 pub fn est_systeme(node: usize) -> bool {
     etendue(node).is_some_and(|e| !matches!(e.source, BackingSource::Atelier(_) | BackingSource::Cle(_)))
 }
@@ -253,7 +268,7 @@ pub fn kind(node: usize) -> BackingKind {
             BackingSource::Memory { .. } => BackingKind::Memory,
             #[cfg(volume_rr)]
             BackingSource::Volume { .. } => BackingKind::Volume,
-            BackingSource::Atelier(_) => BackingKind::Atelier,
+            BackingSource::Atelier(_) | BackingSource::Avant(_) => BackingKind::Atelier,
             BackingSource::Cle(_) => BackingKind::Cle,
         },
     }
@@ -393,7 +408,7 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
         return lus;
     }
 
-    if let BackingSource::Atelier(contenu) = extent.source {
+    if let BackingSource::Atelier(contenu) | BackingSource::Avant(contenu) = extent.source {
         let debut_ns = crate::kernel::timer::monotonic_ns();
         let lus = crate::fs::atelier::lit_contenu(&contenu, offset, &mut out[..wanted]);
         DISK_READ_OPS.fetch_add(1, Ordering::Relaxed);

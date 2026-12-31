@@ -31,7 +31,7 @@ from run_atelier_durable import disque  # noqa: E402
 
 SECRET = b"SECRET-DE-LA-PERSONNE"
 # Les boutons de `page_donnees`, dans la fenetre des Reglages (800x540).
-DEMANDE, ANNULER, PAS = (722, 290), (722, 290), 51
+DEMANDE, ANNULER, PAS = (722, 439), (722, 439), 51
 
 
 ACCELERE = ("-enable-kvm", "-cpu", "host") if os.access("/dev/kvm", os.W_OK) and not os.environ.get("BANC_TCG") else ("-accel", "tcg", "-cpu", "max")

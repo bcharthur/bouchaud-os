@@ -269,30 +269,6 @@ rx_delta={} tx_delta={} reset_delta={} http_status={}",
     );
 }
 
-fn cipher_code(name: &str) -> u64 {
-    match name {
-        "TLS_AES_128_GCM_SHA256" => 0x1301,
-        "TLS_AES_256_GCM_SHA384" => 0x1302,
-        "TLS_CHACHA20_POLY1305_SHA256" => 0x1303,
-        _ => 0xffff,
-    }
-}
-fn kx_code(name: &str) -> u64 {
-    match name { "x25519" => 1, "secp256r1" => 2, "x25519mlkem768" => 3, _ => 255 }
-}
-fn alpn_code(name: &str) -> u64 {
-    match name { "" => 0, "http/1.1" => 1, "h2" => 2, _ => 255 }
-}
-fn tls_error_class(e: &str) -> u64 {
-    if e.contains("ServerHello") || e.contains("timeout") { 1 }
-    else if e.contains("alerte") || e.contains("alert") { 2 }
-    else if e.contains("groupe") || e.contains("suite") || e.contains("key_share") || e.contains("ECDHE") { 3 }
-    else if e.contains("dechiffrement") || e.contains("flight") || e.contains("record") { 4 }
-    else if e.contains("Certificate") || e.contains("certificat") { 5 }
-    else if e.contains("Finished") { 6 }
-    else { 255 }
-}
-
 // BOUCHAUD_HOTFIX14_INTERNET_PROOF_DROP_SCOPE_V1
 // La logique retourne normalement afin que Rust execute Drop sur tous
 // les Vec/String/Session/TcpConn avant l'abandon definitif de la pile.
@@ -388,7 +364,7 @@ ip={}.{}.{}.{} gw={}.{}.{}.{} dns={}.{}.{}.{}",
     let t0 = crate::kernel::timer::monotonic_ms();
     let transport80 = crate::net::transport::smol_tcp::fetch(resolved, 80, request80, &mut out80);
     let ms = crate::kernel::timer::monotonic_ms().saturating_sub(t0);
-    let status80 = crate::net::http::parse_response(&out80).map(|r| r.status_code as u64).unwrap_or(0);
+    let status80 = crate::net::statut_http(&out80);
     TCP80_OK.store(transport80 && !out80.is_empty(), Ordering::Relaxed);
     TCP80_MS.store(ms, Ordering::Relaxed);
     TCP80_OCTETS.store(out80.len() as u64, Ordering::Relaxed);
@@ -413,78 +389,53 @@ ip={}.{}.{}.{} gw={}.{}.{}.{} dns={}.{}.{}.{}",
         generation, conn.is_some() as u8, ms,
         h1.0.saturating_sub(h0.0), h1.1.saturating_sub(h0.1),
     );
-    let Some(conn) = conn else {
+    if conn.is_none() {
         note_echec(ECHEC_TCP443); termine(false); return 7;
-    };
+    }
+    drop(conn);
 
+    // BOUCHAUD_NOYAU_SANS_WEB_V1 : le noyau n'a ni TLS ni HTTP. `bo-ota --preuve`
+    // joue la fin de la chaine en anneau 3, par les sockets de tout programme.
     ETAPE.store(ETAPE_TLS, Ordering::Release);
-    let t0 = crate::kernel::timer::monotonic_ms();
-    let session = crate::net::tls::connecte(conn, HOTE);
-    let ms = crate::kernel::timer::monotonic_ms().saturating_sub(t0);
-    TLS_MS.store(ms, Ordering::Relaxed);
-
-    let mut sess = match session {
-        Ok(s) => s,
-        Err(e) => {
-            let cl = tls_error_class(e);
-            TLS_ERREUR.store(cl, Ordering::Relaxed);
-            note_echec(ECHEC_TLS_HANDSHAKE);
-            crate::serial_println!(
-                "BOUCHAUD_INTERNET_PROOF generation={} stage=tls ok=0 ms={} error_class={}",
-                generation, ms, cl
-            );
-            termine(false);
-            return 8;
-        }
+    let Some(p) = preuve_anneau3() else {
+        note_echec(ECHEC_SPAWN); termine(false); return 8;
     };
-
-    TLS_OK.store(true, Ordering::Relaxed);
-    TLS_TRUSTED.store(sess.report.trusted, Ordering::Relaxed);
-    TLS_HOSTNAME_OK.store(sess.report.hostname_ok, Ordering::Relaxed);
-    TLS_EXPIRED.store(sess.report.expired, Ordering::Relaxed);
-    TLS_CIPHER.store(cipher_code(sess.report.cipher_suite), Ordering::Relaxed);
-    TLS_KX.store(kx_code(sess.report.kx_group), Ordering::Relaxed);
-    TLS_ALPN.store(alpn_code(sess.alpn.as_str()), Ordering::Relaxed);
-
-    let cert_ok = sess.report.trusted && sess.report.hostname_ok && !sess.report.expired;
-    if !cert_ok { note_echec(ECHEC_TLS_CERTIFICAT); }
-
+    let n = |cle: &str| p.lines().find_map(|l| l.strip_prefix(cle)?.strip_prefix('=')?.parse::<u64>().ok()).unwrap_or(0);
+    let oui = |cle: &str| n(cle) == 1;
+    TLS_MS.store(n("tls_ms"), Ordering::Relaxed);
+    TLS_OK.store(oui("tls_ok"), Ordering::Relaxed);
+    TLS_ERREUR.store(n("tls_erreur"), Ordering::Relaxed);
+    if !oui("tls_ok") {
+        crate::net::tableau::Mesure::TlsErreur.note();
+        note_echec(ECHEC_TLS_HANDSHAKE);
+        crate::serial_println!(
+            "BOUCHAUD_INTERNET_PROOF generation={} stage=tls ok=0 ms={} error_class={}",
+            generation, n("tls_ms"), n("tls_erreur")
+        );
+        termine(false);
+        return 8;
+    }
+    let cert_ok = oui("confiance") && oui("nom") && !oui("expire");
+    crate::net::tableau::Mesure::TlsOk.note();
+    if cert_ok { crate::net::tableau::Mesure::Confiance.note(); } else { note_echec(ECHEC_TLS_CERTIFICAT); }
+    TLS_TRUSTED.store(oui("confiance"), Ordering::Relaxed);
+    TLS_HOSTNAME_OK.store(oui("nom"), Ordering::Relaxed);
+    TLS_EXPIRED.store(oui("expire"), Ordering::Relaxed);
+    TLS_CIPHER.store(n("suite"), Ordering::Relaxed);
+    TLS_KX.store(n("groupe"), Ordering::Relaxed);
+    TLS_ALPN.store(n("alpn"), Ordering::Relaxed);
     crate::serial_println!(
-        "BOUCHAUD_INTERNET_PROOF generation={} stage=tls ok=1 ms={} trusted={} hostname_ok={} expired={} cipher={} kx={} alpn={}",
-        generation, ms, sess.report.trusted as u8, sess.report.hostname_ok as u8,
-        sess.report.expired as u8, TLS_CIPHER.load(Ordering::Relaxed),
-        TLS_KX.load(Ordering::Relaxed), TLS_ALPN.load(Ordering::Relaxed),
+        "BOUCHAUD_INTERNET_PROOF generation={} stage=tls ok=1 ms={} trusted={} hostname_ok={} expired={} cipher={} kx={} alpn={} anneau=3",
+        generation, n("tls_ms"), oui("confiance") as u8, oui("nom") as u8, oui("expire") as u8, n("suite"), n("groupe"), n("alpn"),
     );
 
     ETAPE.store(ETAPE_HTTP, Ordering::Release);
-    let t0 = crate::kernel::timer::monotonic_ms();
-
-    let raw = if sess.alpn == "h2" {
-        let mut trace = Vec::new();
-        HTTP_SENT.store(true, Ordering::Relaxed);
-        crate::net::http2::fetch(&mut sess, HOTE, "/", &mut trace).unwrap_or_default()
-    } else {
-        let request = b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Bouchaud-Internet-Proof/1\r\nAccept: text/html,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
-        let sent = sess.send_app(request);
-        HTTP_SENT.store(sent, Ordering::Relaxed);
-        if sent { sess.recv_http(1_000_000, crate::net::http::is_complete) } else { Vec::new() }
-    };
-
-    let ms = crate::kernel::timer::monotonic_ms().saturating_sub(t0);
+    let (ms, brut, body, status) = (n("http_ms"), n("http_brut"), n("http_corps"), n("http_statut"));
+    let (html, complete, parsed) = (oui("http_html"), oui("http_complet"), status != 0);
+    HTTP_SENT.store(oui("http_envoye"), Ordering::Relaxed);
     HTTP_MS.store(ms, Ordering::Relaxed);
-    HTTP_RAW.store(raw.len() as u64, Ordering::Relaxed);
-    HTTP_COMPLETE.store(crate::net::http::is_complete(&raw), Ordering::Relaxed);
-
-    let mut status = 0u64;
-    let mut body = 0u64;
-    let mut html = false;
-    let mut parsed = false;
-    if let Some(resp) = crate::net::http::parse_response(&raw) {
-        status = resp.status_code as u64;
-        body = resp.body.len() as u64;
-        html = resp.is_html();
-        parsed = resp.status_code != 0;
-    }
+    HTTP_RAW.store(brut, Ordering::Relaxed);
+    HTTP_COMPLETE.store(complete, Ordering::Relaxed);
     HTTP_STATUS.store(status, Ordering::Relaxed);
     HTTP_BODY.store(body, Ordering::Relaxed);
     HTTP_HTML.store(html, Ordering::Relaxed);
@@ -496,13 +447,41 @@ ip={}.{}.{}.{} gw={}.{}.{}.{} dns={}.{}.{}.{}",
     crate::serial_println!(
         "BOUCHAUD_INTERNET_PROOF generation={} stage=http sent={} ok={} ms={} raw={} body={} status={} html={} complete={}",
         generation, HTTP_SENT.load(Ordering::Relaxed) as u8, parsed as u8, ms,
-        raw.len(), body, status, html as u8, HTTP_COMPLETE.load(Ordering::Relaxed) as u8,
+        brut, body, status, html as u8, complete as u8,
     );
-
-    sess.close();
     let ok = cert_ok && parsed && HTTP_SENT.load(Ordering::Relaxed);
     termine(ok);
     return if ok { 0 } else { 9 };
+}
+
+/// Lance `bo-ota --preuve`, et rend ce qu'il a ecrit : des lignes `cle=nombre`,
+/// la derniere etant `fin=1`. `None` : absent, refuse, ou muet au bout de 60 s.
+fn preuve_anneau3() -> Option<alloc::string::String> {
+    use alloc::{string::String, vec::Vec};
+    const AGENT: &str = "/bin/bo-ota";
+    const RESULTAT: &str = "/update/preuve-internet";
+    // Le fichier est vide AVANT le lancement : un ancien resultat n'est pas une preuve.
+    {
+        let mut fs = crate::fs::ramfs::fs();
+        let dossier = match fs.resolve("/update", 0) { Some(d) => d, None => fs.mkdir_at(0, "update").ok()? };
+        let fichier = fs.touch_at(dossier, "preuve-internet").ok()?;
+        fs.write_node(fichier, "");
+    }
+    let args: Vec<String> = [AGENT, "--preuve", HOTE, RESULTAT].iter().map(|s| String::from(*s)).collect();
+    if let Err(e) = crate::kernel::exec::lance_detache(AGENT, &args, &[String::from("PATH=/bin:/usr/bin")], 0, &mut |_| Vec::new()) {
+        crate::serial_println!("BOUCHAUD_INTERNET_PROOF stage=anneau3 ok=0 raison={}", e);
+        return None;
+    }
+    let fin = crate::kernel::timer::monotonic_ms() + 60_000;
+    while crate::kernel::timer::monotonic_ms() < fin {
+        crate::kernel::task::sleep_ticks(5);
+        let texte = {
+            let fs = crate::fs::ramfs::fs();
+            fs.resolve(RESULTAT, 0).and_then(|i| core::str::from_utf8(&fs.nodes[i].content).ok().map(String::from))
+        };
+        if let Some(t) = texte.filter(|t| t.ends_with("fin=1\n")) { return Some(t); }
+    }
+    None
 }
 
 /// Frontiere de terminaison de tache.
@@ -531,6 +510,17 @@ pub fn lance() -> bool {
         return false;
     }
     true
+}
+
+/// `preuve-internet` : joue la chaine, et dit ou elle casse.
+pub fn commande() -> i32 {
+    if !lance() { println!("preuve-internet : deja en cours, ou refusee"); return 1; }
+    while releve().en_cours { crate::kernel::task::sleep_ticks(20); }
+    let r = releve();
+    println!("preuve-internet chaine_ok={} premier_echec={} dns={} tcp80={} tcp443={} tls={} certificat={} http={} octets={}",
+        r.chaine_ok, echec_nom(r.premier_echec), r.dns_ok, r.tcp80_ok, r.tcp443_ok, r.tls_ok,
+        r.tls_trusted && r.tls_hostname_ok && !r.tls_expired, r.http_status, r.http_raw);
+    !r.chaine_ok as i32
 }
 
 pub fn releve() -> Releve {

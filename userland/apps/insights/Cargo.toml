@@ -1,0 +1,23 @@
+[package]
+name = "insights"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Insights : l'arbre des services du systeme, hors du noyau"
+
+[[bin]]
+name = "insights-gui"
+path = "src/main.rs"
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true
+
+[workspace]
