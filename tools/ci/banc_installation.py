@@ -30,6 +30,13 @@ PREMIERE, SUIVANTE, AUTRE, RATEE = 3, 4, 5, 6
 COLONNES = 5
 
 
+LANCEMENT = re.compile(r"BOUCHAUD_APP_LAUNCH chemin=/persist/Applications/Outil\.bo pid=(\d+)\b")
+
+
+def motif_trame(pid: str) -> str:
+    return rf"BOUCHAUD_ATELIER_CLIENT_PREMIERE_TRAME pid={pid} titre=(?:Outil)? [1-9]\d*x[1-9]\d*\b"
+
+
 class Banc(banc_permissions.Banc):
     def construit(self):
         scen = self.sortie / "scen"
@@ -85,8 +92,16 @@ class Banc(banc_permissions.Banc):
             time.sleep(1)
         # Elle ecrit sa ligne de console AVANT de dessiner : fermee la, elle n'aurait
         # rien prouve, et le systeme garderait la version d'avant (avec raison).
-        lancee = self.texte().rindex("BOUCHAUD_APP_LAUNCH chemin=/persist/Applications/Outil.bo")
-        self.exige(self.attend(r"BOUCHAUD_ATELIER_CLIENT_PREMIERE_TRAME pid=\d+ titre=Outil", 20, lancee) is not None, "sa premiere image est a l'ecran")
+        # Le titre modifiable peut etre vide pendant la livraison. Relier
+        # le chemin, le titre annonce a l'ouverture et la trame au MEME pid.
+        debut = getattr(self, "fin_precedente", 0)
+        lancement = list(LANCEMENT.finditer(self.texte(), debut))[-1]
+        pid = lancement[1]
+        trame = self.attend(motif_trame(pid), 20, lancement.end())
+        prete = re.search(rf"APP_GUI_PRETE titre=Outil pid={pid}\b", self.texte()[debut:])
+        self.exige(trame is not None and prete is not None,
+                   "sa premiere image est a l'ecran")
+        self.fin_precedente = self.taille()
         g = self.geometrie("Outil")
         self.clique(g[4], g[5])
         time.sleep(1.5)
