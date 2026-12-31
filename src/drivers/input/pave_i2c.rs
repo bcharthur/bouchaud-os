@@ -66,9 +66,10 @@ fn injecte(source: usize, g: Geste) {
     }
 }
 
+fn prise() -> Option<Prise> { *PRISE.lock() }
+
 fn fil() -> ! {
-    let p = *PRISE.lock();
-    let Some(p) = p else { task::exit_current(0) };
+    let Some(p) = prise() else { task::exit_current(0) };
     let mut essai = 0;
     let (mut a, mut pave) = loop {
         match ouvre(&p) {
