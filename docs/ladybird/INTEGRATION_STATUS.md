@@ -57,7 +57,7 @@ qu'il reste a instrumenter.
 
 <!-- MESURE:DEBUT -->
 
-    couverture des contrats     14/22  (63 %)
+    couverture des contrats     22/22  (100 %)
     integration fonctionnelle   28/34  (82 %)
 
     dont a revalider physiquement   3
@@ -69,22 +69,22 @@ qu'il reste a instrumenter.
 |---|---|---|---|---|
 | Reseau physique (RTL8168) *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-pilote-rtl8168` | garde verte |
 | Verdict reseau *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-verdict-reseau` | garde verte |
-| Supervision des processus *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_supervision` | ne compile pas |
-| Roles des binaires livres *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_roles_livres` | ne compile pas |
-| Fautes de page par processus *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_fautes` | ne compile pas |
+| Supervision des processus *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_supervision` | test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
+| Roles des binaires livres *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_roles_livres` | test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
+| Fautes de page par processus *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_fautes` | test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Fautes de page raccordees au noyau *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_fautes_demande.sh:FAUTES_DEMANDE_OK` | banc tools/ci/run_fautes_demande.sh (marqueur FAUTES_DEMANDE_OK) |
-| Topologie CPU annoncee *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_cpu_topologie` | ne compile pas |
+| Topologie CPU annoncee *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_cpu_topologie` | test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Topologie CPU raccordee *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_topologie_cpu.sh:TOPOLOGIE_CPU_OK` | banc tools/ci/run_topologie_cpu.sh (marqueur TOPOLOGIE_CPU_OK) |
 | Ce que voit l'anneau 3 *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_topologie_cpu.sh:VOIR_CPU` | banc tools/ci/run_topologie_cpu.sh (marqueur VOIR_CPU) |
-| Fenetre de pile initiale *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_pile_initiale` | ne compile pas |
+| Fenetre de pile initiale *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_pile_initiale` | test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Cout d'un exec *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_cout_exec.sh:COUT_EXEC_OK` | banc tools/ci/run_cout_exec.sh (marqueur COUT_EXEC_OK) |
-| Profil de demarrage *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_demarrage` | ne compile pas |
+| Profil de demarrage *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_demarrage` | test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Vue Services *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-fenetre-services` | garde verte |
 | Cycle de vie des onglets *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-lifecycle-pages` | garde verte |
 | Frontend UI/Bouchaud (chrome hors WebContent) *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-ui-bouchaud` | garde verte |
 | Chaine de preparation Ladybird *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-chain-ladybird` | garde verte |
-| Renommage POSIX (rename/renameat/renameat2) *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_renommage` | ne compile pas |
-| Cache jetable de la persistance (decision) *(infra)* | **ECHEC** | `HOST_RUNTIME` | `hote:test_cache_jetable` | ne compile pas |
+| Renommage POSIX (rename/renameat/renameat2) *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_renommage` | test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
+| Cache jetable de la persistance (decision) *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_cache_jetable` | test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Cache jetable de la persistance (deux demarrages) *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_persist_cache.sh:PERSIST_CACHE_OK` | banc tools/ci/run_persist_cache.sh (marqueur PERSIST_CACHE_OK) |
 | Horloge audio OSS (AC'97, ODELAY/SYNC) *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_oss_horloge.sh:OSS_HORLOGE_CHAINE_OK` | banc tools/ci/run_oss_horloge.sh (marqueur OSS_HORLOGE_CHAINE_OK) |
 | Faute non canonique : programme tue, noyau vivant *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/verdict_os_primitives.sh:FAUTE_NONCANONIQUE_OK` | banc tools/ci/verdict_os_primitives.sh (marqueur FAUTE_NONCANONIQUE_OK) |
