@@ -160,7 +160,8 @@ class Banc(banc_api_native.Banc):
         self.clique(int(p.group(3)), int(p.group(4)))
         time.sleep(1)
         avant = self.taille()
-        self.ouvre("s", "o", "n")
+        # Le reglage « Son » du systeme passe devant une application du meme nom.
+        self.ouvre("s", "o", "n", "down")
         self.exige(self.attend(r"SON pret", 20, avant) is not None, "rouverte")
         time.sleep(1.5)
         ou = self.ici()
