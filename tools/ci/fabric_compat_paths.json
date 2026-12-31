@@ -159,7 +159,6 @@
     "src/net/security/tls/**",
     "system/tls-core/**",
     "src/platform/pc/stage2.rs",
-    "system/tls-core/**",
     "system/update-core/**",
     "tools/architecture/abi-v1-contract.json",
     "tools/ci/banc_bureau_ring3_entrees.py",

@@ -25,6 +25,7 @@ mod applications;
 mod natif;
 mod preuve;
 mod recupere;
+mod telecharge;
 mod web;
 
 use std::fs;
@@ -518,6 +519,7 @@ fn main() {
     if args.len() == 4 && args[1] == "--preuve" {
         std::process::exit(preuve::joue(&args[2], &args[3]));
     }
+    if args.len() == 3 && args[1] == "--telecharge" { std::process::exit(telecharge::commande(&args[2])); }
     if args.len() == 2 && args[1] == "--autotest" {
         let verdicts = bouchaud_tls::autotest();
         for (nom, v) in &verdicts { println!("BO_OTA_AUTOTEST {} {}", nom, v.err().unwrap_or("ok")); }

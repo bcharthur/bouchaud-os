@@ -254,12 +254,12 @@ fn env_export(line: &str) {
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
     "alloctest", "apparence", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
-    "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod",
+    "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cat", "cd", "chmod",
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
-    "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
+    "cp", "cpuinfo", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
     "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free",
-    "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
+    "git", "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
     "gui", "gui-surface", "halt", "head", "help", "historique", "history", "http", "hwinfo", "hwtest",
     "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
@@ -275,7 +275,7 @@ pub const INTERNES: &[&str] = &[
     "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls-selftest", "touch", "tree",
     "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume", "useradd",
     "userdel", "usermode", "users", "version", "vmstat", "volume", "wc",
-    "which", "whoami", "wifi", "write",
+    "wget", "which", "whoami", "wifi", "write",
 ];
 
 /// Liste des commandes connues, pour la tab-completion.
@@ -291,7 +291,7 @@ pub const COMMANDS: &[&str] = &[
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
     "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-curseur", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
-    "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "preuve-internet", "tls-selftest",
+    "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "wget", "http", "preuve-internet", "tls-selftest",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
     "disques-internes", "sonde-ecriture-interne",
@@ -2414,6 +2414,11 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         "services" => { crate::net::diagnostic::services(argc, &argv); 0 }
         "dns" | "nslookup" => { crate::net::dns_cmd(argc, &argv); 0 }
         "http" => { crate::net::http_cmd(argc, &argv); 0 }
+        "wget" if argc == 2 => c::execute_programme(&alloc::format!("/bin/bo-ota --telecharge {}", argv[1]), *cwd),
+        "wget" => { println!("wget <adresse web>"); 2 }
+        // Le vrai Git, un programme : le noyau n'en a plus.
+        "git" if c::resout_programme("git", *cwd).is_some() => c::execute_programme(line, *cwd),
+        "git" => { println!("Git n'est pas installe : cherchez « git » dans Applications."); 127 }
         "preuve-internet" => crate::net::preuve_internet::commande(),
         "smoltest" => { crate::net::smoltest_cmd(argc, &argv); 0 }
 
