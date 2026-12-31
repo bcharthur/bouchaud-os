@@ -92,6 +92,15 @@ fn le_calcul_et_les_boucles() {
 }
 
 #[test]
+fn ce_que_les_vrais_portables_ont_appris() {
+    let mut m = machine();
+    assert_eq!(n(&mut m, "REFL"), 0x942, "l'appele ecrit dans la variable, et sa copie ne bouge plus");
+    assert_eq!(m.evalue(&Chemin::lis("LTOU"), &[]).err(), Some(Erreur::Trop), "un champ de 256 Kio se declare, mais ne se lit pas");
+    assert_eq!(n(&mut m, "APRE"), 7, "une condition inconnue ne cache pas la suite de la table");
+    assert!(!m.existe(&Chemin::lis("JAMA")) && !m.existe(&Chemin::lis("JAMB")));
+}
+
+#[test]
 fn un_registre_pci_est_celui_du_bon_appareil() {
     let mut m = machine();
     let pont = 0x1Cu64 << 15 | 2 << 12;

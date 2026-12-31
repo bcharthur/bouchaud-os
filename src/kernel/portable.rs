@@ -152,7 +152,7 @@ struct Portable { machine: Machine<Noyau>, batteries: Vec<Chemin>, chargeurs: Ve
 fn ouvre() -> Portable {
     let mut m = Machine::neuve(Noyau { avis: Vec::new(), embarque: Embarque { donnee: 0x62, commande: 0x66 } });
     for (i, t) in acpi_s5::definitions().iter().enumerate() {
-        if let Err(e) = m.charge(t) { crate::serial_println!("BOUCHAUD_PORTABLE table={} octets={} erreur={:?}", i, t.len(), e); }
+        if let Err(e) = m.charge(t) { crate::serial_println!("BOUCHAUD_PORTABLE table={} octets={} erreur={:?} manque={}", i, t.len(), e, m.manque); }
     }
     let trouve = |m: &mut Machine<Noyau>, id: &str| m.appareils().into_iter().filter(|a| m.porte(a, id)).collect::<Vec<_>>();
     let embarque = trouve(&mut m, "PNP0C09").into_iter().next();
@@ -222,8 +222,10 @@ impl Portable {
         for b in &self.batteries {
             // Bit 4 : la batterie est dans son logement.
             if m.existe(&b.plus("_STA")) && m.entier(&b.plus("_STA")).is_none_or(|s| s & 0x10 == 0) { continue; }
-            let etendue = m.existe(&b.plus("_BIX"));
-            let fiche = m.evalue(&b.plus(if etendue { "_BIX" } else { "_BIF" }), &[]);
+            // La fiche recente, sinon l'ancienne : l'une peut etre fausse et l'autre juste.
+            let neuve = m.evalue(&b.plus("_BIX"), &[]);
+            let etendue = neuve.is_ok();
+            let fiche = if etendue { neuve } else { m.evalue(&b.plus("_BIF"), &[]) };
             let etat = m.evalue(&b.plus("_BST"), &[]);
             match (&fiche, &etat) {
                 (Ok(f), Ok(e)) => mesures.extend(Mesure::lis(f, etendue, e)),

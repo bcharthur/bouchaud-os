@@ -39,13 +39,14 @@ pub fn processeur() -> bool {
 fn sous_mot(w: u32) -> u32 {
     let mut garde = Aligne([0u8; 32]);
     let r: u32;
-    // SAFETY : AES-NI verifie par l'appelant ; XMM0 et XMM1 rendus.
+    // SAFETY : AES-NI verifie par l'appelant ; XMM0 et XMM1 rendus. Le resultat
+    // prend le registre de `w`, jamais celui de `g`, encore lu apres lui.
     unsafe {
         core::arch::asm!(
             "movdqa [{g}], xmm0", "movdqa [{g} + 16], xmm1",
-            "movd xmm0, {w:e}", "pshufd xmm0, xmm0, 0", "pxor xmm1, xmm1", "aesenclast xmm0, xmm1", "movd {r:e}, xmm0",
+            "movd xmm0, {w:e}", "pshufd xmm0, xmm0, 0", "pxor xmm1, xmm1", "aesenclast xmm0, xmm1", "movd {w:e}, xmm0",
             "movdqa xmm0, [{g}]", "movdqa xmm1, [{g} + 16]",
-            g = in(reg) garde.0.as_mut_ptr(), w = in(reg) w, r = lateout(reg) r, options(nostack));
+            g = in(reg) garde.0.as_mut_ptr(), w = inout(reg) w => r, options(nostack));
     }
     r
 }

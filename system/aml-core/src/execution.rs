@@ -119,6 +119,7 @@ impl<M: Materiel> Machine<M> {
                 Valeur::Case(l, i) => l.borrow().get(i).cloned().ok_or(Erreur::Abimee)?,
                 Valeur::Octet(o, i) => return o.borrow().get(i).map(|&b| Valeur::Entier(b as u64)).ok_or(Erreur::Abimee),
                 Valeur::Morceau(c) => return self.lit_champ(&c),
+                Valeur::Variable(v) => v.borrow().clone(),
                 v => return Ok(v),
             }
         }
@@ -164,6 +165,7 @@ impl<M: Materiel> Machine<M> {
                 Ok(())
             }
             Valeur::Morceau(c) => self.ecrit_champ(c, &v),
+            Valeur::Variable(x) => { let v = v.copie(8)?; *x.borrow_mut() = v; Ok(()) }
             _ => Err(Erreur::Genre),
         }
     }
@@ -176,7 +178,11 @@ impl<M: Materiel> Machine<M> {
         Ok(chemin)
     }
 
-    fn trouve(&self, c: &Cadre, e: &Ecrit) -> Option<Chemin> { e.cherche(&c.portee, |n| self.noms.contains_key(n)) }
+    fn trouve(&mut self, c: &Cadre, e: &Ecrit) -> Option<Chemin> {
+        let r = e.cherche(&c.portee, |n| self.noms.contains_key(n));
+        if r.is_none() { self.manque = format!("{} depuis {}", String::from_utf8_lossy(&e.segs.concat()), c.portee); }
+        r
+    }
 
     // --- Les cibles --------------------------------------------------------------
 
@@ -208,10 +214,14 @@ impl<M: Materiel> Machine<M> {
     fn range(&mut self, c: &mut Cadre, cible: &Cible, v: Valeur) -> Res<()> {
         match cible {
             Cible::Rien => Ok(()),
-            Cible::Local(n) => { c.locaux[*n] = v.copie(8)?; Ok(()) }
+            Cible::Local(n) => {
+                let v = v.copie(8)?;
+                if let Valeur::Variable(x) = &c.locaux[*n] { *x.borrow_mut() = v; } else { c.locaux[*n] = v; }
+                Ok(())
+            }
             // Un argument qui designe quelque chose ecrit dans ce quelque chose.
             Cible::Arg(n) => match c.args[*n].clone() {
-                r @ (Valeur::Nom(_) | Valeur::Octet(..) | Valeur::Case(..) | Valeur::Morceau(_)) => self.ecrit_vers(&r, v),
+                r @ (Valeur::Nom(_) | Valeur::Octet(..) | Valeur::Case(..) | Valeur::Morceau(_) | Valeur::Variable(_)) => self.ecrit_vers(&r, v),
                 _ => { c.args[*n] = v.copie(8)?; Ok(()) }
             },
             Cible::Nom(n) => self.ecrit_nom(n, v),
@@ -285,7 +295,16 @@ impl<M: Materiel> Machine<M> {
             0x9F => return Ok(Flux::Reprend),
             0xA0 => {
                 let fin = fin_du_bloc(&code, p)?;
-                let oui = self.vrai(c, p)?;
+                let oui = match self.vrai(c, p) {
+                    // Hors d'une methode, une condition sur un nom absent ne cache
+                    // que son bloc : le reste de la table se lit.
+                    Err(e) if !c.methode && e != Erreur::Trop => {
+                        *p = fin;
+                        if code.get(*p) == Some(&0xA1) { *p += 1; *p = fin_du_bloc(&code, p)?; }
+                        return Ok(Flux::Suite);
+                    }
+                    r => r?,
+                };
                 let mut f = if oui { self.liste(c, *p, fin)? } else { Flux::Suite };
                 *p = fin;
                 if code.get(*p) == Some(&0xA1) {
@@ -402,7 +421,7 @@ impl<M: Materiel> Machine<M> {
                 _ => {
                     let n = nom(&code, &mut p)?;
                     let bits = taille(&code, &mut p)?;
-                    if bits > TAILLE_MAX { return Err(Erreur::Trop); }
+                    // Un champ peut nommer toute une zone : seule sa lecture est bornee.
                     self.pose(c, &n, Objet::Champ(Rc::new(Champ { source: source(), bit, bits, drapeaux })))?;
                     bit += bits;
                 }
@@ -477,7 +496,7 @@ impl<M: Materiel> Machine<M> {
                 *p += n + 1;
                 Valeur::Texte(octets(t))
             }
-            0x60..=0x67 => c.locaux[o as usize - 0x60].clone(),
+            0x60..=0x67 => match &c.locaux[o as usize - 0x60] { Valeur::Variable(v) => v.borrow().clone(), v => v.clone() },
             0x68..=0x6E => c.args[o as usize - 0x68].clone(),
             0x72 => self.calcul(c, p, |a, b| Ok(a.wrapping_add(b)))?,
             0x74 => self.calcul(c, p, |a, b| Ok(a.wrapping_sub(b)))?,
@@ -729,8 +748,15 @@ impl<M: Materiel> Machine<M> {
     }
 
     /// `RefOf` d'une variable : ce qu'elle partage deja avec d'autres suffit.
-    fn reference(&mut self, c: &Cadre, q: Cible) -> Valeur {
-        match q { Cible::Local(n) => c.locaux[n].clone(), Cible::Arg(n) => c.args[n].clone(), Cible::Nom(n) => Valeur::Nom(n), Cible::Vers(v) => v, Cible::Rien => Valeur::Rien }
+    fn reference(&mut self, c: &mut Cadre, q: Cible) -> Valeur {
+        match q {
+            // La variable et sa reference partagent desormais la meme case.
+            Cible::Local(n) => {
+                if !matches!(c.locaux[n], Valeur::Variable(_)) { c.locaux[n] = Valeur::Variable(Rc::new(core::cell::RefCell::new(c.locaux[n].clone()))); }
+                c.locaux[n].clone()
+            }
+            Cible::Arg(n) => c.args[n].clone(), Cible::Nom(n) => Valeur::Nom(n), Cible::Vers(v) => v, Cible::Rien => Valeur::Rien,
+        }
     }
 
     /// Un nom dans une expression : une valeur, ou l'appel d'une methode.
