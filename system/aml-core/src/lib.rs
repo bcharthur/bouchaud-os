@@ -15,6 +15,7 @@ mod champ;
 pub mod embarque;
 mod execution;
 mod noms;
+pub mod ressources;
 mod valeur;
 
 pub use noms::{Chemin, Seg};

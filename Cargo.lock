@@ -90,6 +90,7 @@ dependencies = [
  "bootloader_api",
  "bouchaud-agent-core",
  "bouchaud-aml-core",
+ "bouchaud-pave-core",
  "bouchaud-pkg-core",
  "bouchaud-ramdisk-core",
  "bouchaud-update-core",
@@ -103,6 +104,10 @@ dependencies = [
  "vibe-gfx",
  "x86_64",
 ]
+
+[[package]]
+name = "bouchaud-pave-core"
+version = "0.1.0"
 
 [[package]]
 name = "bouchaud-pkg-core"

@@ -1,17 +1,18 @@
 //! Les organes d'un ordinateur portable (BOUCHAUD_PORTABLE_V1) : batterie,
-//! chargeur, capot, bouton de marche.
+//! chargeur, capot, bouton de marche, pave tactile.
 //!
 //! Le fabricant les decrit par des programmes ranges dans les tables ACPI ;
 //! `system/aml-core` les execute, borne en pas et en profondeur, et ne touche la
 //! machine que par `Noyau`, ici. Rien ne demarre, et aucun de ces programmes ne
-//! tourne, si les tables n'annoncent ni batterie ni capot.
+//! tourne, si les tables n'annoncent aucun de ces organes.
 
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU8, Ordering::{AcqRel, Acquire}};
 
-use bouchaud_aml_core::{batterie::{reunit, Alertes, Batterie, Mesure}, embarque, Chemin, Espace, Machine, Materiel, Valeur};
+use bouchaud_aml_core::{batterie::{reunit, Alertes, Batterie, Mesure}, embarque, ressources::{self, Ressource}, Chemin, Espace, Machine, Materiel, Valeur};
 
 use crate::arch::x86_64::{pci, ports};
+use crate::drivers::pave_i2c::Prise;
 use crate::kernel::{acpi_s5, memory, sync::SpinLock, task, timer};
 
 static BATTERIE: SpinLock<Option<Batterie>> = SpinLock::new(None);
@@ -131,7 +132,8 @@ fn decalage_pci(a: u64, n: u8) -> Option<u8> { ((a & 0xFFF) < 256 && (a & 3) + n
 fn annonce(tables: &[&[u8]]) -> bool {
     const BATTERIE: [u8; 4] = [0x41, 0xD0, 0x0C, 0x0A];
     const CAPOT: [u8; 4] = [0x41, 0xD0, 0x0C, 0x0D];
-    tables.iter().any(|t| t.windows(4).any(|f| f == BATTERIE || f == CAPOT))
+    const PAVE: [u8; 4] = [0x41, 0xD0, 0x0C, 0x50];
+    tables.iter().any(|t| t.windows(4).any(|f| [BATTERIE, CAPOT, PAVE].iter().any(|v| f == v)) || t.windows(7).any(|f| f == b"PNP0C50"))
 }
 
 /// Une fois, quand le bureau s'ouvre.
@@ -153,8 +155,9 @@ fn ouvre() -> Portable {
     }
     let trouve = |m: &mut Machine<Noyau>, id: &str| m.appareils().into_iter().filter(|a| m.porte(a, id)).collect::<Vec<_>>();
     let embarque = trouve(&mut m, "PNP0C09").into_iter().next();
-    if let Some(ports) = embarque.as_ref().and_then(|e| m.evalue(&e.plus("_CRS"), &[]).ok()?.brut()).and_then(|r| ports_dits(&r)) {
-        (m.materiel.embarque.donnee, m.materiel.embarque.commande) = ports;
+    if let Some(e) = &embarque {
+        let ports: Vec<u16> = ressources(&mut m, e).iter().filter_map(|r| if let Ressource::Port(p) = r { Some(*p) } else { None }).collect();
+        if let [donnee, commande, ..] = ports[..] { m.materiel.embarque = Embarque { donnee, commande }; }
     }
     acpi_s5::prend_la_main();
     m.demarre();
@@ -163,21 +166,52 @@ fn ouvre() -> Portable {
     let capot = trouve(&mut m, "PNP0C0D").into_iter().find(|c| m.present(c));
     crate::serial_println!("BOUCHAUD_PORTABLE etat=pret batteries={} chargeurs={} capot={} embarque={}",
         batteries.len(), chargeurs.len(), capot.is_some() as u8, embarque.is_some() as u8);
+    for p in trouve(&mut m, "PNP0C50") {
+        if !m.present(&p) { continue; }
+        let prise = pave(&mut m, &p);
+        crate::serial_println!("BOUCHAUD_PAVE appareil={} prise={:x?}", p, prise);
+        if let Some(prise) = prise { crate::drivers::pave_i2c::demarre(prise); break; }
+    }
     Portable { machine: m, batteries, chargeurs, capot, embarque, alertes: Alertes::default() }
 }
 
-/// Les deux premiers ports d'une description de ressources : donnee, commande.
-fn ports_dits(mut r: &[u8]) -> Option<(u16, u16)> {
-    let mut vus = [0u16; 2];
-    let mut n = 0;
-    while n < 2 {
-        let tete = *r.first()?;
-        let taille = if tete & 0x80 != 0 { 3 + u16::from_le_bytes([*r.get(1)?, *r.get(2)?]) as usize } else { 1 + (tete & 7) as usize };
-        let port = match tete { 0x47 => Some((r.get(2)?, r.get(3)?)), 0x4B => Some((r.get(1)?, r.get(2)?)), _ => None };
-        if let Some((&a, &b)) = port { vus[n] = u16::from_le_bytes([a, b]); n += 1; }
-        r = r.get(taille..)?;
+fn ressources(m: &mut Machine<Noyau>, appareil: &Chemin) -> Vec<Ressource> {
+    m.evalue(&appareil.plus("_CRS"), &[]).ok().and_then(|v| v.brut()).map_or(Vec::new(), |r| ressources::lis(&r))
+}
+
+/// Le pave tactile, s'il parle « HID over I2C ».
+fn pave(m: &mut Machine<Noyau>, pave: &Chemin) -> Option<Prise> {
+    let (adresse, vitesse, maitre) = ressources(m, pave).into_iter()
+        .find_map(|r| if let Ressource::I2c { adresse, vitesse, maitre } = r { Some((adresse, vitesse, Chemin::lis(&maitre))) } else { None })?;
+    for a in [&maitre, pave] { if m.existe(&a.plus("_PS0")) { let _ = m.evalue(&a.plus("_PS0"), &[]); } }
+    // Le guide « HID over I2C » ; la fonction 1 rend le registre de la fiche.
+    let guide = [0xF7, 0xF6, 0xDF, 0x3C, 0x67, 0x42, 0x55, 0x45, 0xAD, 0x05, 0xB3, 0x0A, 0x3D, 0x89, 0x38, 0xDE];
+    let question = [Valeur::tampon(&guide), Valeur::Entier(1), Valeur::Entier(1), Valeur::paquet(Vec::new())];
+    let registre = m.evalue(&pave.plus("_DSM"), &question).ok()?.entier()? as u16;
+    let cadence = m.evalue(&maitre.plus(if vitesse >= 400_000 { "FMCN" } else { "SSCN" }), &[]).ok().and_then(|v| v.liste())
+        .and_then(|l| Some((l.first()?.entier()? as u32, l.get(1)?.entier()? as u32, l.get(2)?.entier()? as u32)));
+    let dite = ressources(m, &maitre).into_iter().find_map(|r| if let Ressource::Memoire { base, .. } = r { Some(base as u64) } else { None });
+    let (base, intel) = match dite { Some(b) => (b, false), None => maitre_pci(m.entier(&maitre.plus("_ADR"))?)? };
+    Some(Prise { base, adresse, vitesse, registre, cadence, intel })
+}
+
+/// Un controleur I2C sur le bus PCI 0 (Intel) : reveille, et l'adresse de ses registres.
+fn maitre_pci(adr: u64) -> Option<(u64, bool)> {
+    let (slot, func) = ((adr >> 16 & 31) as u8, (adr & 7) as u8);
+    let lit = |d| pci::lit_adresse(0, slot, func, d);
+    let bas = lit(0x10);
+    if lit(0) == u32::MAX || bas & 1 != 0 || bas & !15 == 0 { return None; }
+    // Capacite 1 : l'alimentation. Zero, c'est « allume ».
+    let mut ou = lit(0x34) as u8 & 0xFC;
+    for _ in 0..16 {
+        if ou < 0x40 { break; }
+        let c = lit(ou);
+        if c as u8 == 1 { pci::ecrit_adresse(0, slot, func, ou + 4, lit(ou + 4) & !3); task::sleep_ticks(timer::TICKS_PER_SECOND.div_ceil(100)); break; }
+        ou = (c >> 8) as u8 & 0xFC;
     }
-    Some((vus[0], vus[1]))
+    pci::ecrit_adresse(0, slot, func, 4, lit(4) & 0xFFFF | 6);
+    let haut = if bas & 6 == 4 { lit(0x14) as u64 } else { 0 };
+    Some((haut << 32 | (bas & !15) as u64, lit(0) & 0xFFFF == 0x8086))
 }
 
 impl Portable {

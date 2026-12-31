@@ -288,9 +288,12 @@ jobs:
               --manifest-path "$GITHUB_WORKSPACE/$c/Cargo.toml" --target x86_64-unknown-linux-gnu
           done
           # BOUCHAUD_PORTABLE_V1 : l'interprete des tables ACPI, sur un programme
-          # compile par `iasl` et sur quatre mille tables abimees.
-          cargo +"$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")" test \
-            --manifest-path "$GITHUB_WORKSPACE/system/aml-core/Cargo.toml" --target x86_64-unknown-linux-gnu
+          # compile par `iasl` et sur quatre mille tables abimees ; puis le pave
+          # tactile, contre un faux controleur I2C.
+          for c in aml-core pave-core; do
+            cargo +"$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")" test \
+              --manifest-path "$GITHUB_WORKSPACE/system/$c/Cargo.toml" --target x86_64-unknown-linux-gnu
+          done
           "$GITHUB_WORKSPACE/tools/ci/test_nouvelle_application.sh"
           python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages 'cryptography==46.0.3'
           "$GITHUB_WORKSPACE/tools/ci/test_kit.sh"

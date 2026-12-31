@@ -12,6 +12,14 @@ DefinitionBlock ("", "SSDT", 2, "BOUCH", "PORTABLE", 1)
             Name (_ADR, 0x00100000)
             OperationRegion (CFG0, PCI_Config, 0x18, 8)
             Field (CFG0, DWordAcc, NoLock, Preserve) { BARL, 32, BARH, 32 }
+            // La memoire de la carte, 32 Kio plus loin : aucun controleur n'y repond.
+            Method (_CRS, 0, Serialized)
+            {
+                Name (MEM0, ResourceTemplate () { Memory32Fixed (ReadWrite, 0, 0x1000, BASE) })
+                CreateDWordField (MEM0, BASE._BAS, ADRS)
+                ADRS = (BARL & 0xFFFFFFF0) + 0x8000
+                Return (MEM0)
+            }
             // L'adresse n'est connue qu'une fois la carte configuree.
             Method (LIT, 1, Serialized)
             {
@@ -38,6 +46,13 @@ DefinitionBlock ("", "SSDT", 2, "BOUCH", "PORTABLE", 1)
             Method (_BST) { Return (\_SB.PCI0.SHM0.LIT (0)) }
         }
         Device (AC0) { Name (_HID, "ACPI0003") Method (_PSR) { Return (\_SB.PCI0.SHM0.LIT (1)) } }
+        Device (TPD0)
+        {
+            Name (_HID, "BANC0001")
+            Name (_CID, "PNP0C50")
+            Name (_CRS, ResourceTemplate () { I2cSerialBusV2 (0x0015, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.PCI0.SHM0", 0, ResourceConsumer,,) })
+            Method (_DSM, 4) { If (Arg2 == 1) { Return (0x20) } Return (Buffer () { 3 }) }
+        }
         Device (LID0) { Name (_HID, EisaId ("PNP0C0D")) Method (_LID) { Return (\_SB.PCI0.SHM0.LIT (2)) } }
     }
 }

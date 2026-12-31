@@ -30,7 +30,7 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Composant | Pris en charge | Preuve | Manque |
 |---|---|---|---|
 | Écran | GOP partout ; AMD Cezanne accéléré | PHYSICAL | Intel et NVIDIA : image fixe du micrologiciel, sans changement de mode |
-| Clavier, souris | USB (xHCI), PS/2, Bluetooth LE | PHYSICAL | Pavés tactiles I2C, courants sur les portables récents : prévoir une souris |
+| Clavier, souris | USB (xHCI), PS/2, Bluetooth LE | PHYSICAL | Pavés tactiles sur USB ou SMBus. Le pavé I2C a son pilote, jamais essayé sur un vrai portable : prévoir une souris |
 | Disque | NVMe ; clés USB | PHYSICAL | Intel RST/VMD |
 | Disque SATA (AHCI) | Démarrage, installation, données gardées après coupure | KVM | Essai sur une machine réelle |
 | Réseau câblé Realtek RTL8168 | Oui | PHYSICAL | |
@@ -41,7 +41,8 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Veille S3/S0ix |
-| Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Pavé tactile I2C, touches de luminosité, température |
+| Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Touches de luminosité, température |
+| Pavé tactile I2C | Pavés de précision (HID over I2C, contrôleur DesignWare des portables Intel et AMD) : pointeur, toucher, défilement à deux doigts, clic droit à deux doigts (`BOUCHAUD_PAVE_TACTILE_V1`) | HOST, contre un faux contrôleur registre par registre ; découverte par les tables : KVM ; vrai pavé : `NOT_RUN` | Gestes à trois doigts, écrans tactiles |
 
 ## Sur votre machine
 

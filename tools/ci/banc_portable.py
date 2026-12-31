@@ -4,8 +4,9 @@
   tools/ci/banc_portable.py --boot BOOT --sortie DOSSIER
 
 `fixtures/portable.aml` decrit un portable au systeme ; ses mesures sont dans un
-fichier que ce banc change pendant la partie. Niveau de preuve : QEMU (KVM). La
-puce d'un vrai portable (controleur embarque) n'est eprouvee qu'en HOST.
+fichier que ce banc change pendant la partie. Niveau de preuve : QEMU (KVM). Le
+controleur embarque et le pave tactile ne sont eprouves qu'en HOST : ici, le
+pave est annonce et son controleur ne repond pas.
 """
 import argparse
 import os
@@ -53,6 +54,8 @@ class Banc(BancPerso):
     def joue(self):
         self.voit(r"BOUCHAUD_PORTABLE etat=pret batteries=1 chargeurs=1 capot=1", "les tables sont lues, les trois organes trouves", delai=60)
         self.voit(r"BOUCHAUD_BATTERIE pourcent=78 charge=0 secteur=0 minutes=234", "78 %, sur batterie, 3 h 54 devant elle")
+        self.voit(r"BOUCHAUD_PAVE appareil=\S+TPD0 prise=Some\(Prise \{ base: [1-9a-f]\w*8000, adresse: 15, vitesse: 61a80, registre: 20", "le pave tactile est trouve, et son bus")
+        self.voit(r"(BOUCHAUD_PAVE etat=refuse raison=Inconnu[\s\S]*){3}", "rien ne repond a cette adresse : il y renonce")
         time.sleep(3)
         self.capture("01-sur-batterie")
 
