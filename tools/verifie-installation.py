@@ -216,7 +216,7 @@ def regle_disque_occupe(install, fautes):
         )
     # Sans table GPT, un disque peut porter un ancien Windows (MBR), un volume
     # chiffre, ou ne plus se lire : il n'est pas vierge pour autant.
-    if "Err(_) => sans_table(&mut disque)?" not in bloc:
+    if "Err(gpt::Erreur::TableAbsente) => sans_table(&mut disque)?.is_some()" not in bloc:
         fautes.append(
             "installation.rs : un disque sans table GPT est pris pour un disque "
             "vierge."

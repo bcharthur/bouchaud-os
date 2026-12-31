@@ -367,20 +367,41 @@ pub struct Etat {
 /// Ce que porte un disque sans table GPT. L'absence de table n'est PAS un disque
 /// vierge : un ancien Windows partitionne en MBR, un volume chiffre ou un
 /// systeme de fichiers pose a meme le disque n'en ont pas non plus. `None` :
-/// vierge, son premier et son dernier Mio sont a zero.
+/// chaque bloc a ete lu et ne contient que des zeros.
 fn sans_table(disque: &mut DisqueInterne) -> Result<Option<&'static str>, Erreur> {
-    let blocs = ((1 << 20) / disque.taille_bloc) as u64;
-    let mut lu = alloc::vec![0u8; 1 << 20];
-    let mut occupe = None;
-    for lba in [disque.blocs.saturating_sub(blocs), 0] {
-        if !disque.lit(lba, &mut lu) { return Err(Erreur::DisqueIllisible); }
-        if lu.iter().any(|o| *o != 0) { occupe = Some("Donn\u{e9}es d'un autre syst\u{e8}me"); }
+    let taille = disque.taille_bloc;
+    if !matches!(taille, 512 | 4096) || disque.blocs == 0 {
+        return Err(Erreur::DisqueIllisible);
     }
-    // Table MBR : quatre entrees de 16 octets, le type au cinquieme.
-    if lu[510..512] == [0x55, 0xAA] && (0..4).any(|i| !matches!(lu[446 + i * 16 + 4], 0 | 0xEE)) {
-        occupe = Some("Partitions d'un autre syst\u{e8}me");
+    let mut lu = alloc::vec::Vec::new();
+    lu.try_reserve_exact(1 << 20).map_err(|_| Erreur::DisqueIllisible)?;
+    lu.resize(1 << 20, 0u8);
+    // Une GPT dont le CRC est faux peut aussi donner TableAbsente.
+    // Ne jamais proposer de la remplacer, meme avec EFFACER.
+    if disque.blocs < 2 { return Err(Erreur::DisqueIllisible); }
+    for lba in [1, disque.blocs - 1] {
+        if !disque.lit(lba, &mut lu[..taille]) || &lu[..8] == b"EFI PART" {
+            return Err(Erreur::DisqueIllisible);
+        }
     }
-    Ok(occupe)
+    let mut lba = 0;
+    while lba < disque.blocs {
+        let n = (disque.blocs - lba).min((lu.len() / taille) as u64);
+        let tranche = &mut lu[..n as usize * taille];
+        if !disque.lit(lba, tranche) {
+            return Err(Erreur::DisqueIllisible);
+        }
+        if lba == 0 && tranche[510..512] == [0x55, 0xAA]
+            && (0..4).any(|i| !matches!(tranche[446 + i * 16 + 4], 0 | 0xEE))
+        {
+            return Ok(Some("Partitions d'un autre syst\u{e8}me"));
+        }
+        if tranche.iter().any(|o| *o != 0) {
+            return Ok(Some("Donn\u{e9}es d'un autre syst\u{e8}me"));
+        }
+        lba += n;
+    }
+    Ok(None)
 }
 
 /// Regarde le disque sans rien y ecrire.
@@ -394,7 +415,11 @@ pub fn examine() -> Etat {
         taille_bloc: disque.taille_bloc,
         ..Etat::default()
     };
-    if let Ok((partitions, degradee)) = gpt::lit_table(&mut disque) {
+    let table = gpt::lit_table(&mut disque);
+    if let Ok((partitions, degradee)) = table {
+        if degradee || partitions.is_empty() {
+            etat.illisible = true;
+        }
         etat.degradee = degradee;
         let complete = installation_complete(&mut disque, &partitions);
         for p in partitions {
@@ -407,12 +432,14 @@ pub fn examine() -> Etat {
             }
             etat.partitions.push((nom, p.premier, p.blocs()));
         }
-    } else {
+    } else if matches!(table, Err(gpt::Erreur::TableAbsente)) {
         match sans_table(&mut disque) {
             Ok(Some(nom)) => etat.partitions.push((nom.into(), 0, disque.blocs)),
             Ok(None) => {}
             Err(_) => etat.illisible = true,
         }
+    } else {
+        etat.illisible = true;
     }
     etat
 }
@@ -480,10 +507,10 @@ pub fn installe(
     let taille_bloc = disque.taille_bloc;
 
     let etrangere = match gpt::lit_table(&mut disque) {
-        Ok((partitions, _)) => partitions
-            .iter()
-            .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid)),
-        Err(_) => sans_table(&mut disque)?.is_some(),
+        // Une ESP et les noms de partitions ne prouvent pas leur origine.
+        Ok((partitions, false)) if !partitions.is_empty() => true,
+        Err(gpt::Erreur::TableAbsente) => sans_table(&mut disque)?.is_some(),
+        _ => return Err(Erreur::DisqueIllisible),
     };
     if !ecrase && etrangere {
         return Err(Erreur::DisqueOccupe);
@@ -619,12 +646,6 @@ pub fn installe(
         octets,
         barriere_reelle,
     })
-}
-
-fn est_type_bouchaud(guid: &gpt::Guid) -> bool {
-    let o = guid.octets();
-    let r = gpt::TYPE_SYSTEME_BOUCHAUD.octets();
-    o[0..4] == r[0..4] && o[6..16] == r[6..16]
 }
 
 /// L'installation est-elle allee au bout ?

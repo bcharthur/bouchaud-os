@@ -214,6 +214,7 @@ def lab_nvme(image: Path) -> int:
     print("LAB_NVME_COUPURE_OK installation_interrompue=1 temoin=intact")
 
     # 2. Installation, le temoin passant en premier sur le bus.
+    apres_coupure = empreinte(cible)
     m = machine("installation", cle + nvme_qemu("temoin", temoin, "BO_TEMOIN", 4)
                 + nvme_qemu("interne", cible, serie, 5, 1))
     if not m.attend("BOUCHAUD_INSTALLATEUR_ECRAN affiche=1"):
@@ -222,6 +223,11 @@ def lab_nvme(image: Path) -> int:
     m.touche("i")
     time.sleep(1)
     m.texte("installer")
+    m.touche("ret")
+    time.sleep(2)
+    if "BOUCHAUD_INSTALL_TABLE_OK" in m.contenu() or empreinte(cible) != apres_coupure:
+        echec("la GPT incomplete a ete remplacee sans EFFACER", m)
+    m.texte("effacer")
     m.touche("ret")
     if not m.attend("BOUCHAUD_INSTALL_GREEN"):
         echec("installation non terminee", m)
@@ -292,8 +298,14 @@ def main() -> int:
     controleur = "ide-hd,drive=interne,bus=ide.0" if "--sata" in sys.argv else "nvme,drive=interne"
     # --mbr : un vieux Windows, dont le disque n'a pas de table GPT.
     mbr = "--mbr" in sys.argv
-    etranger = "--etranger" in sys.argv or mbr
-    if mbr:
+    milieu = "--donnees-milieu" in sys.argv
+    etranger = "--etranger" in sys.argv or mbr or milieu
+    if milieu:
+        with nvme.open("r+b") as f:
+            f.seek(nvme.stat().st_size // 2)
+            f.write(b"donnees a conserver")
+        avant = empreinte(nvme)
+    elif mbr:
         secteur = bytearray(512)
         struct.pack_into("<BBBBBBBBII", secteur, 446, 0x80, 32, 33, 0, 7, 254, 255, 255, 2048, (NVME_GIO << 21) - 4096)
         secteur[510:512] = b"\x55\xaa"
@@ -322,6 +334,8 @@ def main() -> int:
         time.sleep(2)
         if "BOUCHAUD_INSTALL_TABLE_OK" in m1.contenu():
             echec("un disque etranger a ete ecrase sans la phrase EFFACER", m1)
+        if milieu and empreinte(nvme) != avant:
+            echec("disque modifie avant EFFACER", m1)
         m1.texte("effacer")
     else:
         m1.texte("installer")
