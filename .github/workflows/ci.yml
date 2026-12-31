@@ -288,6 +288,8 @@ jobs:
               --manifest-path "$GITHUB_WORKSPACE/$c/Cargo.toml" --target x86_64-unknown-linux-gnu
           done
           "$GITHUB_WORKSPACE/tools/ci/test_nouvelle_application.sh"
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages 'cryptography==46.0.3'
+          "$GITHUB_WORKSPACE/tools/ci/test_kit.sh"
       # BOUCHAUD_NATIVE_SERVICES_V1 : l'ABI native a UNE description C (le
       # SDK) et UN contrat gele ; les deux sont compares au noyau ici, et les
       # programmes natifs (service, superviseur, sonde de cycles) doivent
