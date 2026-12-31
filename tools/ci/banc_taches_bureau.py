@@ -55,6 +55,10 @@ class Banc(BancUtilisable):
         prete = self.attend(r"APP_GUI_PRETE titre=Gestionnaire de \S+ pid=(\d+) police=(\d)", 60)
         self.exige(prete is not None and prete.group(2) == "1", "le Gestionnaire dessine avec la police d'Atelier")
         rel = self.attend(r"TACHES_RELEVE processus=(\d+) fenetres=(\d+) coeurs=(\d+)", 30)
+        # Le bureau ouvre les deux fenetres pendant ce premier releve ; le suivant, une
+        # seconde plus tard, doit les compter toutes les deux.
+        if rel is not None and int(rel.group(2)) < 2:
+            rel = self.attend(r"TACHES_RELEVE processus=(\d+) fenetres=([2-9]\d*) coeurs=(\d+)", 5) or rel
         self.exige(rel is not None and int(rel.group(1)) >= 3, "le releve /proc liste des processus")
         self.exige(rel is not None and int(rel.group(2)) >= 2, "/proc/bouchaud/fenetres liste les fenetres ouvertes")
         self.exige(rel is not None and int(rel.group(3)) >= 1, "/proc/stat donne les coeurs logiques")
