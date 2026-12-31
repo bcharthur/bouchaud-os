@@ -21,10 +21,10 @@ static struct { const char *cle; char v[40]; } choix[] = {
     { "sombre", "1" }, { "animations", "0" }, { "accent", "fond" }, { "verre", "62" }, { "flou", "1" },
     { "ombres", "100" }, { "contour", "1" }, { "coins", "100" }, { "souple", "1" }, { "vitesse", "1" },
     { "loupe", "100" }, { "bond", "1" }, { "processeur", "1" }, { "memoire", "1" }, { "date", "1" },
-    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "maj", "1" }, { "zoom", "0" }, { "contraste", "0" }, { "barre", "" },
+    { "controle", "1" }, { "calendrier", "1" }, { "machine", "1" }, { "maj", "1" }, { "zoom", "0" }, { "contraste", "0" }, { "veille", "0" }, { "barre", "" },
 };
 
-static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Accessibilité", "Applications" };
+static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Accessibilité", "Applications", "Veille" };
 #define BARRE_MAX 12 /* `personnalisation::Barre::MAX` */
 static struct { int kind; char nom[32]; } apps[40];
 static int n_apps;
@@ -315,6 +315,17 @@ static void page_applications(int y)
     }
 }
 
+static void page_veille(int y)
+{
+    static const char *const delai[] = { "Jamais", "5 min", "15 min", "30 min", "1 h" }; /* `personnalisation::VEILLE_MIN` */
+    int x = COLONNE + MARGE;
+    titre(y, "Mise en veille");
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, 54);
+    libelle(y + 25, "Délai", 0); segments(y + 25, "veille", delai, 5);
+    cg_texte(&cg_p12, x + 2, y + 112, "Jamais seul pendant un son, ni avec une fenêtre en plein écran.", AT_DOUCE, 0, droite + 16);
+    cg_texte(&cg_p12, x + 2, y + 92, "Tout reste ouvert. Une touche ou un clic réveille l'ordinateur ; bouger la souris ne suffit pas.", AT_DOUCE, 0, droite + 16);
+}
+
 static void dessine(uint32_t l, uint32_t h)
 {
     const struct at_toile *t = cg_toile();
@@ -338,7 +349,8 @@ static void dessine(uint32_t l, uint32_t h)
     case 2: page_mouvement(20); break;
     case 3: page_barre(20); break;
     case 4: page_accessibilite(20); break;
-    default: page_applications(20);
+    case 5: page_applications(20); break;
+    default: page_veille(20);
     }
     at_bouton(t, &cg_p12, 12, H - 46, COLONNE - 24, 30, confirme ? "Confirmer ?" : "Remettre d'origine", confirme ? AT_DESTRUCTIF : AT_NORMAL);
     retiens(ORIGINE, "origine", 12, H - 46, COLONNE - 24, 30, 0, 0);

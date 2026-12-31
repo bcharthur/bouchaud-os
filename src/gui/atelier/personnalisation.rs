@@ -71,12 +71,17 @@ pub struct Choix {
     pub zoom: u8,
     /// Textes, traits et panneaux au contraste le plus fort.
     pub contraste: bool,
+    /// Rang du delai dans `VEILLE_MIN` ; 0 : jamais seul.
+    pub veille: u8,
     pub barre: Barre,
 }
 
+/// Delais de mise en veille proposes, en minutes. 0 : jamais.
+pub const VEILLE_MIN: [u16; 5] = [0, 5, 15, 30, 60];
+
 pub const ORIGINE: Choix = Choix {
     accent: None, verre: 62, flou: 1, ombres: 100, contour: 1, coins: 100, souple: true, vitesse: 1,
-    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: [true; 3], maj_applications: true, zoom: 0, contraste: false,
+    loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: [true; 3], maj_applications: true, zoom: 0, contraste: false, veille: 0,
     // Nautile, Commande, Fichiers, Notes, Calculatrice, Moniteur, Journal,
     // Fonds d'ecran, Reglages.
     barre: Barre::de(&[6, 0, 1, 9, 4, 3, 7, 16, 8]),
@@ -121,6 +126,7 @@ impl Choix {
             "maj" => oui(valeur, &mut self.maj_applications),
             "zoom" => nombre(valeur, 0, 5, &mut self.zoom),
             "contraste" => oui(valeur, &mut self.contraste),
+            "veille" => nombre(valeur, 0, 4, &mut self.veille),
             // Un choix ecrit quand les trois n'en faisaient qu'un.
             "widgets" => {
                 let mut tous = false;
@@ -131,14 +137,21 @@ impl Choix {
         }
     }
 
+    /// L'ordinateur s'endort-il seul ? Jamais pendant un son ou un plein ecran :
+    /// on ecoute ou on regarde sans toucher a rien.
+    pub fn doit_dormir(&self, inactif_ms: u64, occupe: bool) -> bool {
+        let delai = VEILLE_MIN[self.veille as usize % VEILLE_MIN.len()] as u64 * 60_000;
+        delai != 0 && !occupe && inactif_ms >= delai
+    }
+
     pub fn texte(&self) -> String {
         let accent = self.accent.map_or(String::from("fond"), |c| format!("{:06x}", c));
         let barre: alloc::vec::Vec<String> = self.barre.kinds().iter().map(|k| format!("{}", k)).collect();
         format!("accent={}\nverre={}\nflou={}\nombres={}\ncontour={}\ncoins={}\nsouple={}\nvitesse={}\nloupe={}\n\
-            bond={}\nprocesseur={}\nmemoire={}\ndate={}\ncontrole={}\ncalendrier={}\nmachine={}\nmaj={}\nzoom={}\ncontraste={}\nbarre={}\n",
+            bond={}\nprocesseur={}\nmemoire={}\ndate={}\ncontrole={}\ncalendrier={}\nmachine={}\nmaj={}\nzoom={}\ncontraste={}\nveille={}\nbarre={}\n",
             accent, self.verre, self.flou, self.ombres, self.contour, self.coins, self.souple as u8, self.vitesse,
             self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8,
-            self.widgets[0] as u8, self.widgets[1] as u8, self.widgets[2] as u8, self.maj_applications as u8, self.zoom, self.contraste as u8,
+            self.widgets[0] as u8, self.widgets[1] as u8, self.widgets[2] as u8, self.maj_applications as u8, self.zoom, self.contraste as u8, self.veille,
             barre.join(","))
     }
 

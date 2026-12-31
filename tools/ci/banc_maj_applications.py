@@ -165,7 +165,7 @@ class Banc(banc_reseau_sur.Banc):
         self.tape(*"perso", "ret")
         g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) .*titre=Personnalisation", 20, avant)
         self.exige(g is not None, "Personnalisation s'ouvre")
-        self.presse_zone(g, r"page valeur=4", avant)
+        self.presse_zone(g, r"page valeur=5", avant)
         self.presse_zone(g, r"maj valeur=\d+", avant)
         self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION maj=0 ok=1", 10, avant) is not None, "« Les installer toutes seules » se decoche")
         self.capture("5-decochee")

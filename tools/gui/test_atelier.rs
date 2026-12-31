@@ -375,7 +375,7 @@ fn les_boutons_du_pied_sont_dans_le_pied_et_a_droite() {
         for a in centre::PIED {
             assert!(dans(centre::boite_action(l, 30, a), p), "{a:?}");
         }
-        let dernier = centre::boite_action(l, 30, centre::PIED[2]);
+        let dernier = centre::boite_action(l, 30, centre::PIED[centre::PIED.len() - 1]);
         assert_eq!(dernier.x + dernier.w, p.x + p.w);
     }
 }
@@ -1681,4 +1681,15 @@ fn le_contraste_renforce_se_lit() {
         // Un trait se voit : 3 pour 1.
         for trait_ in [r.bordure_fenetre, r.separateur] { assert!(rapport(trait_, r.contenu) >= 3.0); }
     }
+}
+
+#[test]
+fn la_veille_ne_vient_seule_que_si_on_l_a_choisie_et_que_rien_ne_joue() {
+    let mut c = personnalisation::ORIGINE;
+    assert!(!c.doit_dormir(u64::MAX, false), "jamais par defaut");
+    assert!(c.regle("veille", "1") && !c.regle("veille", "5"));
+    assert!(!c.doit_dormir(299_999, false));
+    assert!(c.doit_dormir(300_000, false));
+    assert!(!c.doit_dormir(300_000, true), "un son ou un plein ecran la repousse");
+    assert!(c.texte().contains("\nveille=1\n"));
 }

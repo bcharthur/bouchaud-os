@@ -167,7 +167,7 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
 | 3D par le GPU AMD, en fenêtre : OpenGL et Vulkan | ⚠️ endurance et suites publiques de tests non jouées | Machine réelle |
-| Gestion d'énergie, veille | ❌ | — |
+| Mise en veille : applications gelées, écran éteint, réveil au clavier ou à la souris | ✅ à la demande ou après un délai. Le processeur ralentit mais la mémoire reste alimentée | Émulateur |
 
 ## Construire et démarrer
 

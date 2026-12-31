@@ -1050,12 +1050,12 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
         fb::draw_text_prop((z.x + (z.w - w) / 2) as usize, (z.y + 40) as usize, libelle, encre, petit - 0.5, false);
     }
 
-    // Le pied : l'etat du systeme, puis Reglages, redemarrer, eteindre.
+    // Le pied : l'etat du systeme, puis Reglages, veille, redemarrer, eteindre.
     let pied = c::pied(l, b);
     if !vu(pied) { return; }
     let r = releve_version();
     pastille_etat(r.etat, pied.x + 2, pied.y + 10);
-    let place = (pied.w - 3 * (c::PIED_H + 4) - 34) as usize;
+    let place = (pied.w - c::PIED.len() as i32 * (c::PIED_H + 4) - 34) as usize;
     let court: String = r.commit.chars().take(7).collect();
     let lignes = [
         String::from(r.etat.libelle()),
@@ -1071,7 +1071,7 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
         fb::draw_text_prop((pied.x + 27) as usize, (pied.y + 3 + 16 * k as i32) as usize, &t,
             if k == 0 { p.encre } else { p.encre_douce }, petit - 0.5, k == 0);
     }
-    for (action, g) in [(A::Reglages, a::SYMBOLE_REGLAGES_18), (A::Redemarrer, a::SYMBOLE_REDEMARRER_18),
+    for (action, g) in [(A::Reglages, a::SYMBOLE_REGLAGES_18), (A::Veille, a::SYMBOLE_LUNE_18), (A::Redemarrer, a::SYMBOLE_REDEMARRER_18),
         (A::Eteindre, a::SYMBOLE_ETEINDRE_18)]
     {
         let z = c::boite_action(l, b, action);
@@ -2025,6 +2025,11 @@ fn draw_recherche(mx: i32, my: i32) {
         }
         let encre = if choisi { p.sur_accent } else { p.encre };
         let (icone, genre) = match &e.quoi {
+            crate::gui::recherche::Quoi::Application(crate::gui::window::KIND_VEILLE) => {
+                use crate::gui::atelier::assets as a;
+                a::pose_masque(a::SYMBOLE_LUNE_18, (c.x + 15) as usize, (c.y + 11) as usize, encre, 0xff);
+                (None, "Action")
+            }
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
             crate::gui::recherche::Quoi::Installee(exec) => {
@@ -2183,6 +2188,7 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
                 let symbole = match *_kind {
                     window::KIND_ETEINDRE => a::SYMBOLE_ETEINDRE_18,
                     window::KIND_REDEMARRER => a::SYMBOLE_REDEMARRER_18,
+                    window::KIND_VEILLE => a::SYMBOLE_LUNE_18,
                     _ => a::SYMBOLE_QUITTER_18,
                 };
                 a::pose_masque(symbole, image_x, image_y, teinte, 0xff);

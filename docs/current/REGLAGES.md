@@ -23,7 +23,7 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 | Navigateur | processus, version | démarrer, arrêter, relancer | page d'accueil, effacer les données |
 | Services et processus | registre complet, mémoire, fils | tuer un processus | relancer un service |
 | Mises à jour | version, emplacement A/B, santé, historique | vérifier maintenant | revenir à la version précédente à la demande |
-| Alimentation | — | éteindre, redémarrer | veille |
+| Alimentation | — | éteindre, redémarrer, mettre en veille (délai dans Personnalisation, « jamais » d'origine) | — |
 | Date et langue | heure | — | fuseau et langue (figés : Paris, français) |
 | Journal et diagnostic | journal, boîte noire | mode diagnostic | — |
 

@@ -39,7 +39,7 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Réseau câblé Intel I225, I226 | Non | | Pilote |
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
-| Énergie | Arrêt, redémarrage | PHYSICAL | Batterie, veille, capot |
+| Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Batterie, veille S3/S0ix, capot |
 
 ## Sur votre machine
 

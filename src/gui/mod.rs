@@ -44,6 +44,7 @@ pub(crate) mod connexion;
 pub mod power_screen;
 pub mod accueil;
 pub mod verrou;
+pub mod veille;
 pub mod client;
 pub mod key_queue;
 pub mod chaine;

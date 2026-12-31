@@ -48,6 +48,7 @@ pub enum Raison {
     Demarrage,
     Verrouillage,
     Inactivite,
+    Veille,
 }
 
 static mut ESSAIS: [(u16, Essais); MAX_USERS] = [(u16::MAX, Essais::neuf()); MAX_USERS];
@@ -243,6 +244,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
         Raison::Demarrage => "Bienvenue",
         Raison::Verrouillage => "Session verrouillée",
         Raison::Inactivite => "Verrouillée après inactivité",
+        Raison::Veille => "Verrouillée pendant la veille",
     };
     centre_texte(cx, py + 164, accueil, DISCRET, 15.0, false);
 
@@ -446,6 +448,7 @@ pub fn demande(raison: Raison) {
         Raison::Demarrage => "demarrage",
         Raison::Verrouillage => "verrouillage",
         Raison::Inactivite => "inactivite",
+        Raison::Veille => "veille",
     }, n);
     fb::enter();
 
