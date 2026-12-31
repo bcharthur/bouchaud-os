@@ -979,9 +979,16 @@ fn boucle() {
     let (mut cadence, mut source_cadence) = {
         let reglee = crate::shell::exported().iter()
             .find_map(|e| crate::gui::cadence::hz_depuis_texte(e));
-        let mhz = reglee.map(|hz| hz as u64 * 1000).unwrap_or(politique::FREQUENCE_TRAME_MHZ);
-        (crate::gui::cadence::Cadence::neuve(crate::gui::cadence::periode_ns_mhz(mhz)),
-            if reglee.is_some() { "BO_ATELIER_HZ" } else { "defaut" })
+        // Un bureau qui se releve garde la frequence deja mesuree : son fond anime
+        // ne laisse plus le repos qu'une nouvelle mesure attend.
+        let bornes = crate::gui::cadence::HZ_MIN as u64 * 1000..=crate::gui::cadence::HZ_MAX as u64 * 1000;
+        let mesuree = crate::drivers::dcn_cadence::frequence_mhz_mesuree().filter(|m| bornes.contains(m));
+        let (mhz, source) = match (reglee, mesuree) {
+            (Some(hz), _) => (hz as u64 * 1000, "BO_ATELIER_HZ"),
+            (None, Some(mhz)) => (mhz, "dcn-otg"),
+            _ => (politique::FREQUENCE_TRAME_MHZ, "defaut"),
+        };
+        (crate::gui::cadence::Cadence::neuve(crate::gui::cadence::periode_ns_mhz(mhz)), source)
     };
     crate::serial_println!(
         "BOUCHAUD_ATELIER_CADENCE_PHASE_V1 periode_ns={} source={} ecran_hz=inconnu",

@@ -4,18 +4,22 @@
 #
 #   tools/ci/run_interpretes_bornes.sh BOOTIMAGE
 #
-# `rustc` s'execute dans le noyau. Un demarrage, une suite de petits programmes
-# hostiles : chacun doit rendre une erreur ou finir, et le suivant doit tourner.
-# Python et WebAssembly l'ont quitte : le noyau ne doit plus les interpreter
-# (`run_python_disque.sh` eprouve CPython en anneau 3). Avant le correctif, sept d'entre eux arretaient la
-# machine (double faute, allocation refusee, division).
+# Rust, Python et WebAssembly ont quitte le noyau : il ne doit plus en interpreter
+# aucun. Rust vit en anneau 3 (`/bin/essai-rust`) : un demarrage, une suite de
+# petits programmes hostiles, chacun doit rendre une erreur ou finir, et le
+# suivant doit tourner (`run_python_disque.sh` eprouve CPython en anneau 3).
+# Dans le noyau, sept d'entre eux arretaient la machine (double faute, allocation
+# refusee, division).
 #
 # BO_ACCEL=kvm : KVM au lieu de TCG.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT=${1:?usage: run_interpretes_bornes.sh BOOTIMAGE}
 SORTIE=${BO_SORTIE:-target/interpretes-bornes}
-rm -rf "$SORTIE"; mkdir -p "$SORTIE/scen/essai"
+rm -rf "$SORTIE"; mkdir -p "$SORTIE/scen/essai" "$SORTIE/scen/bin"
+# Sans bibliotheque a charger : le disque d'essai n'en porte aucune.
+rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true
+rustc --edition 2021 -O -C panic=abort --target x86_64-unknown-linux-musl -o "$SORTIE/scen/bin/essai-rust" userland/apps/essai-rust/essai.rs
 python3 - "$SORTIE/scen" <<'PY'
 import sys
 racine = sys.argv[1]
@@ -68,6 +72,8 @@ for nom, contenu in essais.items():
         f.write(contenu if isinstance(contenu, bytes) else contenu.encode())
     outil = {"rs": "rustc", "wasm": "wasm", "py": "python"}[nom.rsplit(".", 1)[1]]
     autorun += [f"{outil} /essai/{nom}", f"echo ESSAI_FINI {nom}"]
+    if outil == "rustc":
+        autorun += [f"exec /bin/essai-rust /essai/{nom}", f"echo ANNEAU3_FINI {nom}"]
 open(f"{racine}/autorun", "w").write("\n".join(autorun + ["echo ESSAIS_TERMINES"]) + "\n")
 PY
 (cd tools/userland && IMAGE="$PWD/../../$SORTIE/disque.img" ./mkdisk.sh "$PWD/../../$SORTIE/scen" >/dev/null)
@@ -85,7 +91,7 @@ kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
 
 PROPRE=$SORTIE/serie-propre.log
 sed -E 's/\x1b\[[0-9;]*m//g; s/^\[[^]]*\]\[[^]]*\]\[FPS:[^]]*\] //' "$LOG" > "$PROPRE"
-grep -aE '^(ESSAI|RUST_|PYTHON_|erreur|wasm:|python:|\*\*\* KERNEL|panicked)' "$PROPRE" | cut -c1-160 || true
+grep -aE '^(ESSAI|ANNEAU3_|RUST_|PYTHON_|erreur|wasm:|python:|\*\*\* KERNEL|panicked)' "$PROPRE" | cut -c1-160 || true
 echecs=0
 exige() { local quoi=$1; shift; if "$@"; then echo "  ok      $quoi"; else echo "  ECHEC   $quoi"; echecs=$((echecs + 1)); fi; }
 vu() { grep -aqE "$1" "$PROPRE"; }
@@ -93,6 +99,8 @@ absent() { ! vu "$1"; }
 exige "aucune panique noyau" absent 'KERNEL PANIC|panicked at|DOUBLE FAULT'
 exige "les treize essais finissent" test "$(grep -acE '^ESSAI_FINI ' "$PROPRE")" = 13
 exige "la suite va au bout" vu '^ESSAIS_TERMINES'
+exige "le noyau n'interprete plus Rust" test "$(grep -acE '^rustc: commande inconnue' "$PROPRE")" = 8
+exige "les huit programmes Rust finissent en anneau 3" test "$(grep -acE '^ANNEAU3_FINI ' "$PROPRE")" = 8
 exige "un programme Rust ordinaire tourne encore" vu '^RUST_VIVANT 42'
 exige "le noyau n'interprete plus WebAssembly" test "$(grep -acE '^wasm: commande inconnue' "$PROPRE")" = 3
 exige "le noyau n'interprete plus Python" test "$(grep -acE '^python: commande inconnue' "$PROPRE")" = 2

@@ -278,10 +278,21 @@ fil_body = function_body(wm, "fn fil_bureau()")
 req(fil_body, "fil_bureau introuvable")
 req("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER" in fil_body,
     "preuve d'entree dans le fil desktop absente")
-req("boucle();" in fil_body,
-    "fil_bureau ne lance pas la boucle du WM")
-req("task::exit_current(0)" in fil_body,
-    "fil_bureau ne termine pas via task::exit_current")
+# BOUCHAUD_BUREAU_RELEVE_V1 : le demarrage et la releve finissent par le meme
+# corps, `vit`, qui seul lance la boucle et seul termine le fil.
+releve_body = function_body(wm, "pub fn fil_bureau_releve()")
+req(releve_body, "fil_bureau_releve introuvable")
+for nom, corps in (("fil_bureau", fil_body), ("fil_bureau_releve", releve_body)):
+    req(corps.rstrip(" \n}").endswith("vit()"),
+        f"{nom} ne finit pas par vit()")
+    req("boucle();" not in corps,
+        f"{nom} lance la boucle du WM sans passer par vit()")
+vit_body = function_body(wm, "fn vit()")
+req(vit_body, "vit introuvable")
+req("boucle();" in vit_body,
+    "le fil du bureau ne lance pas la boucle du WM")
+req("task::exit_current(0)" in vit_body,
+    "le fil du bureau ne termine pas via task::exit_current")
 
 for token in (
     "BOUCHAUD_STAGE2_WINDOW_MANAGER_READY",
