@@ -14,7 +14,7 @@ use crate::kernel::{sync::SpinLock, task};
 const DOSSIER: &str = ".pourquoi";
 const PERIODE_MS: u64 = 2_000;
 const ECRITURE_MS: u64 = 20_000;
-const A_RANGER_MAX: usize = 256;
+const A_RANGER_MAX: usize = 1_000;
 
 static AUTEURS: SpinLock<Auteurs> = SpinLock::new(Auteurs::neufs());
 static INTERNET: SpinLock<Internet> = SpinLock::new(Internet::neuf());
@@ -72,21 +72,22 @@ fn range() {
     }
 }
 
-fn lit(fs: &FileSystem, dossier: usize, nom: &str) -> String {
-    fs.find_child(dossier, nom).map(|f| String::from_utf8_lossy(&fs.nodes[f].content.to_vec()).into_owned()).unwrap_or_default()
+/// Le dossier personnel garde sur le disque ses fichiers de plus de 64 Kio : leur
+/// contenu se lit sans le verrou.
+fn texte_garde(nom: &str) -> Option<String> {
+    let f = {
+        let fs = ramfs::fs();
+        let racine = fs.resolve(crate::fs::atelier::RACINE, 0)?;
+        fs.find_child(fs.find_child(racine, DOSSIER)?, nom)?
+    };
+    crate::fs::backing::contenu(f).map(|c| String::from_utf8_lossy(&c).into_owned())
 }
 
 /// Le dossier personnel arrive apres le bureau, ou apres le mot de passe.
 fn charge() -> bool {
     if CHARGE.load(Acquire) { return true; }
     if !crate::fs::atelier::pret() { return false; }
-    let (auteurs, internet) = {
-        let fs = ramfs::fs();
-        match fs.resolve(crate::fs::atelier::RACINE, 0).and_then(|r| fs.find_child(r, DOSSIER)) {
-            Some(d) => (lit(&fs, d, "fichiers"), lit(&fs, d, "internet")),
-            None => (String::new(), String::new()),
-        }
-    };
+    let (auteurs, internet) = (texte_garde("fichiers").unwrap_or_default(), texte_garde("internet").unwrap_or_default());
     if CHARGE.swap(true, AcqRel) { return true; }
     AUTEURS.lock().importe(&auteurs);
     INTERNET.lock().importe(&internet);
@@ -123,9 +124,14 @@ fn garde() -> Result<(), &'static str> {
     };
     (fs.nodes[dossier].uid, fs.nodes[dossier].gid, fs.nodes[dossier].mode) = (0, 0, 0o700);
     for (nom, texte) in &textes {
-        let f = fs.touch_at(dossier, nom)?;
+        // Un fichier neuf prend la place de l'ancien, sous une seule prise.
+        let ancien = fs.find_child(dossier, nom);
+        let f = fs.touch_at(dossier, ".neuf")?;
         (fs.nodes[f].uid, fs.nodes[f].gid, fs.nodes[f].mode) = (0, 0, 0o600);
         fs.write_node(f, texte);
+        if let Some(a) = ancien { fs.libere_noeud(a); }
+        fs.nodes[f].set_name(nom);
+        fs.touche(f);
     }
     Ok(())
 }

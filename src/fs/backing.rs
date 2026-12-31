@@ -548,7 +548,18 @@ pub fn memory_read_timing() -> (u64, u64, u64, u64) {
 /// sans précharger un binaire entier. Le cache est borné à 4 MiB et partagé par
 /// identité de nœud; les processus Ladybird relisant les mêmes pages propres
 /// réutilisent donc les octets déjà lus.
+///
+/// Rend toute la plage, ou moins si le fichier s'arrete ou si le disque echoue.
+/// L'anticipation s'arrete a sa fenetre : une demande plus longue en prend plusieurs.
 pub fn read_at(node: usize, offset: usize, out: &mut [u8]) -> usize {
+    let mut lus = lit_une_fenetre(node, offset, out);
+    while lus != 0 && lus < out.len() && disk_len(node).is_some_and(|t| offset + lus < t) {
+        match lit_une_fenetre(node, offset + lus, &mut out[lus..]) { 0 => break, n => lus += n }
+    }
+    lus
+}
+
+fn lit_une_fenetre(node: usize, offset: usize, out: &mut [u8]) -> usize {
     // Un ramdisk est deja de la memoire: inutile d'allouer un cache read-ahead
     // pour recopier une zone qui se lit directement. Le page-cache du MM prend
     // ensuite le relais pour partager les pages ELF propres entre processus.
