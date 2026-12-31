@@ -356,3 +356,25 @@ fn une_seconde_signature_ne_se_perd_pas() {
     assert!(l.succede(&une, &Editeur::Cle([3; 32])) && l.succede(&une, &Editeur::Double([3; 32], [7; 32])));
     assert!(l.succede(&deux, &Editeur::Double([3; 32], [7; 32])) && !l.succede(&deux, &Editeur::Cle([3; 32])));
 }
+
+/// BOUCHAUD_QUESTION_SCELLEE_V1 : donner un acces depuis Permissions pose une question.
+#[test]
+fn proposer_n_accorde_rien() {
+    let mut r = Registre::neuf();
+    let a = r.numero("Outil.bo");
+    r.decide(a, Reseau, false, 0);
+    assert!(r.propose(a, Reseau, "Votre choix", 1_000));
+    assert!(!r.permise(a, Reseau));
+    assert_eq!(r.question(20_000).map(|d| (d.application, d.permission)), Some((a, Reseau)));
+    // Sans reponse, elle s'en va et rien n'a change.
+    assert!(r.question(40_000).is_none() && !r.permise(a, Reseau));
+    // Elle passe devant celle d'une application, et ne se pose qu'une fois.
+    let b = r.numero("Autre.bo");
+    r.demande(b, Fichiers, "x", true, 50_000);
+    assert!(r.propose(a, Reseau, "", 50_000) && r.propose(a, Reseau, "", 50_000));
+    assert_eq!(r.question(50_500).map(|d| d.application), Some(a));
+    r.decide(a, Reseau, true, 50_600);
+    assert_eq!(r.question(50_700).map(|d| d.application), Some(b));
+    assert!(r.permise(a, Reseau) && !r.propose(a, Reseau, "", 51_000));
+    assert!(!r.propose(0, Reseau, "", 0) && !r.propose(99, Reseau, "", 0));
+}

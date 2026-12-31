@@ -47,3 +47,55 @@ pub fn clic(largeur: i32, haut: i32, x: i32, y: i32, age_ms: u64) -> Clic {
     if bouton_refuser(c).contient(x, y) { return Clic::Refuser; }
     Clic::Rien
 }
+
+/// BOUCHAUD_QUESTION_SCELLEE_V1 : la reponse est venue par un service (souris ou clavier
+/// sans fil). La personne recopie un code que l'ecran seul montre : le service ne le voit pas.
+pub const CHIFFRES: usize = 4;
+/// Fautes avant que la question soit refusee.
+pub const FAUTES_MAX: u8 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Suite { Encore, Juste, Faux, Refuse }
+
+#[derive(Clone, Debug)]
+pub struct Code { pub chiffres: [u8; CHIFFRES], pub pave: [u8; 10], pub saisis: usize, faute: bool, fautes: u8 }
+
+impl Code {
+    /// Quatre chiffres, et un pave dans un ordre tire au sort : cliquer au meme endroit
+    /// ne donne jamais la meme chose.
+    pub fn tire(hasard: &[u8; 32], fautes: u8) -> Self {
+        let mot = |i: usize| u16::from_le_bytes([hasard[2 * i], hasard[2 * i + 1]]) as usize;
+        let mut pave = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        for i in (1..10).rev() { pave.swap(i, mot(i) % (i + 1)); }
+        Self { chiffres: core::array::from_fn(|i| (mot(10 + i) % 10) as u8), pave, saisis: 0, faute: false, fautes }
+    }
+
+    /// Une faute ne se dit qu'au dernier chiffre : chaque essai coute les quatre.
+    pub fn donne(&mut self, chiffre: u8) -> Suite {
+        if self.saisis >= CHIFFRES { return Suite::Encore; }
+        self.faute |= self.chiffres[self.saisis] != chiffre;
+        self.saisis += 1;
+        if self.saisis < CHIFFRES { return Suite::Encore; }
+        if !self.faute { return Suite::Juste; }
+        if self.fautes + 1 >= FAUTES_MAX { Suite::Refuse } else { Suite::Faux }
+    }
+    pub fn fautes(&self) -> u8 { self.fautes }
+}
+
+pub fn touche_du_pave(c: Cadre, i: usize) -> Cadre {
+    Cadre { x: c.x + 18 + i as i32 * 43, y: c.y + c.h - 16 - BOUTON.1, w: 37, h: BOUTON.1 }
+}
+
+pub fn annuler_code(c: Cadre) -> Cadre { Cadre { x: c.x + c.w - 18 - 96, y: c.y + 84, w: 96, h: BOUTON.1 } }
+
+/// Un chiffre du clavier, rangee du haut ou pave, quelle que soit la disposition.
+pub fn chiffre_du_clavier(code: u8, etendue: bool) -> Option<u8> {
+    match (etendue, code) {
+        (false, 0x02..=0x0b) => Some((code - 1) % 10),
+        (false, 0x47..=0x49) => Some(code - 0x47 + 7),
+        (false, 0x4b..=0x4d) => Some(code - 0x4b + 4),
+        (false, 0x4f..=0x51) => Some(code - 0x4f + 1),
+        (false, 0x52) => Some(0),
+        _ => None,
+    }
+}

@@ -22,6 +22,7 @@ use crate::kernel::{task, timer::monotonic_ms};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Genre { Lire, Modifier, Enregistrer, Partager }
 
+#[derive(Clone)]
 pub struct Choisi {
     /// Un des lieux montres, puis les dossiers ouverts dessous. Pour un partage :
     /// `dossier` est le programme choisi, `nom` celui que la personne a lu.
@@ -123,10 +124,11 @@ fn vue() -> &'static mut Option<Vue> {
 }
 
 fn ecran() -> ((i32, i32), i32) { ((fb::width() as i32, fb::height() as i32), crate::gui::window::BAR_H as i32) }
-fn cadre() -> Cadre { let (e, h) = ecran(); g::cadre(e, h) }
+pub(crate) fn cadre() -> Cadre { let (e, h) = ecran(); g::cadre(e, h) }
 
 pub fn regle_actif(pid: u32) { ACTIF.store(pid, Ordering::Release); }
 pub fn visible() -> bool { vue().is_some() }
+pub fn jeton() -> Option<u64> { vue().as_ref().map(|v| v.jeton) }
 /// `None` : rien n'est ni n'etait montre.
 pub fn zone() -> Option<Cadre> {
     let (e, h) = ecran();
@@ -226,22 +228,33 @@ fn applique(effet: Effet) -> bool {
             // Apparu depuis : la personne le voit d'abord.
             if vise(&mut v.choix) { return true; }
             let Some(nom) = v.choix.retenu().map(String::from) else { return false };
-            if v.genre == Genre::Partager {
+            let choisi = if v.genre == Genre::Partager {
                 let Some((_, chemin)) = v.receveurs.iter().find(|r| r.0 == nom) else { return false };
-                Some(Choisi { lieu: String::new(), dossier: chemin.clone(), nom })
-            } else { Some(Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom }) }
+                Choisi { lieu: String::new(), dossier: chemin.clone(), nom }
+            } else { Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom } };
+            crate::gui::question::accorde(crate::gui::question::Accord::Choix(choisi, v.jeton));
+            return true;
         }
     };
-    crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={} remplace={}", v.genre, issue.is_some() as u8, v.choix.remplacera() as u8);
-    if let Some(d) = DEMANDE.lock().as_mut().filter(|d| d.jeton == v.jeton) { d.issue = Some(issue); }
-    *vue() = None;
+    conclut(issue);
     true
 }
 
+/// Le fichier choisi, une fois la reponse sure : pour le panneau d'alors, ou pour rien.
+pub(crate) fn accepte(c: Choisi, jeton: u64) { if self::jeton() == Some(jeton) { conclut(Some(c)); } }
+pub(crate) fn refuse(jeton: u64) { if self::jeton() == Some(jeton) { applique(Effet::Annuler); } }
+
+fn conclut(issue: Option<Choisi>) {
+    let Some(v) = vue().as_mut() else { return };
+    crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={} remplace={}", v.genre, issue.is_some() as u8, v.choix.remplacera() as u8);
+    if let Some(d) = DEMANDE.lock().as_mut().filter(|d| d.jeton == v.jeton) { d.issue = Some(issue); }
+    *vue() = None;
+}
+
 /// Tout clic est au panneau tant qu'il est la, meme a cote.
-pub fn clic(x: i32, y: i32, maintenant: u64) -> bool {
+pub fn clic(x: i32, y: i32, montre: Option<u64>, maintenant: u64) -> bool {
     let Some(v) = vue().as_mut() else { return false };
-    let effet = v.choix.clic(cadre(), x, y, maintenant.saturating_sub(v.depuis), maintenant);
+    let effet = v.choix.clic(cadre(), x, y, maintenant.saturating_sub(crate::gui::question::depuis(v.depuis, montre, maintenant)), maintenant);
     applique(effet);
     true
 }
@@ -256,9 +269,9 @@ pub fn souris(x: i32, y: i32, crans: i32) -> bool {
 }
 
 /// Rend vrai s'il faut repeindre.
-pub fn touche(touche: g::Touche, mots: bool, maintenant: u64) -> bool {
+pub fn touche(touche: g::Touche, mots: bool, montre: Option<u64>, maintenant: u64) -> bool {
     let Some(v) = vue().as_mut() else { return false };
-    let effet = v.choix.touche(cadre(), touche, mots, maintenant.saturating_sub(v.depuis));
+    let effet = v.choix.touche(cadre(), touche, mots, maintenant.saturating_sub(crate::gui::question::depuis(v.depuis, montre, maintenant)));
     applique(effet)
 }
 

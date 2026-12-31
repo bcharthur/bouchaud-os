@@ -274,6 +274,9 @@ static SYSRQ_ETAT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::
 /// Empile un scancode. Appele depuis le gestionnaire d'interruption clavier.
 
 pub fn push_scancode(sc: u8) {
+    // Banc : F12 vaut une touche rapportee par un service.
+    #[cfg(feature = "banc-bureau-hostile")]
+    if sc == 0x58 { crate::drivers::mouse::note_douteuse(); }
     let mut range = false;
     IRQ_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     LAST_SCANCODE.store(sc, core::sync::atomic::Ordering::Relaxed);
@@ -409,6 +412,12 @@ fn pose_transition(code: u8, etendu: bool, appui: bool) {
 pub fn pousse_hid(code: u8, etendu: bool, appui: bool) {
     REPETITION.lock().note(code, etendu, appui, crate::kernel::timer::monotonic_ns());
     pose_transition(code, etendu, appui);
+}
+
+/// La meme, rapportee par un service hors du noyau (`mouse::note_douteuse`).
+pub fn pousse_d_un_service(code: u8, etendu: bool, appui: bool) {
+    crate::drivers::mouse::note_douteuse();
+    pousse_hid(code, etendu, appui);
 }
 
 /// Appelee par la scrutation USB.

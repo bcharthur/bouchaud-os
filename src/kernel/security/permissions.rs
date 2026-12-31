@@ -72,6 +72,8 @@ pub const REPOS_MS: u64 = 120_000;
 pub const QUESTIONS_IGNOREES_MAX: u8 = 3;
 /// Une demande que plus aucun fil n'attend quitte l'ecran.
 const ABANDON_MS: u64 = 1_000;
+/// Ce que laisse a la personne une question posee depuis Permissions.
+const PROPOSEE_MS: u64 = 30_000;
 /// Deux usages plus rapproches ne font qu'une ligne du journal.
 const USAGE_MS: u64 = 600_000;
 const JOURNAL_MAX: usize = 200;
@@ -348,7 +350,7 @@ impl Registre {
             }
             Decision::Demander if bureau && maintenant >= droit.repos_jusqu_a && droit.ignorees < QUESTIONS_IGNOREES_MAX => {
                 match self.demandes.iter_mut().find(|d| d.application == application && d.permission == permission) {
-                    Some(d) => d.vue_ms = maintenant,
+                    Some(d) => d.vue_ms = d.vue_ms.max(maintenant),
                     None => {
                         let nom = String::from(self.nom(application));
                         self.demandes.push(Demande { application, nom, permission, objet: borne(objet), vue_ms: maintenant });
@@ -361,6 +363,17 @@ impl Registre {
                 Reponse::Refuse
             }
         }
+    }
+
+    /// L'application Permissions demande un acces de plus : le noyau pose la question lui-meme.
+    /// Vrai : elle attend une reponse.
+    pub fn propose(&mut self, application: u16, permission: Permission, objet: &str, maintenant: u64) -> bool {
+        if application == 0 || application as usize > self.applications.len() || self.decision(application, permission) == Decision::Permise { return false; }
+        let nom = String::from(self.nom(application));
+        self.demandes.retain(|d| d.application != application || d.permission != permission);
+        // Devant les autres : la personne vient de la demander.
+        self.demandes.insert(0, Demande { application, nom, permission, objet: borne(objet), vue_ms: maintenant.saturating_add(PROPOSEE_MS) });
+        true
     }
 
     /// Personne n'a repondu a temps : refuse pour cette fois.
