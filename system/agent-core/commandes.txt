@@ -164,7 +164,7 @@ netbanc-rx | essais | banc | [options] | Panne de réception réseau provoquée
 ordo-cession | essais | banc | [options] | Essai de l'ordonnanceur
 ordo-rejet-injecte | essais | banc | [options] | Rejet provoqué dans l'ordonnanceur
 ordo-variante | essais | banc | [options] | Variante de l'ordonnanceur
-panic-test | essais | banc | | Arrêter volontairement le noyau
+panic-test | essais | banc | | Faire tomber un morceau du noyau, pour voir
 poll-selftest | essais | banc | | Vérifier les attentes de programmes
 profil-rip | essais | banc | <on ou off> | Profil d'exécution du noyau
 resource-selftest | essais | banc | | Vérifier les ressources du noyau

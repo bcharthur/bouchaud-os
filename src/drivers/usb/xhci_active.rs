@@ -534,7 +534,7 @@ pub unsafe fn rend_controleurs() {
     for ic in les_miens() {
         PORTEURS[ic].store(0, Ordering::Relaxed);
         VERROUS[ic].note_liberation(crate::kernel::timer::monotonic_ns());
-        if let Some(c) = runtime().and_then(|r| r.controllers.get(ic)) { c.rend_abandonnee(); }
+        if let Some(c) = runtime().and_then(|r| r.controllers.get(ic)) { drop(c.garde_abandonnee()); }
     }
 }
 
