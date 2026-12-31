@@ -66,8 +66,7 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     auto quatre_octets = [](SkColorType type) { return type == kRGBA_8888_SkColorType || type == kBGRA_8888_SkColorType; };
     // Une page enregistree n'a pas de couleurs a elle : prendre celles de l'ecran.
     auto couleurs = quatre_octets(canvas.imageInfo().colorType()) ? canvas.imageInfo().colorType() : kN32_SkColorType;
-    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType())
-        || place.width() * 2 < pixels.width() || place.height() * 2 < pixels.height())
+    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType()))
         return false;
 
     if (!etat)

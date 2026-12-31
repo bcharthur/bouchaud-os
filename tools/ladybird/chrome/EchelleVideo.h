@@ -11,7 +11,10 @@
 // quatre pixels et refait les deux interpolations pour CHAQUE pixel. Ici, chaque
 // ligne de la source est elargie une fois, puis deux lignes elargies sont
 // melangees. Meme filtre bilineaire, centres de pixels alignes, bords repetes ;
-// 64 niveaux de melange (Skia : 16). Prouve par `test_echelle_video.cpp`.
+// 64 niveaux de melange (Skia : 16). Une image reduite de moitie ou plus est d'abord
+// moyennee par blocs de 2 : deux pixels voisins ne suffisent plus a la resumer.
+// Une video 1080p dans 958 pixels passait la limite de deux pixels et retombait
+// sur Skia : 56 % du Compositor (Trigkey, 2026-12-31). Prouve par `test_echelle_video.cpp`.
 
 #include <algorithm>
 #include <cstdint>
@@ -28,6 +31,23 @@ public:
     {
         if (!source || !cible || sl < 2 || sh < 1 || dl < 1 || dh < 1 || sl > MAX || sh > MAX || dl > MAX || dh > MAX)
             return false;
+        while ((sl >= 2 * dl && sl >= 4) || (sh >= 2 * dh && sh >= 2)) {
+            bool const large = sl >= 2 * dl && sl >= 4;
+            bool const haute = sh >= 2 * dh && sh >= 2;
+            auto const l = large ? sl / 2 : sl;
+            auto const h = haute ? sh / 2 : sh;
+            // La seconde passe ecrit sur place : jamais devant ce qu'il lui reste a lire.
+            if (m_moitie.size() < static_cast<size_t>(l) * static_cast<size_t>(h))
+                m_moitie.resize(static_cast<size_t>(l) * static_cast<size_t>(h));
+            for (int y = 0; y < h; ++y) {
+                auto const* a = static_cast<uint8_t const*>(source) + source_pas * static_cast<size_t>(haute ? 2 * y : y);
+                moitie(a, haute ? a + source_pas : a, reinterpret_cast<uint8_t*>(m_moitie.data() + static_cast<size_t>(y) * static_cast<size_t>(l)), l, large, vectoriel);
+            }
+            source = m_moitie.data();
+            source_pas = static_cast<size_t>(l) * 4;
+            sl = l;
+            sh = h;
+        }
         prepare(sl, dl);
         for (auto& ligne : m_lignes)
             ligne.resize(static_cast<size_t>(dl) + 8);
@@ -157,6 +177,47 @@ private:
         return i;
     }
 
+    /// Une ligne de `l` pixels, moyenne exacte de deux lignes, et de deux colonnes si `large`.
+    static void moitie(uint8_t const* a, uint8_t const* b, uint8_t* sortie, int l, bool large, bool vectoriel)
+    {
+        int x = vectoriel ? (large ? moitie_large_avx2(a, b, sortie, l) : moitie_avx2(a, b, sortie, l)) : 0;
+        for (; x < l; ++x)
+            for (int c = 0; c < 4; ++c) {
+                auto const i = static_cast<size_t>(x) * 4 + static_cast<size_t>(c);
+                auto const g = static_cast<size_t>(x) * 8 + static_cast<size_t>(c);
+                sortie[i] = static_cast<uint8_t>(large ? (a[g] + a[g + 4] + b[g] + b[g + 4] + 2) >> 2 : (a[i] + b[i] + 1) >> 1);
+            }
+    }
+
+    __attribute__((target("avx2"))) static int moitie_avx2(uint8_t const* a, uint8_t const* b, uint8_t* sortie, int l)
+    {
+        int x = 0;
+        for (; x + 8 <= l; x += 8)
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(sortie + x * 4),
+                _mm256_avg_epu8(_mm256_loadu_si256(reinterpret_cast<__m256i const*>(a + x * 4)), _mm256_loadu_si256(reinterpret_cast<__m256i const*>(b + x * 4))));
+        return x;
+    }
+
+    __attribute__((target("avx2"))) static int moitie_large_avx2(uint8_t const* a, uint8_t const* b, uint8_t* sortie, int l)
+    {
+        auto const zero = _mm256_setzero_si256();
+        auto const deux = _mm256_set1_epi16(2);
+        auto const quatre = [&](int octets) __attribute__((target("avx2"), always_inline)) {
+            auto const h = _mm256_loadu_si256(reinterpret_cast<__m256i const*>(a + octets));
+            auto const d = _mm256_loadu_si256(reinterpret_cast<__m256i const*>(b + octets));
+            auto const bas = _mm256_add_epi16(_mm256_unpacklo_epi8(h, zero), _mm256_unpacklo_epi8(d, zero));
+            auto const haut = _mm256_add_epi16(_mm256_unpackhi_epi8(h, zero), _mm256_unpackhi_epi8(d, zero));
+            auto const somme = _mm256_add_epi16(_mm256_unpacklo_epi64(bas, haut), _mm256_unpackhi_epi64(bas, haut));
+            return _mm256_srli_epi16(_mm256_add_epi16(somme, deux), 2);
+        };
+        int x = 0;
+        for (; x + 8 <= l; x += 8)
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(sortie + x * 4),
+                _mm256_permute4x64_epi64(_mm256_packus_epi16(quatre(x * 8), quatre(x * 8 + 32)), _MM_SHUFFLE(3, 1, 2, 0)));
+        return x;
+    }
+
+    std::vector<uint32_t> m_moitie;
     int m_sl { 0 };
     int m_dl { 0 };
     std::vector<int> m_voisins;

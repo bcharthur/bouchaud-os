@@ -28,13 +28,34 @@ static double reference(std::vector<uint32_t> const& s, int sl, int sh, int dl, 
     return (v(x0, y0) * (1 - wx) + v(x1, y0) * wx) * (1 - wy) + (v(x0, y1) * (1 - wx) + v(x1, y1) * wx) * wy;
 }
 
+// Ce que `dessine` doit faire d'une forte reduction : des moyennes exactes de blocs de 2.
+static void moyenne(std::vector<uint32_t>& s, int& sl, int& sh, int dl, int dh)
+{
+    while ((sl >= 2 * dl && sl >= 4) || (sh >= 2 * dh && sh >= 2)) {
+        int const px = sl >= 2 * dl && sl >= 4 ? 2 : 1, py = sh >= 2 * dh && sh >= 2 ? 2 : 1, l = sl / px, h = sh / py;
+        std::vector<uint32_t> d(static_cast<size_t>(l) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < l; ++x)
+                for (int c = 0; c < 4; ++c) {
+                    unsigned total = 0;
+                    for (int j = 0; j < py; ++j)
+                        for (int i = 0; i < px; ++i) total += s[static_cast<size_t>(y * py + j) * sl + x * px + i] >> (8 * c) & 0xff;
+                    d[static_cast<size_t>(y) * l + x] |= (total + px * py / 2) / (px * py) << (8 * c);
+                }
+        s = std::move(d);
+        sl = l;
+        sh = h;
+    }
+}
+
 int main(int argc, char**)
 {
     int const cas[][4] = { { 1280, 720, 1920, 1080 }, { 1920, 1080, 1918, 980 }, { 2560, 1440, 1920, 1080 }, { 640, 360, 1917, 1079 },
-        { 2, 1, 33, 7 }, { 3, 5, 3, 5 }, { 17, 9, 8, 5 }, { 854, 480, 1, 1 }, { 426, 240, 1920, 1080 } };
+        { 2, 1, 33, 7 }, { 3, 5, 3, 5 }, { 17, 9, 8, 5 }, { 854, 480, 1, 1 }, { 426, 240, 1920, 1080 },
+        { 1920, 1080, 958, 540 }, { 1920, 1080, 954, 536 }, { 3840, 2160, 958, 540 }, { 1920, 1080, 1900, 270 }, { 1921, 1081, 640, 360 } };
     EchelleVideo e;
     for (auto const& k : cas) {
-        auto [sl, sh, dl, dh] = k;
+        int sl = k[0], sh = k[1], dl = k[2], dh = k[3];
         auto s = bruit(sl, sh, 7);
         size_t const pas = dl + 3;
         std::vector<uint32_t> a(pas * dh, 0xdeadbeef), b(a), c(a);
@@ -42,6 +63,7 @@ int main(int argc, char**)
         e.dessine(s.data(), sl * 4, sl, sh, b.data(), pas * 4, dl, dh, false, false);
         e.dessine(s.data(), sl * 4, sl, sh, c.data(), pas * 4, dl, dh, true);
         VERIFIE(a == b, "%dx%d->%dx%d vectoriel != scalaire", sl, sh, dl, dh);
+        moyenne(s, sl, sh, dl, dh);
         double pire = 0; bool deborde = false, inverse = true;
         for (int y = 0; y < dh; ++y) {
             for (size_t x = dl; x < pas; ++x) deborde |= a[y * pas + x] != 0xdeadbeef;
@@ -67,7 +89,7 @@ int main(int argc, char**)
     if (argc > 1)
         for (auto const& k : cas) {
             auto [sl, sh, dl, dh] = k;
-            if (dl < 1900) continue;
+            if (dl < 900) continue;
             auto s = bruit(sl, sh, 1);
             std::vector<uint32_t> d(static_cast<size_t>(dl) * dh);
             auto t = std::chrono::steady_clock::now();

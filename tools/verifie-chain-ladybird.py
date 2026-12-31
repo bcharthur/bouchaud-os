@@ -60,6 +60,7 @@ ORDRE = [
     "prepare-mse-retrait.py",
     "prepare-fluidite.py",
     "prepare-peinture-blocs.py",
+    "prepare-video-tenue.py",
     "prepare-langue-blocage.py",
     "prepare-etapes.py",
     "prepare-mesures-gardees.py",
