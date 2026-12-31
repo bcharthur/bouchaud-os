@@ -874,6 +874,7 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut smooth = crate::gui::smooth::Barre::default();
+    crate::kernel::portable::demarre();
     let mut wins: Vec<Win> = Vec::new();
     // BOUCHAUD_ATELIER_ACCUEIL_V1 : le bureau prend sa place.
     if fb::width() != 0 {

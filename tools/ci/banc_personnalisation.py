@@ -28,6 +28,9 @@ KIND = 22
 
 
 class Banc(BancUtilisable):
+    # Ce qu'un banc branche en plus.
+    materiel = []
+
     def construit(self):
         scen = self.sortie / "scen"
         shutil.rmtree(scen, ignore_errors=True)
@@ -52,7 +55,7 @@ class Banc(BancUtilisable):
              "-drive", f"format=raw,snapshot=on,file={self.o.boot}", "-drive", f"format=raw,snapshot=on,file={self.disque}",
              "-drive", f"format=raw,if=none,id=n,cache=writeback,file={self.sortie / 'nvme.img'}",
              "-device", "nvme,drive=n,serial=ATELIER", "-display", "none", "-no-reboot",
-             "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
+             "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}", *self.materiel],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)
 

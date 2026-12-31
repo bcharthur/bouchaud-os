@@ -39,7 +39,8 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Réseau câblé Intel I225, I226 | Non | | Pilote |
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
-| Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Batterie, veille S3/S0ix, capot |
+| Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Veille S3/S0ix |
+| Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Pavé tactile I2C, touches de luminosité, température |
 
 ## Sur votre machine
 

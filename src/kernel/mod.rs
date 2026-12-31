@@ -90,6 +90,7 @@ pub mod panic;
 pub mod partage;
 #[path = "debug/perf.rs"]
 pub mod perf;
+pub mod portable;
 pub mod power;
 #[path = "process/process.rs"]
 pub mod process;
