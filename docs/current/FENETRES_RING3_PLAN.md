@@ -146,3 +146,16 @@ serveur ne manipulerait que des **identifiants de surface** et des
 
 Chaque tranche se qualifie comme les autres (CI TCG + KVM, bancs au pixel,
 non-régression DOOM et Navigateur) avant la suivante.
+
+## 4. Le bureau tombe, la machine reste
+
+`BOUCHAUD_BUREAU_RELEVE_V1`, preuve KVM (`tools/ci/banc_releve.py`, cinq démarrages) ; sur le Trigkey : `NOT_RUN`.
+
+En attendant que la boucle du bureau quitte le noyau, sa panique n'arrête plus la machine. Son fil repart du haut de sa pile, reprend les fenêtres ouvertes, relance la barre et les widgets, et une notification le dit (« Pourquoi ? » en garde la trace). Les applications sont des processus : elles n'ont rien vu.
+
+- **Seulement si rien n'est resté derrière** : aucun verrou tournant, aucune lecture du registre, aucune interruption en cours (les compteurs de la préemption), et comme verrous dormants les seules images de la barre et des widgets, que l'on sait rendre. Sinon la machine s'arrête, comme avant.
+- **Une session protégée revient verrouillée.** Avant que le mot de passe du démarrage ait été demandé, il n'y a pas de relève.
+- **Elle n'insiste pas** : la troisième panique en une minute ferme les fenêtres, la quatrième arrête la machine.
+- Ce que le bureau avait réservé en mémoire au moment de tomber n'est pas rendu.
+
+`panic-test bureau [ms] [fois] [verrou|image]` (root) la provoque.

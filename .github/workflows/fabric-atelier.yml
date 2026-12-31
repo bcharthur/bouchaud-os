@@ -67,6 +67,9 @@ jobs:
       - name: Batterie, chargeur, capot et bouton d'un portable (KVM)
         if: ${{ !cancelled() }}
         run: python3 tools/ci/banc_portable.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-portable
+      - name: Le bureau tombe, la machine reste (KVM)
+        if: ${{ !cancelled() }}
+        run: python3 tools/ci/banc_releve.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-releve --accel kvm
       - name: Catalogue (KVM)
         if: ${{ !cancelled() }}
         run: |

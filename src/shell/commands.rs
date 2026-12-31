@@ -255,9 +255,15 @@ pub fn serial_test() {
     println!("serial-test: ecrit sur COM1 (visible dans le terminal QEMU via -serial stdio)");
 }
 
-pub fn panic_test() {
+/// `panic-test bureau [ms] [fois] [verrou|image]` : le bureau seul (BOUCHAUD_BUREAU_RELEVE_V1).
+pub fn panic_test(argv: &[&str]) {
     if !users::session().is_root() {
         println!("panic-test: reserve a root (utilise 'su')");
+        return;
+    }
+    if argv.first() == Some(&"bureau") {
+        let n = |i: usize, defaut| argv.get(i).and_then(|t| t.parse().ok()).unwrap_or(defaut);
+        crate::gui::reprise::arme_essai(n(1, 1_000), n(2, 1) as u32, argv.get(3).copied().unwrap_or(""));
         return;
     }
     vga::set_color(COLOR_YELLOW);

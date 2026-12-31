@@ -47,6 +47,20 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
     true
 }
 
+/// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau lui-meme est tombe, et s'est relance.
+pub fn bureau(trace: &str, ouvert_ms: u64, gardees: bool) {
+    let cause = String::from("il est tombé sur un cas qu'il ne savait pas traiter");
+    crate::kernel::historique::note("Le bureau s'est relancé tout seul", &majuscule(&cause), "incident", "");
+    charge();
+    let fois = REGISTRE.lock().ajoute(Incident {
+        quand_s: maintenant_s(), application: "Le bureau".into(), cause, duree_s: ouvert_ms / 1_000, trace: trace.into(),
+    });
+    let detail = if gardees { "Vos applications sont restées ouvertes." } else { "Il a fallu fermer vos applications : l'erreur revenait." };
+    pose(Icone::Alerte, "Le bureau s'est relancé", &if fois < 3 { String::from(detail) } else { alloc::format!("{fois} fois en un jour. {detail}") }, Cible::Aucune);
+    A_ENREGISTRER.store(true, Release);
+    if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+}
+
 fn majuscule(t: &str) -> String {
     let mut c = t.chars();
     c.next().map_or(String::new(), |p| p.to_uppercase().chain(c).collect())

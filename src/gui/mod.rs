@@ -137,6 +137,7 @@ pub mod widgets;
 pub mod window;
 pub mod window_manager;
 pub mod recherche;
+pub mod reprise;
 pub mod verif_rendu;
 pub mod windowing;
 pub mod theme;

@@ -2174,7 +2174,7 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
         }
         "breakpoint" => { c::breakpoint(); 0 }
         "serial-test" => { c::serial_test(); 0 }
-        "panic-test" => { c::panic_test(); 0 }
+        "panic-test" => { c::panic_test(&argv[1..argc]); 0 }
         "roadmap" => { c::roadmap(); 0 }
 
         // Sessions / utilisateurs

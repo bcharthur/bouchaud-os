@@ -291,6 +291,16 @@ pub fn cession_volontaire_sure() -> bool {
         })
 }
 
+/// BOUCHAUD_BUREAU_RELEVE_V1 : ce fil peut-il abandonner tout ce qu'il faisait
+/// sans rien laisser derriere lui ? Les interdits de `cession_volontaire_sure`,
+/// lus interruptions fermees ; `ouvertes` : elles ne l'etaient pas avant.
+pub fn abandon_sur(ouvertes: bool) -> bool {
+    let Some(id) = local_id() else { return false; };
+    ouvertes
+        && cpu_local::local(id).irq_depth() == 0
+        && contexte_noyau(false).is_some_and(|c| crate::kernel::preemption_noyau::contexte_sur(&c))
+}
+
 /// Pourquoi `cession_volontaire_sure` refuse : le contexte lu et la
 /// profondeur d'IRQ (diagnostic, une ligne par refus journalise).
 pub fn contexte_cession() -> Option<(crate::kernel::preemption_noyau::Contexte, u32)> {

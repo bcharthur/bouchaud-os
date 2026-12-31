@@ -50,6 +50,15 @@ static DISPOSITION: SpinLock<Option<Disposition>> = SpinLock::new(None);
 /// `HAUTEUR` lignes de la largeur de l'ecran, ARGB non premultiplie.
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
 
+/// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau est tombe en la tenant.
+pub fn image_tenue() -> bool { IMAGE.est_tenu() }
+/// # Safety
+/// Voir `SleepMutex::rend_abandonne`.
+pub unsafe fn rend_image() { IMAGE.rend_abandonne() }
+pub fn avec_image_tenue(f: impl FnOnce()) { let _tenue = IMAGE.lock(); f() }
+/// Le programme de la barre repart avec le bureau.
+pub fn oublie() { *DISPOSITION.lock() = None; PRETE.store(false, Release); }
+
 /// Smooth montre-t-elle la barre ?
 pub fn prete() -> bool { PRETE.load(Acquire) }
 
