@@ -148,10 +148,10 @@ fn le_discover_est_bien_forme_et_seule_notre_offer_est_reconnue() {
 fn une_balise_sans_canal_prend_celui_de_la_radio() {
     let r = decode_balise(&balise(b"Maison", 0, &[], 0x0001), -57).unwrap();
     assert_eq!(r.canal, 0);
-    assert_eq!(r.avec_canal_radio(36).canal, 36);
+    assert_eq!(sur_canal(r, 36).canal, 36);
     // Un canal annonce par la balise n'est pas remplace.
     let r = decode_balise(&balise(b"Maison", 6, &[], 0x0001), -56).unwrap();
-    assert_eq!(r.avec_canal_radio(5).canal, 6);
+    assert_eq!(sur_canal(r, 5).canal, 6);
 }
 
 #[test]

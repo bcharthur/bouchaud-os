@@ -675,6 +675,10 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats,
     use crate::gui::recherche::Quoi;
     match entree.quoi {
         Quoi::Application(kind) => lance_par_kind(wins, home, degats, kind),
+        Quoi::Reglage(page, _) => {
+            lance_application_zone_env(wins, home, degats, CHEMIN_REGLAGES, "Réglages", ZONE_REGLAGES,
+                &[alloc::format!("VISUELS_PAGE={page}")]);
+        }
         Quoi::Installee(exec) => { lance_installee(wins, home, degats, &exec, &entree.nom); }
         Quoi::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
         Quoi::Fichier(chemin) => {
@@ -1437,7 +1441,8 @@ pub(crate) fn boucle() {
                             crate::serial_println!("BOUCHAUD_ATELIER_ECHAP_IGNOREE raison=bureau_vide");
                         }
                     }
-                }                continue;
+                }
+                continue;
             }
             if let Some(index) = actif {
                 if let Some(client) = wins[index].app.client_mut() {
@@ -3414,6 +3419,8 @@ fn ouvre_fenetre(wins: &mut Vec<Win>, fenetre: Win, degats: &mut Degats) {
     }
     journalise_geometrie(&fenetre);
     wins.push(fenetre);
+    // Avant sa premiere image : l'application qui s'ouvre peut deja lire la liste.
+    crate::gui::fenetres_publiees::publie(wins);
     journalise_demarrer(window::fenetres_autres(&wins).count());
 }
 

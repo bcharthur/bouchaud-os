@@ -62,7 +62,7 @@ class LigneComplete(unittest.TestCase):
 
     def test_le_motif_nomme_le_dernier_champ_emis(self):
         # Le motif doit finir sur le dernier champ de la ligne du compositeur.
-        source = (RACINE / "src/gui/window_manager.rs").read_text(encoding="utf-8")
+        source = (RACINE / "src/gui/charge.rs").read_text(encoding="utf-8")
         debut = source.index('"[GUI-VIRTIO-GPU] ')
         format_ = source[debut:source.index('",', debut)]
         dernier = format_.split()[-1].split("=")[0]

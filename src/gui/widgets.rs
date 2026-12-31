@@ -2048,6 +2048,8 @@ fn draw_recherche(mx: i32, my: i32) {
             }
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
+            crate::gui::recherche::Quoi::Reglage(..) =>
+                (crate::gui::icones::pour_kind(crate::gui::window::KIND_SERVICES), "Réglage"),
             crate::gui::recherche::Quoi::Installee(exec) => {
                 if let Some(app) = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == *exec) {
                     icone_installee(app, (c.x + 10) as usize, (c.y + 6) as usize, 28);
