@@ -59,23 +59,23 @@ def fichiers_du_manifeste() -> set[str]:
 
 def fichiers_declares_en_octets() -> set[str]:
     source = MANIFESTE.read_text(encoding="utf-8")
-    # `embarquee!` et `comprimee!` valent `include_bytes!` dans le noyau ; le programme
+    # `police_brute!` et `police_comprimee!` valent `include_bytes!` dans le noyau ; le programme
     # du bureau relit ce que le noyau a depose.
-    for macro in ('embarquee { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }',
-                  'comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }'):
+    for macro in ('police_brute { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }',
+                  'police_comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }'):
         if f"#[cfg(not(bureau_ring3))]\nmacro_rules! {macro}" not in source:
             return set()
-    inclus = set(re.findall(r'embarquee!\("\.\./assets/fonts/([^"]+)"\)', source))
+    inclus = set(re.findall(r'police_brute!\("\.\./assets/fonts/([^"]+)"\)', source))
     # `DejaVuSans.ttf` passe par `gui::font::FONT_DATA` plutot que par un
     # `include_bytes!` direct : c'est la meme police, chargee une seule fois
     # pour le rasterizer du bureau.
-    # BOUCHAUD_POLICES_COMPRESSEES_V1 : embarquees compressees. Il faut les DEUX
+    # BOUCHAUD_POLICES_COMPRESSEES_V1 : police_brutes compressees. Il faut les DEUX
     # moities : `build.rs` qui compresse le fichier, `polices.rs` qui l'inclut.
     construction = (RACINE / "build.rs").read_text(encoding="utf-8")
     liste = re.search(r"for nom in \[([^\]]*)\] \{\s*let chemin = format!\(\"src/assets/fonts/", construction)
     compressees = set(re.findall(r'"([^"]+)"', liste.group(1))) if liste else set()
     inclus |= compressees & set(
-        re.findall(r'comprimee!\("/([^"]+)\.deflate"\)', source))
+        re.findall(r'police_comprimee!\("/([^"]+)\.deflate"\)', source))
     if "FONT_DATA" in source:
         police = RACINE / "src" / "gui" / "font.rs"
         for nom in re.findall(
@@ -117,7 +117,7 @@ def main() -> int:
         else:
             print(f"  ok     {nom}")
 
-    print("\n-- chaque police declaree est bien embarquee --")
+    print("\n-- chaque police declaree est bien police_brute --")
     for nom in sorted(declares):
         if nom not in inclus:
             echecs.append(f"{nom} est declare mais aucun include_bytes! ne le charge")

@@ -13,7 +13,7 @@ bornée.
 
 ## Frontières et limites
 
-Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Les processus Navigateur et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
+Le noyau, ses pilotes et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Le bureau, les protocoles Wi‑Fi et Bluetooth, eux, sont des [programmes confinés](FENETRES_RING3_PLAN.md#5-binbureau-bouchaud_bureau_ring3_v1). Les processus Navigateur et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
 
 Une seule exception à W^X existe (`BOUCHAUD_JIT_RWX_V1`) : un lanceur Java installé par `root`. Elle ne s’étend à aucun autre programme. La signature des images A/B et leur relecture ne sont pas un Secure Boot de production ; les clés de production ont un circuit distinct du laboratoire ([UPDATE_RECOVERY.md](UPDATE_RECOVERY.md)).
 

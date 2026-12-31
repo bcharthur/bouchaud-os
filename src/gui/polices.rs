@@ -45,7 +45,7 @@ pub enum Famille {
     Mono,
 }
 
-/// Une police reellement embarquee ET installee.
+/// Une police reellement police_brute ET installee.
 pub struct Police {
     pub famille: Famille,
     pub graisse: Graisse,
@@ -66,15 +66,15 @@ pub enum Octets {
 }
 
 #[cfg(not(bureau_ring3))]
-macro_rules! embarquee { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }
+macro_rules! police_brute { ($f:literal) => { Octets::Bruts(include_bytes!($f)) }; }
 #[cfg(not(bureau_ring3))]
-macro_rules! comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }
+macro_rules! police_comprimee { ($f:literal) => { Octets::Compresses(include_bytes!(concat!(env!("OUT_DIR"), $f))) }; }
 #[cfg(not(bureau_ring3))]
 macro_rules! base { () => { Octets::Bruts(crate::gui::font::FONT_DATA) }; }
 #[cfg(bureau_ring3)]
-macro_rules! embarquee { ($f:literal) => { Octets::Deposees }; }
+macro_rules! police_brute { ($f:literal) => { Octets::Deposees }; }
 #[cfg(bureau_ring3)]
-macro_rules! comprimee { ($f:literal) => { Octets::Deposees }; }
+macro_rules! police_comprimee { ($f:literal) => { Octets::Deposees }; }
 #[cfg(bureau_ring3)]
 macro_rules! base { () => { Octets::Deposees }; }
 
@@ -110,13 +110,13 @@ pub fn manifeste() -> [Police; 6] {
             famille: Famille::Interface,
             graisse: Graisse::Normale,
             fichier: "Selawik.ttf",
-            octets: embarquee!("../assets/fonts/Selawik.ttf"),
+            octets: police_brute!("../assets/fonts/Selawik.ttf"),
         },
         Police {
             famille: Famille::Interface,
             graisse: Graisse::Grasse,
             fichier: "Selawik-Semibold.ttf",
-            octets: embarquee!("../assets/fonts/Selawik-Semibold.ttf"),
+            octets: police_brute!("../assets/fonts/Selawik-Semibold.ttf"),
         },
         Police {
             famille: Famille::Sans,
@@ -128,19 +128,19 @@ pub fn manifeste() -> [Police; 6] {
             famille: Famille::Sans,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSans-Bold.ttf",
-            octets: comprimee!("/DejaVuSans-Bold.ttf.deflate"),
+            octets: police_comprimee!("/DejaVuSans-Bold.ttf.deflate"),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Normale,
             fichier: "DejaVuSansMono.ttf",
-            octets: comprimee!("/DejaVuSansMono.ttf.deflate"),
+            octets: police_comprimee!("/DejaVuSansMono.ttf.deflate"),
         },
         Police {
             famille: Famille::Mono,
             graisse: Graisse::Grasse,
             fichier: "DejaVuSansMono-Bold.ttf",
-            octets: comprimee!("/DejaVuSansMono-Bold.ttf.deflate"),
+            octets: police_comprimee!("/DejaVuSansMono-Bold.ttf.deflate"),
         },
     ]
 }
