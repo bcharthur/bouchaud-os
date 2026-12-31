@@ -317,7 +317,7 @@ def main() -> int:
     p.add_argument("--sortie", required=True)
     p.add_argument("--accel", default="tcg", choices=["tcg", "kvm"])
     p.add_argument("--smp", type=int, default=4)
-    p.add_argument("--carte", default="e1000", help="carte reseau emulee ; e1000e : la famille des PC Intel")
+    p.add_argument("--carte", default="e1000", help="carte reseau emulee ; e1000e : la famille des PC Intel ; igb : celle des I210 et I225")
     p.add_argument("--attente-boot", type=int, default=180)
     b = Banc(p.parse_args())
     b.construit()

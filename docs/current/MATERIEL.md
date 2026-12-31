@@ -36,7 +36,8 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Réseau câblé Realtek RTL8168 | Oui | PHYSICAL | |
 | Réseau câblé Intel 82574 (e1000e) | Oui | KVM | Essai sur une machine réelle |
 | Réseau câblé Intel I217, I218, I219 | Écrit, jamais essayé | COMPILÉ | Tout essai : aucun émulateur ne les imite |
-| Réseau câblé Intel I225, I226 | Non | | Pilote |
+| Réseau câblé Intel 82576 (`igb`) | Oui | KVM | Essai sur une machine réelle |
+| Réseau câblé Intel I210, I211, I350, I225, I226 | Écrit, jamais essayé. Même moteur que la 82576 ; 2,5 Gbit/s pour les I225 et I226 | COMPILÉ | Tout essai : aucun émulateur ne les imite |
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage | PHYSICAL | Batterie, veille, capot |
