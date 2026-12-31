@@ -130,6 +130,10 @@ pub fn ecran_prive(path: &str) -> bool {
     }))
 }
 
+/// `fs::secrets`, et le journal de `kernel::pourquoi` : des noms de documents.
+const SECRETS_DES_RADIOS: &str = ".secrets";
+const POURQUOI: &str = ".pourquoi";
+
 /// Les identifiants et la vie privee de l'utilisateur.
 pub fn secret(path: &str) -> bool {
     if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
@@ -138,12 +142,12 @@ pub fn secret(path: &str) -> bool {
     // Les donnees d'une application native, et la copie qu'en garde sa mise a jour :
     // ce sont les memes octets.
     if ["/persist/", "/home/atelier/"].iter().filter_map(|b| path.strip_prefix(b))
-        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
+        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT, SECRETS_DES_RADIOS, POURQUOI].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
     // Un etat d'avant garde les memes octets sous `/avant/DATE/`.
     if path.strip_prefix("/avant/").and_then(|r| r.split_once('/'))
-        .is_some_and(|(_, r)| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
+        .is_some_and(|(_, r)| [DONNEES_PRIVEES, VERSIONS_D_AVANT, SECRETS_DES_RADIOS, POURQUOI].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
     if ecran_prive(path) {

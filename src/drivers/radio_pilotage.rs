@@ -306,7 +306,7 @@ fn execute(n: u8) -> (bool, String) {
         13 => {
             LIAISON_VOULUE.store(false, Ordering::Release);
             *IDENTIFIANTS.lock() = None;
-            let oublie = oublie_la_memoire();
+            let oublie = crate::fs::secrets::oublie("wifi");
             // Le firmware ne sait pas rendre une liaison : une radio neuve.
             if wifi::wifi_connecte() {
                 wifi::demarre();
@@ -390,61 +390,16 @@ pub fn surveille_la_liaison() {
     }
 }
 
-const DOSSIER: &str = ".bouchaud";
-
-fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
-    range("wifi", &crate::net::wifi::memoire::encode(ssid, pmk))
-}
-
-/// Un secret de radio, lisible du seul systeme.
-pub fn range(fichier: &str, texte: &str) -> &'static str {
-    if !crate::platform::pc::installation::systeme_monte() {
-        return "non memorise : partition d'etat absente";
+fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> String {
+    match crate::fs::secrets::garde("wifi", crate::net::wifi::memoire::encode(ssid, pmk).as_bytes()) {
+        Ok(()) => String::from("memorise pour le prochain demarrage"),
+        Err(raison) => alloc::format!("non memorise : {raison}"),
     }
-    // Sous le verrou du RAMFS : aucune E/S.
-    let ecrit: Option<()> = (|| {
-        let mut fs = crate::fs::ramfs::fs();
-        let racine = fs.resolve("/persist", 0)?;
-        let d = match fs.find_child(racine, DOSSIER) {
-            Some(d) => d,
-            None => fs.mkdir_at(racine, DOSSIER).ok()?,
-        };
-        let f = fs.touch_at(d, fichier).ok()?;
-        fs.nodes[f].mode = 0o600;
-        if !fs.write_node_bytes(f, texte.as_bytes()) {
-            return None;
-        }
-        Some(())
-    })();
-    if ecrit.is_none() {
-        return "non memorise : ecriture refusee";
-    }
-    match crate::fs::persistance::synchronise() {
-        Ok(_) => "memorise pour le prochain demarrage",
-        Err(_) => "non memorise : ecriture sur le disque en echec",
-    }
-}
-
-fn oublie_la_memoire() -> bool {
-    {
-        let mut fs = crate::fs::ramfs::fs();
-        let Some(f) = fs.resolve("/persist/.bouchaud/wifi", 0) else { return true };
-        if !fs.write_node_bytes(f, b"") {
-            return false;
-        }
-    }
-    // Une cle encore sur le disque reviendrait au prochain demarrage.
-    !crate::fs::durabilite::perte(&crate::fs::persistance::synchronise())
-}
-
-fn relit_la_memoire() -> Option<(Vec<u8>, Option<[u8; 32]>)> {
-    let fs = crate::fs::ramfs::fs();
-    let f = fs.resolve("/persist/.bouchaud/wifi", 0)?;
-    crate::net::wifi::memoire::decode(&fs.nodes[f].content)
 }
 
 /// Au demarrage : rejoint le reseau memorise, des que la partition d'etat est
-/// montee. N'attend jamais plus de 90 s.
+/// montee. N'attend pas cette partition plus de 90 s ; un volume chiffre, tant que
+/// la personne ne l'a pas ouvert.
 pub fn reconnecte_au_demarrage() {
     let fin = crate::kernel::timer::monotonic_ms() + 90_000;
     while !crate::platform::pc::installation::systeme_monte() {
@@ -454,7 +409,9 @@ pub fn reconnecte_au_demarrage() {
         }
         crate::kernel::task::sleep_ticks(50);
     }
-    let Some((ssid, pmk)) = relit_la_memoire() else { return };
+    let Some((ssid, pmk)) = crate::fs::secrets::attend("wifi").and_then(|t| crate::net::wifi::memoire::decode(&t)) else { return };
+    // Pendant l'attente, la personne a pu en choisir un autre, ou eteindre la radio.
+    if IDENTIFIANTS.lock().is_some() { return; }
     *IDENTIFIANTS.lock() = Some((ssid, pmk));
     lance(4);
 }

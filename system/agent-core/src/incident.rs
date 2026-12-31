@@ -49,6 +49,16 @@ pub fn cause(fin: Fin) -> Option<String> {
     })
 }
 
+/// Ce qui est arrive a un morceau du systeme : il s'est relance lui-meme.
+pub const DU_SYSTEME: &str = "il est tombé sur un cas qu'il ne savait pas traiter";
+/// Il est tombe parce que `panic-test` l'a demande : rien n'est a reparer.
+pub const DEMANDEE: &str = "un essai demandé au Terminal l'a fait tomber";
+
+/// La cause, avec des mots, de la panique d'un morceau du systeme.
+pub fn cause_du_systeme(panique: &str) -> &'static str {
+    if panique.starts_with("essai de releve (") { DEMANDEE } else { DU_SYSTEME }
+}
+
 const MAX: usize = 30;
 const JOUR_S: i64 = 86_400;
 
@@ -96,10 +106,12 @@ impl Registre {
 
     /// `diagnostic incidents`
     pub fn raconte(&self, maintenant_s: i64) -> String {
-        if self.0.is_empty() { return "Aucune application ne s'est arrêtée toute seule.".into(); }
-        let mut t = String::from("Les applications qui se sont arrêtées toutes seules, la plus récente d'abord :");
+        if self.0.is_empty() { return "Rien ne s'est arrêté tout seul.".into(); }
+        let mut t = String::from("Ce qui s'est arrêté tout seul, le plus récent d'abord :");
         for i in self.0.iter().rev() {
-            t.push_str(&format!("\n\n  {}, {} : {}.\n  Elle était ouverte depuis {}.", i.application, il_y_a(maintenant_s - i.quand_s), i.cause, duree(i.duree_s)));
+            t.push_str(&format!("\n\n  {}, {} : {}.", i.application, il_y_a(maintenant_s - i.quand_s), i.cause));
+            if [DU_SYSTEME, DEMANDEE].contains(&i.cause.as_str()) { t.push_str("\n  Relancé aussitôt par le système."); }
+            else { t.push_str(&format!("\n  Elle était ouverte depuis {}.", duree(i.duree_s))); }
             if !i.trace.is_empty() {
                 t.push_str("\n  Ses dernières lignes :");
                 for l in i.trace.lines() { t.push_str("\n    | "); t.push_str(l); }

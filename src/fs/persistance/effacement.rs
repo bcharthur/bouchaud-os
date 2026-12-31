@@ -90,13 +90,15 @@ fn termine_l_effacement() -> Result<(), &'static str> {
 ///
 /// Un fichier de la personne n'est jamais touche, meme s'il contient une ligne
 /// semblable : dans les deux demi-zones, seul le fichier des identifiants est
-/// corrige ; tout ce qu'aucun fichier n'occupe est remis a zero.
+/// corrige ; tout ce qu'aucun fichier n'occupe est remis a zero, comme les secrets
+/// partis dans le volume chiffre (`fs::secrets`).
 pub fn oublie_le_mot_de_passe() -> Option<usize> {
     use crate::users::identifiants::{caviarde, persiste};
     let base = debut()?;
     // Les deux demi-zones portent d'abord un fichier sans elle.
     persiste().ok()?;
     synchronise().ok()?;
+    let partis = crate::fs::secrets::partis();
     let _transaction = TRANSACTION.lock();
     if montage_refuse() { return None; }
     let mut blocs = [None, None];
@@ -124,7 +126,11 @@ pub fn oublie_le_mot_de_passe() -> Option<usize> {
             if secteurs > contenu + occupe - ou { return None; }
             let chemin = &e[..CHEMIN_MAX];
             let chemin = &chemin[..chemin.iter().position(|&o| o == 0).unwrap_or(CHEMIN_MAX)];
-            if chemin.strip_prefix(b"/persist").unwrap_or(chemin).strip_prefix(b"/").unwrap_or(chemin) == b".bouchaud/identifiants" {
+            let relatif = chemin.strip_prefix(b"/persist").unwrap_or(chemin).strip_prefix(b"/").unwrap_or(chemin);
+            if partis.iter().any(|n| relatif.strip_prefix(crate::fs::secrets::EN_CLAIR.as_bytes()).and_then(|r| r.strip_prefix(b"/")) == Some(n.as_bytes())) {
+                remet_a_zero(ou, secteurs)?;
+            }
+            if relatif == b".bouchaud/identifiants" {
                 let mut lu = vec![0u8; secteurs as usize * SECTOR_SIZE];
                 if volume_lit(ou, secteurs as usize, &mut lu) != secteurs as usize { return None; }
                 let (n, _) = caviarde(&mut lu);

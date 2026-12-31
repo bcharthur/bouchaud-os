@@ -49,7 +49,7 @@ pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms
 
 /// BOUCHAUD_BUREAU_RELEVE_V1 : le bureau lui-meme est tombe, et s'est relance.
 pub fn bureau(trace: &str, ouvert_ms: u64, gardees: bool) {
-    let cause = String::from("il est tombé sur un cas qu'il ne savait pas traiter");
+    let cause = String::from(bouchaud_agent_core::incident::cause_du_systeme(trace));
     crate::kernel::historique::note("Le bureau s'est relancé tout seul", &majuscule(&cause), "incident", "");
     charge();
     let fois = REGISTRE.lock().ajoute(Incident {
@@ -63,7 +63,7 @@ pub fn bureau(trace: &str, ouvert_ms: u64, gardees: bool) {
 
 /// BOUCHAUD_NOYAU_RELEVE_V1 : un service du noyau est tombe, et repart.
 pub fn service(nom: &str, trace: &str, repart: bool) {
-    let cause = String::from("il est tombé sur un cas qu'il ne savait pas traiter");
+    let cause = String::from(bouchaud_agent_core::incident::cause_du_systeme(trace));
     crate::kernel::historique::note(&alloc::format!("{nom} : une erreur du système, rattrapée"), &majuscule(&cause), "incident", "");
     charge();
     REGISTRE.lock().ajoute(Incident { quand_s: maintenant_s(), application: nom.into(), cause, duree_s: 0, trace: trace.into() });

@@ -68,6 +68,11 @@ pub fn attendu() -> bool { !pret() && (crate::platform::pc::installation::montag
 /// BOUCHAUD_CHIFFREMENT_V1 : le volume attend son mot de passe.
 pub fn ferme() -> bool { ETAT.load(Acquire) == FERME }
 
+/// Ce qu'il porte n'est pas encore lisible, mais peut le devenir.
+pub fn en_route() -> bool {
+    match ETAT.load(Acquire) { FERME | LECTURE => true, ABSENT => attendu(), _ => false }
+}
+
 /// Sait-on deja si ce volume attend un mot de passe ?
 pub fn connu() -> bool { ETAT.load(Acquire) != ABSENT }
 
@@ -805,6 +810,10 @@ pub fn demarre() {
             crate::kernel::task::spawn_noyau(fil, "atelier-durable");
             crate::kernel::task::spawn_noyau(verifie, "atelier-verifie");
             if chiffrement::progression().is_some() { crate::kernel::task::spawn_noyau(convertit, "atelier-chiffre"); }
+            // Un volume chiffre par une version d'avant.
+            else if chiffrement::actif() && super::secrets::protege(false).is_none() {
+                crate::serial_println!("BOUCHAUD_SECRETS demenages=0 reprise=prochain-demarrage");
+            }
         }
         Err(raison) => {
             ETAT.store(ECHEC, Release);
@@ -849,8 +858,8 @@ fn convertit() -> ! {
     let debut = crate::kernel::timer::monotonic_ms();
     let mut tampon = vec![0u8; chiffrement::TRANCHE as usize * SECTEUR];
     // D'abord : tant que `/persist` garde l'empreinte du mot de passe, chiffrer ne
-    // vaut que ce qu'elle vaut.
-    match super::persistance::oublie_le_mot_de_passe() {
+    // vaut que ce qu'elle vaut. Les cles des radios en partent avec elle.
+    match super::secrets::protege(true) {
         Some(n) => crate::serial_println!("BOUCHAUD_CHIFFREMENT empreintes_retirees={}", n),
         None => {
             crate::serial_println!("BOUCHAUD_CHIFFREMENT suspendu raison=empreinte reprise=prochain-demarrage");

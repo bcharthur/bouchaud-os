@@ -9,7 +9,9 @@
   4. au demarrage, un mauvais mot de passe n'ouvre rien ; le bon ouvre tout, a
      l'octet pres, et la conversion reprend ;
   5. la cle de secours ouvre aussi ;
-  6. un superbloc chiffre est illisible, et intact, pour un noyau d'avant.
+  6. un superbloc chiffre est illisible, et intact, pour un noyau d'avant ;
+  7. la cle du Wi-Fi et celle d'une enceinte passent dans le volume chiffre, et
+     `/persist` n'en garde rien (BOUCHAUD_SECRETS_CHIFFRES_V1).
 
 Le juge est EXTERIEUR : les octets des documents sont cherches dans l'image du
 disque, avant et apres. La cle de secours, que rien n'ecrit, est lue dans la
@@ -36,6 +38,7 @@ ZONE, ZONE_OCTETS = 20_971_520 * 512, 64 << 30
 PERSIST = 128 << 20
 # « Chiffrer… », seconde ligne du groupe Protection de `page_donnees`.
 CHIFFRER = (722, 341)
+RADIO = b"CLE-DE-LA-RADIO-0123456789abcdef"
 MOT, FAUX = "bon tour du bleu", "bon tour du robot"
 AZERTY = {" ": "spc", "a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon"}
 
@@ -88,7 +91,13 @@ class Banc(eff.Banc):
             octets = f.read(PERSIST)
         return len([h for h in re.findall(rb"root 0 /\S* ([0-9a-f]{106})", octets) if h.strip(b"0")])
 
-    def secrets(self) -> int:
+    def radios(self) -> int:
+        """Combien de cles de radio sont encore lisibles dans `/persist`."""
+        with self.nvme.open("rb") as f:
+            f.seek(self.persist())
+            return f.read(PERSIST).count(RADIO)
+
+    def secrets(self, quoi=eff.SECRET) -> int:
         """Combien de fois un document est lisible dans le grand volume, journal compris."""
         n, ou, fin = 0, self.zone() - (8 << 20), self.zone() + ZONE_OCTETS
         with self.nvme.open("rb") as f:
@@ -100,7 +109,7 @@ class Banc(eff.Banc):
                 ou = min(os.lseek(f.fileno(), debut, os.SEEK_HOLE), fin)
                 f.seek(debut)
                 while f.tell() < ou:
-                    n += f.read(min(1 << 24, ou - f.tell())).count(eff.SECRET)
+                    n += f.read(min(1 << 24, ou - f.tell())).count(quoi)
         return n
 
     def tape(self, texte: str):
@@ -154,6 +163,8 @@ class Banc(eff.Banc):
         avant = self.secrets()
         n = self.empreintes()
         self.exige(n == 2, f"deux anciennes empreintes trainent sur le disque ({n})")
+        cles_radio = self.radios()
+        self.exige(cles_radio >= 4, f"les cles des radios sont lisibles dans les deux etats de `/persist` ({cles_radio})")
         self.exige(avant > 200_000, f"ses documents sont lisibles dans l'image du disque ({avant})")
         self.capture("01-page")
         g = re.findall(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=\d+ h=\d+ .*titre=R\S+glages", self.texte())[-1]
@@ -179,6 +190,8 @@ class Banc(eff.Banc):
         self.tue()
         reste = self.empreintes()
         self.exige(reste == 0, f"aucune empreinte de ce mot de passe ne reste sur le disque ({reste})")
+        reste = self.radios()
+        self.exige(reste == 0, f"ni aucune cle de radio dans `/persist` ({reste})")
 
         for i in range(2):
             self.ouvre(MOT, "le mot de passe ouvre un volume a moitie chiffre")
@@ -201,10 +214,14 @@ class Banc(eff.Banc):
         self.exige(m is not None, f"la conversion finit ({m and m.group(0)})")
         self.exige(self.attend(r"ATELIER_VERIFIE .*abimes=0", 120) is not None, "aucun contenu abime")
         dernier = self.relu(2)
+        m = self.attend(r"TEMOIN_RADIOS chiffrees=(\d) claires=(\d)", 60)
+        self.exige(m is not None and m.groups() == ("2", "0"), f"les cles des radios vivent dans le volume chiffre ({m and m.group(0)})")
         self.capture("06-chiffre")
         self.tue()
         reste = self.secrets()
         self.exige(reste == 0, f"plus aucun document n'est lisible dans le volume, efface compris ({reste})")
+        reste = self.secrets(RADIO) + self.radios()
+        self.exige(reste == 0, f"ni aucune cle de radio, nulle part ({reste})")
         with self.nvme.open("rb") as f:
             f.seek(self.zone())
             superbloc = f.read(512)

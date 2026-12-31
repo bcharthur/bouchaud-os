@@ -20,7 +20,7 @@ fn seule_une_fin_que_personne_n_a_voulue_est_un_incident() {
 #[test]
 fn le_registre_compte_se_garde_et_se_borne() {
     let mut r = Registre::neuf();
-    assert!(r.raconte(0).starts_with("Aucune"));
+    assert!(r.raconte(0).starts_with("Rien"));
     assert_eq!(r.ajoute(arrive("Carnet", 1_000)), 1);
     assert_eq!(r.ajoute(arrive("Météo", 1_100)), 1);
     assert_eq!(r.ajoute(arrive("Carnet", 90_000)), 1, "plus d'un jour apres, on repart a un");

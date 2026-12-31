@@ -12,7 +12,7 @@ use super::hci::{execute, Transport};
 use super::lien::Liaison;
 use super::transport::Usb;
 use super::{pilote, sbc};
-use crate::drivers::{hda, radio_pilotage, xhci_active};
+use crate::drivers::{hda, xhci_active};
 use crate::kernel::{task, timer};
 
 const FICHIER: &str = "bluetooth";
@@ -46,9 +46,7 @@ pub fn cherche() -> Vec<Trouvee> {
 }
 
 fn cle_retenue(adresse: &[u8; 6]) -> Option<[u8; 16]> {
-    let fs = crate::fs::ramfs::fs();
-    let f = fs.resolve("/persist/.bouchaud/bluetooth", 0)?;
-    relit(&fs.nodes[f].content).filter(|(a, _)| a == adresse).map(|(_, c)| c)
+    relit(&crate::fs::secrets::relis(FICHIER)?).filter(|(a, _)| a == adresse).map(|(_, c)| c)
 }
 
 /// Connecte l'enceinte et lui envoie le son tant que `garde(actif)` le demande.
@@ -73,7 +71,7 @@ pub fn joue(adresse: [u8; 6], mut garde: impl FnMut(bool) -> bool) -> Result<Str
         }
         if let Etat::Echec(_) = e.etat { break; }
         if let Some(c) = e.cle_neuve.take() {
-            crate::serial_println!("BOUCHAUD_BT_ENCEINTE cle={}", radio_pilotage::range(FICHIER, &retient(&adresse, &c)));
+            crate::serial_println!("BOUCHAUD_BT_ENCEINTE cle={}", if crate::fs::secrets::garde(FICHIER, retient(&adresse, &c).as_bytes()).is_ok() { "memorisee" } else { "non-memorisee" });
         }
         if e.etat == Etat::Joue {
             if flux.is_none() {

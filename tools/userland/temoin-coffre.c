@@ -35,6 +35,28 @@ static int gros(int f, int ecrit)
     return ok;
 }
 
+/* La cle du Wi-Fi et celle d'une enceinte, telles que le systeme les garde. */
+static const char *RADIOS[] = { "wifi", "bluetooth" };
+static const char CLE[] = "CLE-DE-LA-RADIO-0123456789abcdef";
+
+static int radio(const char *dossier, const char *nom, int ecrit)
+{
+    char chemin[96], lu[64] = "";
+    snprintf(chemin, sizeof chemin, "%s/%s", dossier, nom);
+    int d = open(chemin, ecrit ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, 0600);
+    if (d < 0) return 0;
+    int n = sizeof CLE - 1, ok = ecrit ? write(d, CLE, n) == n && fsync(d) == 0 : read(d, lu, sizeof lu) == n && !memcmp(lu, CLE, n);
+    close(d);
+    return ok;
+}
+
+static int radios(const char *dossier, int ecrit)
+{
+    int n = 0;
+    for (int i = 0; i < 2; i++) n += radio(dossier, RADIOS[i], ecrit);
+    return n;
+}
+
 int main(void)
 {
     struct stat s;
@@ -49,7 +71,8 @@ int main(void)
         for (int i = 0; i < FICHIERS; i++) { ok &= gros(i, 1); dors(1100); }
         ok &= gros(99, 1);
         unlink("/home/atelier/gros-99");
-        sync();
+        /* Deux ecritures : les deux etats de /persist les portent. */
+        for (int i = 0; i < 2; i++) { ok &= radios("/persist/.bouchaud", 1) == 2; sync(); dors(300); }
         fprintf(stderr, "TEMOIN_COFFRE_ECRIT %d\n", ok);
     } else fprintf(stderr, "TEMOIN_COFFRE_TOUR %ld\n", tour);
     for (int n = 0;; n++) {
@@ -61,6 +84,7 @@ int main(void)
             int k = snprintf(l, sizeof l, "%ld SECRET-DE-LA-PERSONNE\n", ++tour);
             if (d < 0 || write(d, l, k) != k || fsync(d) || close(d) || rename("/home/atelier/tour.neuf", "/home/atelier/tour")) fprintf(stderr, "TEMOIN_ECRITURE_REFUSEE\n");
         }
+        fprintf(stderr, "TEMOIN_RADIOS chiffrees=%d claires=%d\n", radios("/home/atelier/.secrets", 0), radios("/persist/.bouchaud", 0));
         fprintf(stderr, "TEMOIN_COFFRE_RELU %d/%d tour=%ld passage=%d\n", bons, FICHIERS, tour, n);
         dors(300);
     }

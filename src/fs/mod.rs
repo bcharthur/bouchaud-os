@@ -41,6 +41,7 @@ pub mod noms;
 pub mod operations;
 pub mod liens;
 pub mod ramfs;
+pub mod secrets;
 pub mod renommage;
 pub mod vfs_chemins;
 pub mod vfs;
