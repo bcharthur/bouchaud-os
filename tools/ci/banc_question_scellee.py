@@ -28,8 +28,8 @@ MAGENTA = b"\xff\x00\xff"
 
 
 class Banc(banc_permissions.Banc):
-    # Ni clavier ni souris PS/2 : tout passe par l'USB.
-    materiel = ("-machine", "pc,i8042=off", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0", "-device", "usb-mouse,bus=xhci.0")
+    # La personne est sur le clavier et la souris PS/2 ; l'USB n'attend que l'intrus.
+    materiel = ("-device", "qemu-xhci,id=xhci")
 
     amorce = "lsusb\n"
 
@@ -135,10 +135,7 @@ class Banc(banc_permissions.Banc):
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def usb(self, avant: int):
-        """Une vraie souris USB est lue par le noyau ; un `usbd` compromis, qui clique sans
-        arret « Permettre » et tape Entree, n'accorde rien."""
-        certifies = re.findall(r"BOUCHAUD_ENTREE_CERTIFIEE slot=\d+ if=\d+ genre=(\d) oui=1", self.texte())
-        self.exige(sorted(certifies) == ["1", "2"], f"le clavier et la souris USB sont lus par le noyau ({certifies})")
+        """Un `usbd` compromis, qui clique sans arret « Permettre » et tape Entree, n'accorde rien."""
         self.interrupteur("fichiers", self.taille())
         self.exige(self.attend(r"permission=fichiers permise=0", 15, avant) is not None, "l'acces est retire, sans question")
         avant = self.taille()

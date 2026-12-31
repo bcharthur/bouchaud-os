@@ -6,10 +6,9 @@
 //! volumes. Il ne lit aucun descripteur et ne decode aucun rapport : `usbd` lui rend des
 //! adresses, des points a ecouter, des touches et des mouvements, tous bornes ici.
 //!
-//! Deux exceptions, pour que `usbd` ne puisse pas repondre a la place de la personne : le
-//! noyau verifie lui-meme quel point est celui d'un clavier ou d'une souris d'amorcage, et
-//! decode seul ses rapports, de forme fixe (`certifie`, `entree_certifiee`). Tout ce que
-//! `usbd` rapporte d'autre est compte comme douteux (`mouse::note_douteuse`).
+//! `usbd` ne peut pas repondre a la place de la personne : tout geste qu'il rapporte est
+//! compte comme douteux (`mouse::note_douteuse`), et une question du noyau demande alors
+//! le code qu'elle affiche, que `usbd` ne voit pas (`gui::question`).
 //!
 //! Deux fils : `usb-hid` fait passer les rapports (`tour`, mille fois par seconde), et
 //! `usb-service` lance le programme, execute ses demandes et le releve. Une demande qui
@@ -298,7 +297,7 @@ fn sur_l_appareil(c: &mut Controller, ic: usize, d: &mut Device, genre: u8, m: &
             let avant = c.hid_count;
             configure_hids(c, d, &points)?;
             for i in avant..c.hid_count {
-                if !c.hids[i].certifie { point(ic, &c.hids[i]); }
+                point(ic, &c.hids[i]);
                 if c.hids[i].active { arm_hid_endpoint(c, i); }
             }
             Ok(Vec::new())
@@ -339,7 +338,7 @@ fn tombe() {
     for ic in 0..nombre_controleurs() {
         let Some(mut jeton) = attends_controleur(Proprietaire::Enumeration, ic, PATIENCE_NS) else { continue };
         let c: &mut Controller = &mut jeton;
-        for h in c.hids[..c.hid_count].iter().filter(|h| h.kind == 2 && !h.certifie) { crate::drivers::mouse::relache_source(h.source_souris); }
+        for h in c.hids[..c.hid_count].iter().filter(|h| h.kind == 2) { crate::drivers::mouse::relache_source(h.source_souris); }
         let ports = CONFIES[ic].swap(0, Ordering::AcqRel);
         for port_index in (0..MAX_PORTS_PER_CONTROLLER).filter(|p| ports & 1 << p != 0) {
             for slot in 0..MAX_RUNTIME_DEVICES {
@@ -373,7 +372,7 @@ fn lance() -> bool {
     };
     for ic in 0..nombre_controleurs() {
         if let Some(c) = attends_controleur(Proprietaire::Enumeration, ic, PATIENCE_NS) {
-            for h in c.hids[..c.hid_count].iter().filter(|h| !h.certifie) { point(ic, h); }
+            for h in &c.hids[..c.hid_count] { point(ic, h); }
         }
     }
     DERNIER_MOT_NS.store(timer::monotonic_ns(), Ordering::Release);

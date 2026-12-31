@@ -195,35 +195,6 @@ pub const fn genre_interface(sous_classe: u8, protocole: u8) -> u8 {
     }
 }
 
-/// BOUCHAUD_ENTREE_CERTIFIEE_V1 : le noyau lit lui-meme la configuration de l'appareil, et
-/// ne croit pas `usbd` sur parole. Vrai si, dans la configuration ACTIVE, `adresse` est un
-/// point d'entree d'un clavier (`genre` 1) ou d'une souris (2) d'amorcage : ses rapports ont
-/// une forme fixe, que le noyau decode seul.
-pub fn point_d_amorcage(configuration: &[u8], active: u8, interface: u8, genre: u8, adresse: u8) -> bool {
-    let &[longueur, 2, a, b, _, valeur, ..] = configuration else { return false };
-    if longueur < 9 || active == 0 || valeur != active || !matches!(genre, 1 | 2) || adresse & 0x80 == 0 { return false; }
-    let fin = (u16::from_le_bytes([a, b]) as usize).min(configuration.len());
-    let (mut i, mut dedans, mut reglages, mut trouve) = (0usize, false, 0usize, false);
-    while let Some(&[longueur, sorte]) = configuration[..fin].get(i..i + 2) {
-        let Some(d) = configuration[..fin].get(i..i + longueur as usize).filter(|d| d.len() >= 2) else { return false };
-        match (sorte, d) {
-            (4, &[_, _, numero, reglage, _, classe, sous_classe, protocole, ..]) => {
-                reglages += (numero == interface) as usize;
-                dedans = (numero, reglage, classe) == (interface, 0, 3) && genre_interface(sous_classe, protocole) == genre;
-            }
-            (4, _) => return false,
-            (5, &[_, _, la, attributs, ..]) if la == adresse => {
-                // Le meme point deux fois : lequel ecoute-t-on ?
-                if trouve || !dedans || attributs & 3 != 3 { return false; }
-                trouve = true;
-            }
-            _ => {}
-        }
-        i += longueur as usize;
-    }
-    trouve && reglages == 1
-}
-
 pub fn modificateur_ps2(bit: u8) -> Option<(u8, bool)> {
     Some(match bit {
         0 => (0x1d, false), // Left Ctrl
