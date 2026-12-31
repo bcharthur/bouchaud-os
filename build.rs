@@ -205,7 +205,14 @@ fn service(nom: &str, output: &std::path::Path) {
     cargo.env("BOUCHAUD_BUREAU_IMAGES", output);
     let options: Vec<&str> = [("BO_RR_INDEX", "volume_rr"), ("BO_RR_RUST_INDEX", "volume_rr_rust")].into_iter().filter(|(v, _)| env::var_os(v).is_some()).map(|(_, c)| c).collect();
     cargo.env("BOUCHAUD_BUREAU_CFG", options.join(","));
-    let etat = cargo.current_dir("/").args(["build", "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
+    let mut variantes_du_noyau = String::new();
+    if nom == "bureau" {
+        let variantes: Vec<&str> = [("REFERENCE_DESKTOP", "reference-desktop"), ("INSTALLATEUR", "installateur"), ("BANC_GPU_PERTE_SCANOUT", "banc-gpu-perte-scanout")]
+            .into_iter().filter(|(v, _)| env::var_os(format!("CARGO_FEATURE_{v}")).is_some()).map(|(_, f)| f).collect();
+        variantes_du_noyau = variantes.join(",");
+        for sources in ["src", "assets"] { println!("cargo:rerun-if-changed={sources}"); }
+    }
+    let etat = cargo.current_dir("/").args(["build", "--features", &variantes_du_noyau, "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
         .arg(projet.join("Cargo.toml")).arg("--target-dir").arg(&cible)
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--remap-path-prefix={}=.", ici.display()))

@@ -7,6 +7,7 @@ Un demarrage par bras, une application ouverte, et une vraie panique du noyau
   simple    il repart, l'application garde sa fenetre, son processus et le clavier ;
   image     pareil quand il tenait l'image de la barre ;
   protege   une session a mot de passe revient verrouillee ;
+  mort      le programme du bureau est tue : il repart, l'application reste ;
   repete    la troisieme panique ferme les fenetres, la quatrieme arrete la machine ;
   verrou    un verrou tournant tenu : la machine s'arrete, comme avant.
 
@@ -41,7 +42,7 @@ from banc_permissions import RACINE  # noqa: E402
 RELEVE = r"BOUCHAUD_BUREAU_RELEVE decision=(\w+) fenetres=(\d+)"
 FAITE = r"BOUCHAUD_BUREAU_RELEVE_FAITE fenetres=(\d+)"
 ARRET = r"BOUCHAUD_SYSTEM_EXIT raison=panique"
-BRAS = {"simple": "12000 1", "image": "12000 1 image", "protege": "30000 1", "repete": "12000 4", "verrou": "12000 1 verrou"}
+BRAS = {"simple": "12000 1", "image": "12000 1 image", "protege": "30000 1", "repete": "12000 4", "verrou": "12000 1 verrou", "mort": "12000 1"}
 AILLEURS = {"usb": "usb-hid 12000 1", "reseau": "net-lien 12000 1", "wifi": "wifi 12000 1", "programme": "Chute.bo 12000 1", "service": "net-lien 12000 4", "commande": "aucun"}
 GENERIQUE = r"BOUCHAUD_RELEVE fil=(\S+) pid=(\d+) noyau=(\w+) decision=(\w+) domaines=(\S+)"
 
@@ -56,7 +57,7 @@ class Banc(banc_incident.Banc):
         subprocess.run([str(RACINE / "tools/release/build_smooth.sh"), str((scen / "bin/smooth").resolve())], cwd=RACINE, check=True, stdout=subprocess.DEVNULL)
         mdp = "session pose mdp\n" if self.o.bras == "protege" else ""
         allume = "lsusb\n" if self.o.bras == "usb" else ""
-        (scen / "autorun").write_text(f"{mdp}{allume}panic-test {AILLEURS.get(self.o.bras) or "bureau " + BRAS[self.o.bras]}\n{debut}")
+        (scen / "autorun").write_text(f"{mdp}{allume}panic-test {AILLEURS.get(self.o.bras) or ("bureau-programme " if self.o.bras == "mort" else "bureau ") + BRAS[self.o.bras]}\n{debut}")
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
 
@@ -82,8 +83,11 @@ class Banc(banc_incident.Banc):
             self.exige(self.attend(ARRET, 30) is not None, "verrou tenu : la machine s'arrete")
             self.exige(re.search(RELEVE, self.texte()) is None, "sans tenter de relever le bureau")
             return
-        m = self.attend(RELEVE, 100)
-        self.exige(m is not None and m.group(1) == "Garde" and int(m.group(2)) >= 1, "le bureau tombe et garde ses fenetres")
+        m = self.attend(r"BOUCHAUD_BUREAU_RING3 (tombe) .*applications=(\d+)" if bras == "mort" else RELEVE, 100)
+        if bras == "mort":
+            self.exige(m is not None and int(m.group(2)) >= 1 and re.search(RELEVE, self.texte()) is None, "le programme tombe, le noyau n'a pas panique")
+        else:
+            self.exige(m is not None and m.group(1) == "Garde" and int(m.group(2)) >= 1, "le bureau tombe et garde ses fenetres")
         if bras == "repete":
             self.exige(self.attend(ARRET, 40) is not None, "la quatrieme panique arrete la machine")
             suite = re.findall(RELEVE, self.texte())

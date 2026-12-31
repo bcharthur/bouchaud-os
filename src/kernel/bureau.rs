@@ -146,8 +146,11 @@ pub enum Fin { Quitte, Impossible }
 /// quand il ne tient pas.
 pub fn tient() -> Fin {
     if crate::fs::ramfs::fs().resolve(PROGRAMME, 0).is_none() { return Fin::Impossible; }
+    // Le programme et le noyau partagent le tampon arriere : il en faut un.
+    let direct = crate::drivers::gfx::veut_tampon_direct(false);
     crate::gui::framebuffer::enter();
     if crate::drivers::gfx::tampon_partage().is_none() {
+        crate::drivers::gfx::veut_tampon_direct(direct);
         crate::serial_println!("BOUCHAUD_BUREAU_RING3 refus=ecran");
         return Fin::Impossible;
     }
@@ -175,6 +178,27 @@ pub fn tient() -> Fin {
             }
         }
     }
+}
+
+/// Le fil « desktop » a panique : son programme part avant que rien d'autre ne lise le
+/// clavier, l'ecran de mot de passe d'abord.
+pub fn congedie() {
+    let pid = PID.swap(0, AcqRel);
+    if pid == 0 { return; }
+    task::tue_processus(pid, 137);
+    let fin = timer::monotonic_ms() + 2_000;
+    while task::code_de_sortie(pid).is_none() && timer::monotonic_ms() < fin { task::sleep_ticks(1); }
+    task::collect_child(pid);
+}
+
+/// Le fil « desktop » a panique : combien de fenetres restent. `None` : le bureau
+/// n'etait pas dans son programme.
+pub fn releve(garde: bool, cause: &str) -> Option<usize> {
+    if !actif() { return None; }
+    let n = clients::fenetres();
+    *CAUSE.lock() = String::from(cause);
+    if !garde { clients::ferme_tout(); }
+    Some(n)
 }
 
 /// Une vie du programme. `Err` : ce qui l'a fait tomber.
@@ -227,6 +251,7 @@ fn vie() -> Result<(), String> {
 /// Ce que le noyau faisait entre deux images.
 fn tour(t: u64) {
     super::releve::essai("bureau");
+    if super::releve::essai_pris("bureau-programme") { task::tue_processus(PID.load(Acquire), 137); }
     if !crate::drivers::xhci_active::fil_hid_actif() { crate::drivers::xhci_active::poll(); }
     for c in crate::drivers::xhci_active::prends_changements() { crate::gui::notifications::annonce_usb(&c); }
     super::blackbox::filet_de_securite(crate::gui::window_manager::SILENCE_ENREGISTREUR_NS);
@@ -453,6 +478,7 @@ mod clients {
     static TABLE: SpinLock<BTreeMap<u32, Arc<Tenu>>> = SpinLock::new(BTreeMap::new());
 
     pub fn nombre() -> usize { TABLE.lock().len() }
+    pub fn fenetres() -> usize { TABLE.lock().values().filter(|t| t.place.lock().is_some()).count() }
     pub fn de(pid: u32) -> Option<Arc<impl core::ops::Deref<Target = SleepMutex<Client>>>> { TABLE.lock().get(&pid).cloned() }
     pub fn avec<R: Default>(pid: u32, f: impl FnOnce(&mut Client) -> R) -> R {
         let Some(c) = de(pid) else { return R::default() };

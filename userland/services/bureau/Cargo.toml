@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-default = ["reference-desktop"]
+# Celles du noyau qui le construit (build.rs).
 reference-desktop = []
 installateur = []
 banc-gpu-perte-scanout = []

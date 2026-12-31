@@ -176,12 +176,18 @@ mod noyau {
         a != u64::MAX && timer::monotonic_ms() >= a && *ESSAI.lock() == lieu
     }
 
-    pub fn essai(lieu: &str) {
-        if !essai_du(lieu) { return; }
+    /// Comme `essai_du`, et compte ce coup.
+    pub fn essai_pris(lieu: &str) -> bool {
+        if !essai_du(lieu) { return false; }
         let a = ESSAI_A.load(Relaxed);
         let reste = ESSAI_FOIS.load(Relaxed).saturating_sub(1);
         ESSAI_FOIS.store(reste, Relaxed);
         ESSAI_A.store(if reste == 0 { u64::MAX } else { a + 4_000 }, Relaxed);
+        true
+    }
+
+    pub fn essai(lieu: &str) {
+        if !essai_pris(lieu) { return; }
         static TEMOIN: SpinLock<()> = SpinLock::new(());
         match ESSAI_TIENT.load(Relaxed) {
             1 => { let _tenu = TEMOIN.lock(); panic!("essai de releve ({lieu}), verrou tenu") }

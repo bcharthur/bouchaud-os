@@ -46,6 +46,7 @@ fn vit() -> ! {
 /// BOUCHAUD_BUREAU_RELEVE_V1 : le meme fil, apres une panique. Le mot de passe
 /// d'abord, s'il y en a un.
 pub fn fil_bureau_releve() -> ! {
+    crate::kernel::bureau::congedie();
     crate::gui::atelier::effets::reprend();
     crate::gui::verrou::apres_une_releve();
     vit()

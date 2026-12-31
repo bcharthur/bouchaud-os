@@ -496,6 +496,8 @@ mod materiel {
     static VERIFIE: AtomicBool = AtomicBool::new(false);
     static COMPARAISONS: AtomicU64 = AtomicU64::new(0);
     static POINTS_FAUX: AtomicU64 = AtomicU64::new(0);
+    /// Sous le fond du GPU, quand le bureau est un programme : la formule est chez lui.
+    static POINTS_NON_VERIFIES: AtomicU64 = AtomicU64::new(0);
 
     /// Sur demande du labo : relit la surface `mc`, a jour, et la compare point
     /// par point a ce que la trame devait montrer : le bureau compose, et les
@@ -540,10 +542,18 @@ mod materiel {
         // processeur, a cet instant, fait foi.
         let (fond, n) = super::super::bureau::zones();
         let calcule = crate::gui::atelier::fond::releve(&fond[..n]);
-        let bureau = |i: usize| match &calcule {
-            Some(c) if fond[..n].iter().any(|r| (i % 1920) as i32 >= r.x && ((i % 1920) as i32) < r.droite()
-                && (i / 1920) as i32 >= r.y && ((i / 1920) as i32) < r.bas()) => c[i],
-            _ => unsafe { image.add(i).read_volatile() },
+        let non_verifies = core::cell::Cell::new(0u64);
+        let bureau = |i: usize| {
+            let (x, y) = ((i % 1920) as i32, (i / 1920) as i32);
+            let peint_par_le_gpu = fond[..n].iter().any(|r| x >= r.x && x < r.droite() && y >= r.y && y < r.bas());
+            match &calcule {
+                Some(c) if peint_par_le_gpu => c[i],
+                None if peint_par_le_gpu => {
+                    non_verifies.set(non_verifies.get() + 1);
+                    unsafe { relu.as_ptr().add(i).read_volatile() }
+                }
+                _ => unsafe { image.add(i).read_volatile() },
+            }
         };
         let attendu = |i: usize| {
             let (x, y) = ((i % 1920) as i32, (i / 1920) as i32);
@@ -561,6 +571,7 @@ mod materiel {
         }).count();
         COMPARAISONS.fetch_add(1, Relaxed);
         POINTS_FAUX.fetch_add(faux as u64, Relaxed);
+        POINTS_NON_VERIFIES.fetch_add(non_verifies.get(), Relaxed);
     }
 
     fn arrete(g: Gpu) {
@@ -723,9 +734,9 @@ mod materiel {
     pub fn releve_json(t: &mut impl Write) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
-        let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{},\"directe\":{},\"points_directs\":{}",
+        let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{},\"points_non_verifies\":{},\"directe\":{},\"points_directs\":{}",
             e.verdict, e.affame[0], e.affame[1], e.smu, psp::pret(), e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
-            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed),
+            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed), POINTS_NON_VERIFIES.load(Relaxed),
             directe(), POINTS_DIRECTS.load(Relaxed));
         let Ok(g) = ouvre() else { return };
         for (nom, reg) in [("fb_bas", MMHUB + 0x82c), ("fb_haut", MMHUB + 0x82d), ("fb_decalage", MMHUB + 0x817),
