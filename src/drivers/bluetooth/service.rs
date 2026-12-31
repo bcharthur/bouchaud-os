@@ -5,99 +5,20 @@
 //! enceinte, un fichier que si c'est un firmware Bluetooth.
 
 use alloc::string::{String, ToString};
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::protocole::{de, message, vers, Lecteur, CHARGE_MAX, SECRET_MAX, TIC_MS, TRAMES_SBC};
+use super::protocole::{de, vers, SECRET_MAX, TIC_MS, TRAMES_SBC};
 use super::{choix, entree::Peripherique, pilote, transport};
 use crate::drivers::{ac97, hda, xhci_active};
-use crate::kernel::fd::{self, FdKind, FileDesc, PipeState};
-use crate::kernel::security::{natif::Manifeste, policy};
-use crate::kernel::sync::SpinLock;
-use crate::kernel::{exec, task, timer};
+pub use crate::kernel::service_confine::Service;
+use crate::kernel::service_confine::{texte, CHARGE_MAX};
+use crate::kernel::{task, timer};
 
 pub const PROGRAMME: &str = "/bin/bluetoothd";
 pub const SECRET: &str = "bluetooth";
 pub const TOMBE: &str = "Le Bluetooth s'est arr\u{ea}t\u{e9} ; il repart";
 /// Delai laisse a un ordre qu'on arrete pour finir proprement.
 const ARRET_MS: u64 = 3_000;
-const LUS_PAR_TOUR: usize = 16 * 1024;
-
-type Tube = Arc<SpinLock<PipeState>>;
-
-pub struct Service {
-    pid: u32,
-    vers: Tube,
-    de: Tube,
-    /// Nos bouts des deux tubes : les lacher, c'est lui dire de finir.
-    _bouts: [FileDesc; 2],
-    lecteur: Lecteur,
-}
-
-fn bout(t: &Tube, lit: bool) -> FileDesc {
-    let mut d = FileDesc::new(FdKind::Pipe(t.clone(), lit));
-    if !lit { d.flags = 1; } // O_WRONLY
-    d
-}
-
-impl Service {
-    /// Lance le programme : deux tubes, et rien d'autre.
-    pub fn lance() -> Result<Self, String> {
-        let (vers, de) = (fd::new_pipe(), fd::new_pipe());
-        let bouts = [bout(&vers, false), bout(&de, true)];
-        let mut prepare = |p: &task::Process| {
-            let anciens = {
-                let mut t = p.files.lock();
-                [t.set(0, bout(&vers, true)), t.set(1, bout(&de, false)), t.set(2, FileDesc::new(FdKind::Null))]
-            };
-            fd::ferme_hors_verrou(anciens.into_iter().flatten());
-            policy::confine_natif(p, Manifeste {
-                nom: "Bluetooth".to_string(), version: "1".to_string(), api: (1, 0), reseau: Vec::new(), documents: false,
-                cles: false, ecoute: None, recoit: Vec::new(), maj: None,
-            });
-            Vec::new()
-        };
-        let pid = exec::lance_detache(PROGRAMME, &[PROGRAMME.to_string()], &[], 0, &mut prepare)?;
-        crate::serial_println!("BOUCHAUD_BLUETOOTHD pid={} confine=1", pid);
-        Ok(Service { pid, vers, de, _bouts: bouts, lecteur: Lecteur::neuf() })
-    }
-
-    pub fn vivant(&self) -> bool { task::code_de_sortie(self.pid).is_none() }
-
-    /// `false` : pas la place maintenant.
-    fn dit(&self, genre: u8, morceaux: &[&[u8]]) -> bool {
-        let m = message(genre, morceaux);
-        {
-            let mut t = self.vers.lock();
-            if t.place() < m.len() { return false; }
-            t.buffer.extend_from_slice(&m);
-        }
-        fd::notifie_cle(fd::cle_de(&self.vers));
-        true
-    }
-
-    /// Ce qu'il a dit. Un flot sans fin ne retient pas le noyau : le reste
-    /// attend le tour suivant.
-    fn ecoute(&mut self) {
-        let octets: Vec<u8> = {
-            let mut t = self.de.lock();
-            let n = t.buffer.len().min(LUS_PAR_TOUR);
-            t.buffer.drain(..n).collect()
-        };
-        if octets.is_empty() { return; }
-        fd::notifie_cle(fd::cle_de(&self.de));
-        self.lecteur.recoit(&octets);
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) { if self.vivant() { task::tue_processus(self.pid, 137); } }
-}
-
-/// Le texte d'un programme, sans rien qui puisse passer pour une autre source.
-fn texte(octets: &[u8]) -> String {
-    String::from_utf8_lossy(octets).chars().map(|c| if c.is_control() && c != '\n' { '?' } else { c }).collect()
-}
 
 /// Ce qu'un ordre fait durer.
 #[derive(Default)]
@@ -151,7 +72,7 @@ pub fn ordre(s: &mut Service, genre: u8, charge: &[u8], max_ms: u64, garde: &mut
 
         s.ecoute();
         loop {
-            let (genre, m) = match s.lecteur.prend() {
+            let (genre, m) = match s.prend() {
                 Ok(Some(m)) => m,
                 Ok(None) => break,
                 Err(()) => return Err(tombe()),

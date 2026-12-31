@@ -278,8 +278,10 @@ fn execute(n: u8) -> (bool, String) {
             let Some((ssid, mut secret)) = A_REJOINDRE.lock().take() else {
                 return (false, String::from("aucun reseau choisi"));
             };
-            let pmk = (!secret.is_empty()).then(|| crate::net::wifi::wpa::pmk(&secret, &ssid));
+            if !wifi::pret() { wifi::demarre(); }
+            let pmk = if secret.is_empty() { Ok(None) } else { wifi::derive(&ssid, &secret).map(Some) };
             secret.fill(0);
+            let pmk = match pmk { Ok(p) => p, Err(e) => return (false, e) };
             // Retenu avant l'essai pour la reprise ; rendu s'il echoue.
             let avant = IDENTIFIANTS.lock().replace((ssid.clone(), pmk));
             let (reussie, texte) = rejoint(&ssid, pmk);

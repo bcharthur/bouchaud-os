@@ -1,9 +1,11 @@
 //! Banc hote des couches Wi-Fi pures, contre les vecteurs de la norme.
 //!     rustc --edition 2021 --test -o /tmp/wifi tools/wifi/test_wifi.rs && /tmp/wifi
-#[path = "../../src/net/wifi/wpa.rs"]
+#[path = "../../userland/services/wifid/src/wpa.rs"]
 mod wpa;
-#[path = "../../src/net/wifi/trame.rs"]
+#[path = "../../userland/services/wifid/src/trame.rs"]
 mod trame;
+#[path = "../../userland/services/wifid/src/protocole.rs"]
+mod protocole;
 #[path = "../../src/net/wifi/memoire.rs"]
 mod memoire;
 #[path = "../../src/net/wifi/essai.rs"]

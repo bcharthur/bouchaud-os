@@ -1,9 +1,7 @@
-//! Banc hote de `src/net/wifi/ccmp.rs` : le module du noyau, inclus tel quel.
-#[path = "../../../../src/net/wifi/ccmp.rs"]
-pub mod ccmp;
-#[path = "../../../../src/net/wifi/wpa.rs"]
+//! Bancs hote du chiffrement et des liaisons de `wifid` et `bluetoothd`, inclus tels quels.
+#[path = "../../../../userland/services/wifid/src/wpa.rs"]
 pub mod wpa;
-#[path = "../../../../src/net/wifi/eapol.rs"]
+#[path = "../../../../userland/services/wifid/src/eapol.rs"]
 pub mod eapol;
 #[path = "../../../../userland/services/bluetoothd/src/smp.rs"]
 pub mod smp;
@@ -21,13 +19,13 @@ pub mod regs;
 pub mod fw;
 #[path = "../../../../src/drivers/network/iwx/cmd.rs"]
 pub mod cmd;
-#[path = "../../../../src/drivers/network/iwx/proto.rs"]
+#[path = "../../../../userland/services/wifid/src/proto.rs"]
 pub mod proto;
 #[path = "../../../../src/drivers/network/iwx/carte.rs"]
 pub mod carte;
-#[path = "../../../../src/drivers/network/iwx/scan.rs"]
+#[path = "../../../../userland/services/wifid/src/scan.rs"]
 pub mod scan;
-#[path = "../../../../src/drivers/network/iwx/assoc.rs"]
+#[path = "../../../../userland/services/wifid/src/assoc.rs"]
 pub mod assoc;
-#[path = "../../../../src/drivers/network/iwx/connexion.rs"]
+#[path = "../../../../userland/services/wifid/src/connexion.rs"]
 pub mod connexion;

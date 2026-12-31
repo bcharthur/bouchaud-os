@@ -7,20 +7,24 @@
 //! gardee dans `ETAT`, lisible par la commande `wifi` : c'est le diagnostic que
 //! le Physical Lab lit pour dire jusqu'ou le pilote est alle sur la machine.
 //!
-//! NIVEAU DE PREUVE : compile ; couches pures testees sur l'hote contre un NIC
-//! simule et contre le vrai firmware. AUCUNE execution sur materiel reel.
+//! Le noyau reveille la carte, lui donne sa memoire et son firmware ; `wifid` lui parle
+//! ensuite (`service`).
 
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::{carte, ctxt};
+use super::anneaux::{Anneaux, Memoire, Zone, NB_RB, TAILLE_RB};
 use super::fw::Firmware;
-use super::hw::{Bus, ErreurHw, Nic};
-use super::moteur::{Evenement, Memoire, Moteur, Zone};
-use super::proto::Phase;
+use super::hw::{Bus, Nic};
+use super::protocole::{vers, Demarrage, Reseau, TIC_MS, TRAME_MAX};
 use super::regs::*;
+use super::service::{raison, Poste, PROGRAMME, TOMBE};
+use super::{carte, ctxt};
+use crate::kernel::service_confine::Service;
+use crate::kernel::{task, timer};
 use crate::arch::x86_64::pci::{self, Bar};
 use crate::kernel::memory;
 use crate::kernel::sync::SleepMutex;
@@ -163,10 +167,10 @@ impl Memoire for ZonesDma {
         if decalage + donnees.len() <= d.taille {
             unsafe { core::ptr::copy_nonoverlapping(donnees.as_ptr(), d.virt.add(decalage), donnees.len()) };
         }
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        core::sync::atomic::fence(Ordering::SeqCst);
     }
     fn depuis_carte(&mut self, z: Zone, decalage: usize, sortie: &mut [u8]) {
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        core::sync::atomic::fence(Ordering::SeqCst);
         let d = self.zone(z);
         if decalage + sortie.len() <= d.taille {
             for (i, o) in sortie.iter_mut().enumerate() {
@@ -176,34 +180,37 @@ impl Memoire for ZonesDma {
     }
 }
 
-/// Moteur actif apres `demarre()` : il reste la pour les commandes, le scan, etc.
-/// Facade pour la pile reseau (BOUCHAUD_IWX_NETIF_V1) : etat lu sans verrou, trames par `envoie_eth` / `rx_eth`.
-pub static WIFI_CONNECTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-static WIFI_MAC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// La carte et `wifid`, apres `demarre()`.
+static POSTE: SleepMutex<Option<Poste>> = SleepMutex::new(None);
+/// Facade pour la pile reseau (BOUCHAUD_IWX_NETIF_V1) : etat lu sans verrou, trames par `wifi_envoie` / `wifi_recoit`.
+static WIFI_CONNECTE: AtomicBool = AtomicBool::new(false);
+static WIFI_MAC: AtomicU64 = AtomicU64::new(0);
 
 /// La carte tourne : elle peut chercher et rejoindre.
 pub fn pret() -> bool { ETAT.try_lock().is_some_and(|e| e.etape == Etape::Pret) }
 
-pub fn wifi_connecte() -> bool { WIFI_CONNECTE.load(core::sync::atomic::Ordering::Acquire) }
+pub fn wifi_connecte() -> bool { WIFI_CONNECTE.load(Ordering::Acquire) }
 
 pub fn wifi_mac() -> [u8; 6] {
-    let v = WIFI_MAC.load(core::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    let v = WIFI_MAC.load(Ordering::Relaxed).to_le_bytes();
     [v[0], v[1], v[2], v[3], v[4], v[5]]
 }
 
 /// Emet une trame Ethernet par le Wi-Fi. Rend `false` si la connexion est tombee ou la file pleine.
 pub fn wifi_envoie(trame: &[u8]) -> bool {
-    let Some(mut g) = MOTEUR.try_lock() else { return false };
-    let Some(m) = g.as_mut() else { return false };
-    m.envoie_eth(trame).is_ok()
+    let Some(mut g) = POSTE.try_lock() else { return false };
+    let Some(p) = g.as_mut().filter(|p| p.reliee) else { return false };
+    let parti = trame.len() <= TRAME_MAX && p.service.dit(vers::ETH, &[trame]);
+    fait_un_tour(p);
+    parti
 }
 
-/// Recoit une trame Ethernet : un tour de scrutation du NIC (anneau RX, acquittements TX), puis la file.
+/// Recoit une trame Ethernet : un tour de scrutation, puis la file.
 pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
-    let mut g = MOTEUR.try_lock()?;
-    let m = g.as_mut()?;
-    suit_la_liaison(m);
-    let e = m.rx_eth.pop_front()?;
+    let mut g = POSTE.try_lock()?;
+    let p = g.as_mut()?;
+    fait_un_tour(p);
+    let e = p.trames.pop_front()?;
     if e.len() > sortie.len() {
         return None;
     }
@@ -215,54 +222,82 @@ pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
 /// trafic, personne ne lit la radio : sans cela une coupure ne serait ni vue ni
 /// reparee, et un renouvellement de cle resterait sans reponse.
 pub fn entretien() {
-    let Some(mut g) = MOTEUR.try_lock() else { return };
-    let Some(m) = g.as_mut() else { return };
-    suit_la_liaison(m);
-    if !crate::drivers::e1000::wifi_porte_le_trafic() {
-        m.rx_eth.clear();
+    // Le premier tour porte a `wifid` ce qui attendait, les suivants sa reponse.
+    for _ in 0..3 {
+        {
+            let Some(mut g) = POSTE.try_lock() else { return };
+            let Some(p) = g.as_mut() else { return };
+            fait_un_tour(p);
+            if !crate::drivers::e1000::wifi_porte_le_trafic() { p.trames.clear(); }
+            if p.perdu { break; }
+        }
+        task::sleep_ticks(timer::ms_to_ticks(2).max(1));
     }
+    // Pendant un demarrage ou un ordre, c'est lui qui le dit.
+    let Some(_seul) = ORDRE.try_lock() else { return };
+    if !POSTE.try_lock().is_some_and(|g| g.as_ref().is_some_and(|p| p.perdu)) { return; }
+    abandonne();
+    crate::drivers::radio_pilotage::wifi_releve(true);
+}
+
+/// `wifid` est tombe : la carte, qu'il conduisait, repart de zero.
+fn abandonne() {
+    crate::serial_println!("BOUCHAUD_WIFID tombe");
+    arrete_la_carte();
+    echec(Etape::Aucune, String::from(TOMBE));
+    ETAT.lock().etape = Etape::Aucune;
 }
 
 /// Coupe la liaison comme le ferait une desauthentification (qualification de
 /// la reconnexion).
-pub fn simule_perte() -> bool {
-    MOTEUR.lock().as_mut().is_some_and(|m| m.simule_perte())
-}
+pub fn simule_perte() -> bool { ordre(vers::PERDS, &[], 2_000).is_ok() }
 
-fn suit_la_liaison(m: &mut Moteur<Mmio>) {
-    m.pompe();
-    if m.connecte && m.erreur.is_some() {
-        m.connecte = false;
+fn fait_un_tour(p: &mut Poste) {
+    p.tour();
+    if let Some(a) = p.adresse {
+        WIFI_MAC.store(u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], 0, 0]), Ordering::Relaxed);
     }
     // Perte de liaison : le lien tombe cote pile reseau. La reprise est faite
     // par `radio_pilotage::surveille_la_liaison`, qui relance la radio : le
     // firmware ne repond pas au retrait de la station (physique 2026-12-10).
-    if !m.connecte && WIFI_CONNECTE.swap(false, core::sync::atomic::Ordering::AcqRel) {
+    if WIFI_CONNECTE.swap(p.reliee, Ordering::AcqRel) && !p.reliee {
         crate::serial_println!("BOUCHAUD_IWX liaison perdue (desauthentification ou erreur)");
-    }
-    if m.connecte && !WIFI_CONNECTE.load(core::sync::atomic::Ordering::Relaxed) {
-        WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);
     }
 }
 
-pub static MOTEUR: SleepMutex<Option<Moteur<Mmio>>> = SleepMutex::new(None);
+/// Un ordre a la fois ; l'allumage en est un.
+static ORDRE: SleepMutex<()> = SleepMutex::new(());
 
-/// Fait tourner le moteur (scrutation) jusqu'a la fin de la sequence ou le delai.
-pub fn pompe_jusqu_a(fin: impl Fn(&Moteur<Mmio>) -> bool, timo_us: u32) -> bool {
-    let limite = crate::kernel::timer::monotonic_ns() + timo_us as u64 * 1000;
+/// Donne un ordre a `wifid` et sert la carte jusqu'a sa reponse. Entre deux tours on
+/// dort, sans le verrou : un balayage dure huit secondes (physique 2026-12-30, un
+/// bureau fige 7,7 s).
+fn ordre(genre: u8, morceaux: &[&[u8]], max_ms: u64) -> Result<Vec<u8>, String> {
+    let _seul = ORDRE.lock();
+    {
+        let mut g = POSTE.lock();
+        let p = g.as_mut().ok_or_else(|| String::from("pilote non demarre : `wifi demarre` d'abord"))?;
+        p.resultat = None;
+        p.reseaux.clear();
+        if !p.service.dit(genre, morceaux) { return Err(String::from(TOMBE)); }
+    }
+    attend_la_reponse(max_ms)
+}
+
+fn attend_la_reponse(max_ms: u64) -> Result<Vec<u8>, String> {
+    let debut = timer::monotonic_ms();
+    let mut tic = debut;
     loop {
         {
-            let mut g = MOTEUR.lock();
-            let Some(m) = g.as_mut() else { return false };
-            if let Evenement::Erreur(_) = m.pompe() { return false; }
-            if m.erreur.is_some() { return false; }
-            if fin(m) { return true; }
-            if crate::kernel::timer::monotonic_ns() >= limite { return false; }
+            let mut g = POSTE.lock();
+            let p = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
+            fait_un_tour(p);
+            if let Some((reussi, m)) = p.resultat.take() { return if reussi { Ok(m) } else { Err(raison(&m)) }; }
+            if p.perdu { return Err(String::from(TOMBE)); }
+            let maintenant = timer::monotonic_ms();
+            if maintenant - tic >= TIC_MS && p.service.dit(vers::TIC, &[]) { tic = maintenant; }
+            if maintenant - debut > max_ms { p.perdu = true; }
         }
-        // Dormir, et sans le verrou : un balayage dure huit secondes. Tourner
-        // ici figeait le bureau quand il partageait ce coeur (physique
-        // 2026-12-30, attente de 7,7 s).
-        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(1));
+        task::sleep_ticks(timer::ms_to_ticks(1).max(1));
     }
 }
 
@@ -271,24 +306,20 @@ fn alloue(taille: usize) -> Option<Dma> {
     Some(Dma { phys, virt, taille })
 }
 
-/// Un seul demarrage a la fois : le fil du boot et la commande `wifi demarre`
-/// ne doivent pas programmer la carte en meme temps.
-static DEMARRAGE_EN_COURS: SleepMutex<()> = SleepMutex::new(());
-
 /// BOUCHAUD_NOYAU_RELEVE_V1 : les verrous du pilote que tient le fil appelant.
-pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + MOTEUR.est_a_moi() as u32 + DEMARRAGE_EN_COURS.est_a_moi() as u32 }
+pub fn verrous_a_moi() -> u32 { ETAT.est_a_moi() as u32 + POSTE.est_a_moi() as u32 + ORDRE.est_a_moi() as u32 }
 /// # Safety
 /// Voir `SleepMutex::rend_abandonne`.
 pub unsafe fn rend_verrous() {
-    WIFI_CONNECTE.store(false, core::sync::atomic::Ordering::Release);
+    WIFI_CONNECTE.store(false, Ordering::Release);
     ETAT.rend_abandonne();
-    MOTEUR.rend_abandonne();
-    DEMARRAGE_EN_COURS.rend_abandonne();
+    POSTE.rend_abandonne();
+    ORDRE.rend_abandonne();
 }
 /// `panic-test wifi` : ce fil tombe en tenant la carte.
 pub fn essai_de_releve() {
     if !crate::kernel::releve::essai_du("wifi") { return; }
-    let (_moteur, _etat) = (MOTEUR.lock(), ETAT.lock());
+    let (_poste, _etat) = (POSTE.lock(), ETAT.lock());
     crate::kernel::releve::essai("wifi");
 }
 /// Fil de demarrage automatique : 0 non cree, 1 cree, 2 execute.
@@ -296,23 +327,27 @@ pub static DEMARRAGE_AUTO: core::sync::atomic::AtomicU8 = core::sync::atomic::At
 
 /// Demarre la carte jusqu'a `Pret`. Rend l'etape atteinte.
 pub fn demarre() -> Etape {
-    use core::sync::atomic::Ordering;
-    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else {
-        crate::serial_println!("BOUCHAUD_IWX demarrage deja en cours");
+    let Some(_seul) = ORDRE.try_lock() else {
+        crate::serial_println!("BOUCHAUD_IWX deja occupe");
         return ETAT.lock().etape;
     };
-    // L'ancien moteur ne doit plus toucher la carte pendant qu'on la reinitialise.
+    // L'ancien `wifid` ne doit plus toucher la carte pendant qu'on la reinitialise.
     WIFI_CONNECTE.store(false, Ordering::Release);
-    *MOTEUR.lock() = None;
+    *POSTE.lock() = None;
     demarre_exclusif()
 }
 
-/// Eteint la radio : la carte n'ecrit plus en memoire, puis repart de zero.
+/// Eteint la radio.
 pub fn eteint() {
-    use core::sync::atomic::Ordering;
-    let Some(_seul) = DEMARRAGE_EN_COURS.try_lock() else { return };
+    let _seul = ORDRE.lock();
+    arrete_la_carte();
+    etape(Etape::Aucune, "radio eteinte");
+}
+
+/// La carte n'ecrit plus en memoire, puis repart de zero.
+fn arrete_la_carte() {
     WIFI_CONNECTE.store(false, Ordering::Release);
-    let mut moteur = MOTEUR.lock();
+    let mut poste = POSTE.lock();
     if let Some(dev) = present() {
         let commande = pci::config_lit32(&dev, 0x04);
         pci::config_ecrit32(&dev, 0x04, commande & 0xffff & !(1 << 2));
@@ -325,9 +360,7 @@ pub fn eteint() {
             Nic::new(Mmio { base }).reset_logiciel();
         }
     }
-    *moteur = None;
-    drop(moteur);
-    etape(Etape::Aucune, "radio eteinte");
+    *poste = None;
 }
 
 fn demarre_exclusif() -> Etape {
@@ -381,6 +414,14 @@ fn demarre_exclusif() -> Etape {
             return Etape::BarMappe;
         }
     };
+    // `wifid` avant de reveiller la carte : sans lui, personne ne lui parlerait.
+    let service = match Service::lance(PROGRAMME, "Wi-Fi") {
+        Ok(s) => s,
+        Err(e) => {
+            echec(Etape::BarMappe, e);
+            return Etape::BarMappe;
+        }
+    };
     nic.phy_cfg = fw.phy_sku;
     {
         let mut e = ETAT.lock();
@@ -427,7 +468,7 @@ fn demarre_exclusif() -> Etape {
     };
     let dma_tx = super::tx::DmaTx { tfd_phys: tx_tfd.phys, cmds_phys: tx_cmds.phys, donnees_phys: tx_donnees.phys, bc_phys: tx_bc.phys };
     let (Some(rx_libres), Some(rx_utilises), Some(rx_etat), Some(tampons), Some(tfd), Some(empl), Some(grand), Some(ci)) = (
-        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(super::moteur::NB_RB * super::moteur::TAILLE_RB),
+        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(NB_RB * TAILLE_RB),
         alloue(256 * 256), alloue(512 * 256), alloue(4096), alloue(ctxt::TAILLE)) else {
         echec(Etape::MaterielPret, String::from("DMA anneaux"));
         return Etape::MaterielPret;
@@ -451,167 +492,73 @@ fn demarre_exclusif() -> Etape {
     nic.bus.ecrit32(CSR_INT_MASK, 0);
     nic.bus.ecrit32(CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_SW_BIT_RFKILL);
     nic.bus.ecrit32(CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
-    let phy_cfg = fw.phy_sku;
-    let mut moteur = Moteur::new(nic, dma_cmd, phys_tampons, false, fw.calib[0], phy_cfg, true);
     let ver = |g: u8, c: u8, defaut: u8| fw.versions_commandes.iter().find(|v| v.groupe == g && v.commande == c).map_or(defaut, |v| v.version_commande);
-    moteur.tables_erreurs = (fw.umac_erreurs, fw.lmac_erreurs);
-    moteur.dqa = fw.capa_active(12); // IWX_UCODE_TLV_CAPA_DQA_SUPPORT
-    moteur.version_scan_cfg = ver(1, 0x0c, 5);
-    moteur.version_scan_req = ver(1, 0x0d, 15);
-    moteur.version_tx = fw.versions_commandes.iter().find(|v| v.groupe == 1 && v.commande == 0x1c).map_or(7, |v| v.version_notif.max(v.version_commande));
-    moteur.reserve_tx(dma_tx);
-    moteur.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand, tx_tfd, tx_cmds, tx_donnees, tx_bc }));
+    let demarrage = Demarrage {
+        dqa: fw.capa_active(12), // IWX_UCODE_TLV_CAPA_DQA_SUPPORT
+        scan_cfg: ver(1, 0x0c, 5),
+        scan_req: ver(1, 0x0d, 15),
+        tx: fw.versions_commandes.iter().find(|v| v.groupe == 1 && v.commande == 0x1c).map_or(7, |v| v.version_notif.max(v.version_commande)),
+        soc: carte::soc(puce.integree),
+    };
+    let mut anneaux = Anneaux::new(nic, dma_cmd, phys_tampons);
+    anneaux.tables_erreurs = (fw.umac_erreurs, fw.lmac_erreurs);
+    anneaux.reserve_tx(dma_tx);
+    anneaux.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand, tx_tfd, tx_cmds, tx_donnees, tx_bc }));
     core::mem::forget(rx_utilises);
-    let lancement = moteur.lance(ci.phys);
-    *MOTEUR.lock() = Some(moteur);
+    // Les blocs DMA (firmware, anneaux) restent alloues : le firmware tourne.
+    core::mem::forget(blocs);
+    let lancement = {
+        let mut g = POSTE.lock();
+        let p = g.insert(Poste::new(service, anneaux));
+        p.service.dit(vers::DEMARRE, &[&demarrage.octets()]);
+        p.carte.lance(ci.phys)
+    };
     if let Err(e) = lancement {
         echec(Etape::DmaAlloue, alloc::format!("lancement : {:?}", e));
         return Etape::DmaAlloue;
     }
     etape(Etape::FirmwareLance, "context info remis a la carte");
-    // Les blocs DMA (firmware, anneaux) restent alloues : le firmware tourne.
-    core::mem::forget(blocs);
     // ALIVE, puis INIT_EXTENDED_CFG / INIT_COMPLETE / configuration, par scrutation.
-    if !pompe_jusqu_a(|m| m.seq.phase >= Phase::ConfigEnvoyee || m.seq.phase == Phase::InitEnvoyee, 2_000_000) {
-        let (raison, rapport) = {
-            let mut g = MOTEUR.lock();
-            match g.as_mut() {
-                Some(m) => (m.erreur.clone().unwrap_or_else(|| String::from("ALIVE non recu (delai)")), m.rapport_erreur_fw()),
-                None => (String::from("ALIVE non recu (delai)"), String::new()),
-            }
-        };
-        crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport);
-        echec(Etape::FirmwareLance, raison);
-        return Etape::FirmwareLance;
-    }
-    etape(Etape::Alive, "le firmware a repondu (ALIVE)");
-    if pompe_jusqu_a(|m| m.seq.phase == Phase::Pret && m.config_complete, 4_000_000) {
-        if let Some(m) = MOTEUR.lock().as_mut() { m.demande_nvm(); }
-        if pompe_jusqu_a(|m| m.mac.is_some(), 1_000_000) {
-            let g = MOTEUR.lock();
-            let m = g.as_ref().unwrap();
-            let a = m.mac.unwrap();
+    let issue = attend_la_reponse(10_000);
+    let (alive, rapport) = match POSTE.lock().as_mut() {
+        Some(p) => (p.alive, if issue.is_err() { p.carte.rapport_erreur_fw() + &p.carte.diagnostic() } else { String::new() }),
+        None => (false, String::new()),
+    };
+    if alive { etape(Etape::Alive, "le firmware a repondu (ALIVE)"); }
+    match issue {
+        Ok(_) => {
+            let a = wifi_mac();
             etape(Etape::Pret, &alloc::format!("mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", a[0], a[1], a[2], a[3], a[4], a[5]));
-            return Etape::Pret;
+            Etape::Pret
         }
-        let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("NVM_GET_INFO sans reponse (delai)"));
-        crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport_fw());
-        echec(Etape::Alive, raison);
-        return Etape::Alive;
-    }
-    let raison = MOTEUR.lock().as_ref().map(|m| m.erreur.clone().unwrap_or_else(|| alloc::format!("configuration non acceptee (delai), attente : {}", m.attente()))).unwrap_or_default();
-    crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport_fw());
-    echec(Etape::Alive, raison);
-    Etape::Alive
-}
-
-/// Tables d'erreurs du firmware, en une chaine (vide si le pilote n'est pas demarre).
-fn rapport_fw() -> String {
-    MOTEUR.lock().as_mut().map(|m| m.rapport_erreur_fw()).unwrap_or_default()
-}
-
-/// Balayage des reseaux (passif, ou sonde dirigee si `ssid` n'est pas vide). Les trames de gestion
-/// recues sont decodees par `net::wifi::trame` ; un meme point d'acces n'apparait qu'une fois.
-pub fn scanne(ssid: &[u8]) -> Result<Vec<crate::net::wifi::trame::Reseau>, String> {
-    {
-        let mut g = MOTEUR.lock();
-        let m = g.as_mut().ok_or_else(|| String::from("pilote non demarre : `wifi demarre` d'abord"))?;
-        m.lance_scan(ssid).map_err(String::from)?;
-    }
-    let fini = pompe_jusqu_a(|m| !m.scan_en_cours, 25_000_000);
-    let mut g = MOTEUR.lock();
-    let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
-    if !fini {
-        return Err(alloc::format!("balayage sans fin de notification apres 25 s ({} trames deja recues)", m.balises.len()));
-    }
-    let mut liste = Vec::new();
-    for (trame, rssi, canal) in m.balises.iter() {
-        if let Some(r) = crate::net::wifi::trame::decode_balise(trame, *rssi) {
-            crate::net::wifi::trame::fusionne(&mut liste, r.avec_canal_radio(*canal));
+        Err(raison) => {
+            crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport);
+            let atteinte = if alive { Etape::Alive } else { Etape::FirmwareLance };
+            echec(atteinte, raison);
+            // Le garder ferait passer un demarrage manque pour une panne en marche.
+            arrete_la_carte();
+            atteinte
         }
     }
-    if let Some(f) = m.scan_fini {
-        if f.statut != 0 {
-            crate::serial_println!("BOUCHAUD_IWX scan statut={} reseaux={}", f.statut, liste.len());
-        }
-    }
-    Ok(liste)
 }
 
-/// Connexion a un reseau (WPA2-PSK si `mot_de_passe`, ouvert sinon) apres un `wifi scan` : le point d'acces est
-/// retrouve dans la liste des balises recues (meilleur signal pour ce SSID).
-pub fn connecte(ssid: &[u8], mot_de_passe: Option<&[u8]>) -> Result<String, String> {
-    connecte_pmk(ssid, mot_de_passe.map(|p| crate::net::wifi::wpa::pmk(p, ssid)))
+/// Balayage des reseaux (passif, ou sonde dirigee si `ssid` n'est pas vide).
+pub fn scanne(ssid: &[u8]) -> Result<Vec<Reseau>, String> {
+    ordre(vers::BALAIE, &[ssid], 30_000)?;
+    Ok(POSTE.lock().as_mut().map(|p| core::mem::take(&mut p.reseaux)).unwrap_or_default())
 }
 
-/// Comme `connecte`, avec la cle deja derivee (provisionnement a distance :
-/// le mot de passe ne quitte pas la machine qui le connait).
+/// La cle WPA2 d'un mot de passe, calculee par `wifid`.
+pub fn derive(ssid: &[u8], mot_de_passe: &[u8]) -> Result<[u8; 32], String> {
+    ordre(vers::DERIVE, &[&[ssid.len().min(32) as u8], &ssid[..ssid.len().min(32)], mot_de_passe], 10_000)?
+        .try_into().map_err(|_| String::from(TOMBE))
+}
+
+/// Rejoint un reseau : WPA2 si `pmk`, ouvert sinon.
 pub fn connecte_pmk(ssid: &[u8], pmk: Option<[u8; 32]>) -> Result<String, String> {
-    use crate::net::wifi::trame::Securite;
-    let reseaux = scanne(ssid)?;
-    let Some(r) = reseaux.iter().filter(|r| r.ssid == ssid).max_by_key(|r| r.rssi) else {
-        return Err(String::from("reseau introuvable au balayage"));
-    };
-    match (&r.securite, pmk) {
-        (Securite::Ouvert, None) => {}
-        // Un point d'acces ouvert qui prend le nom d'un reseau protege.
-        (Securite::Ouvert, Some(_)) => return Err(String::from("ce r\u{e9}seau devait \u{ea}tre prot\u{e9}g\u{e9} et ne l'est pas")),
-        (Securite::Wpa2, Some(_)) => {}
-        (s, _) => return Err(alloc::format!("securite {:?} non geree ou mot de passe manquant", s)),
-    }
-    let (bssid, canal, bande_24, rssi) = (r.bssid, r.canal, r.canal <= 14, r.rssi);
-    let rsn_ap = {
-        let g = MOTEUR.lock();
-        let m = g.as_ref().ok_or_else(|| String::from("pilote perdu"))?;
-        m.balises.iter().find_map(|(t, _, _)| ie_rsn_de_balise(t, &bssid)).unwrap_or_default()
-    };
-    let mut snonce = [0u8; 32];
-    snonce.copy_from_slice(&crate::net::security::tls::rng::random32());
-    {
-        let mut g = MOTEUR.lock();
-        let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
-        let mac = m.mac.ok_or_else(|| String::from("adresse MAC inconnue"))?;
-        let p = super::connexion::Params { mac, bssid, ssid: ssid.to_vec(), canal, bande_24, rx_valides: m.antennes_tx, intervalle_balise: 100, pmk, rsn_ap, snonce, reprise: false };
-        m.connecte_ap(p).map_err(String::from)?;
-    }
-    let ok = pompe_jusqu_a(|m| m.connecte || m.erreur_conn.is_some(), 15_000_000);
-    let g = MOTEUR.lock();
-    let m = g.as_ref().ok_or_else(|| String::from("pilote perdu"))?;
-    if m.connecte {
-        if let Some(mac) = m.mac {
-            let mut v = [0u8; 8];
-            v[..6].copy_from_slice(&mac);
-            WIFI_MAC.store(u64::from_le_bytes(v), core::sync::atomic::Ordering::Relaxed);
-        }
-        WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);
-        let b = bssid;
-        Ok(alloc::format!("connecte a {} ({:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, canal {}, {} dBm)", core::str::from_utf8(ssid).unwrap_or("?"), b[0], b[1], b[2], b[3], b[4], b[5], canal, rssi))
-    } else if let Some(e) = m.erreur_conn {
-        Err(String::from(e))
-    } else if !ok {
-        Err(String::from("connexion sans issue apres 15 s"))
-    } else {
-        Err(String::from("connexion echouee"))
-    }
-}
-
-/// IE RSN (48) d'une balise de `bssid`, octets complets (identifiant et longueur compris).
-fn ie_rsn_de_balise(t: &[u8], bssid: &[u8; 6]) -> Option<Vec<u8>> {
-    if t.len() < 36 || t[16..22] != bssid[..] || (t[0] >> 4) != 8 {
-        return None;
-    }
-    let mut i = 36;
-    while i + 2 <= t.len() {
-        let l = t[i + 1] as usize;
-        if i + 2 + l > t.len() {
-            return None;
-        }
-        if t[i] == 48 {
-            return Some(t[i..i + 2 + l].to_vec());
-        }
-        i += 2 + l;
-    }
-    None
+    let hasard = crate::net::security::tls::rng::random32();
+    let cle = pmk.unwrap_or_default();
+    ordre(vers::CONNECTE, &[&hasard, &[pmk.is_some() as u8], &cle, ssid], 45_000).map(|m| raison(&m))
 }
 
 /// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable
@@ -659,11 +606,9 @@ pub fn resume() -> String {
         )
     };
     // `try_lock` : `wifi etat` doit repondre meme pendant un demarrage ou un scan.
-    if let Some(mut g) = MOTEUR.try_lock() {
-        if let Some(m) = g.as_mut() {
-            s.push('\n');
-            s.push_str(&m.diagnostic());
-        }
+    if let Some(p) = POSTE.try_lock().as_mut().and_then(|g| g.as_mut()) {
+        s.push_str(&alloc::format!("\nwifid : pid={}\n", p.service.pid));
+        s.push_str(&p.carte.diagnostic());
     }
     s
 }

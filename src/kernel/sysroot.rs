@@ -158,14 +158,15 @@ pub fn rafraichit_processeurs() {
     crate::serial_println!("BOUCHAUD_TOPOLOGIE_PUBLIEE processeurs={}", processeurs_annonces());
 }
 
-/// BOUCHAUD_OUTILS_RING3_V1 : les commandes de fichiers du shell. Comme `bluetoothd`,
+/// BOUCHAUD_OUTILS_RING3_V1 : les commandes de fichiers du shell. Comme `bluetoothd` et `wifid`,
 /// construites avec le noyau (`build.rs`) : elles existent meme sans disque.
 pub const OUTILS: &str = "/bin/outils";
 
 fn install_programmes() {
     static OUTILS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outils.deflate"));
     static BLUETOOTHD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bluetoothd.deflate"));
-    for (nom, octets) in [("outils", OUTILS), ("bluetoothd", BLUETOOTHD)] {
+    static WIFID: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wifid.deflate"));
+    for (nom, octets) in [("outils", OUTILS), ("bluetoothd", BLUETOOTHD), ("wifid", WIFID)] {
         match crate::net::encoding::inflate::inflate(octets, 4 << 20) {
             Ok(o) => write_binary(mkdir_path("/bin"), nom, &o, 0o755),
             Err(_) => crate::serial_println!("BOUCHAUD_PROGRAMME_ILLISIBLE nom={}", nom),

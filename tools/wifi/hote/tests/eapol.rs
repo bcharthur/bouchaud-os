@@ -142,3 +142,16 @@ fn les_trames_tronquees_ou_etrangeres_sont_refusees() {
     m[1] = 0; // pas EAPOL-Key
     assert_eq!(d.recoit(&m).unwrap_err(), Erreur::Trame);
 }
+
+#[test]
+fn aes_key_wrap_vecteur_rfc3394() {
+    let kek: [u8; 16] = core::array::from_fn(|i| i as u8);
+    let env = [0x1F, 0xA6, 0x8B, 0x0A, 0x81, 0x12, 0xB4, 0x47, 0xAE, 0xF3, 0x4B, 0xD8, 0xFB, 0x5A, 0x7B, 0x82,
+               0x9D, 0x3E, 0x86, 0x23, 0x71, 0xD2, 0xCF, 0xE5];
+    let clair = desenveloppe_cle(&kek, &env).expect("RFC 3394 4.1");
+    let attendu: Vec<u8> = (0..16).map(|i| (i * 0x11) as u8).collect();
+    assert_eq!(clair, attendu);
+    let mut mauvais = env; mauvais[3] ^= 1;
+    assert!(desenveloppe_cle(&kek, &mauvais).is_none(), "integrite verifiee");
+    assert!(desenveloppe_cle(&kek, &env[..16]).is_none());
+}

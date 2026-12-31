@@ -78,13 +78,13 @@ Le profil production n'a ni BRDP ni télémétrie : le diagnostic se lit à l'é
 | Séquence d'initialisation : encodage de `INIT_EXTENDED_CFG`, `NVM_ACCESS_COMPLETE`, `PHY_CONFIG`, `TX_ANT`, `DQA_ENABLE`, décodage d'`ALIVE`, machine d'états | `proto.rs` | HOST |
 | Adresse MAC (fusibles OEM puis OTP), décodage de `NVM_GET_INFO` v4 | `nvm.rs` | HOST |
 | Client ATT/GATT HID sur GATT (découverte, mode d'amorçage, notifications) contre un serveur GATT simulé ; rapports → décodeur HID USB existant → files clavier/souris existantes | `bluetoothd/src/att.rs`, noyau `entree.rs` | HOST (ATT) ; compilé (raccord à l'entrée) |
-| CCMP (WPA2) et AES Key Wrap via les crates RustCrypto | `src/net/wifi/ccmp.rs` | HOST |
-| WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
+| Clé de groupe : AES Key Wrap (crate RustCrypto). Le chiffrement des trames est fait par la carte | `wifid/src/eapol.rs` | HOST (vecteur RFC 3394) |
+| WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `wifid/src/wpa.rs`, `trame.rs` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
 | HCI Bluetooth (commandes, événements, amorçage, scan LE) | `bluetoothd/src/hci.rs` | HOST contre un contrôleur simulé |
 | Moteur iwx : anneau RX 512×4 Kio, file de commandes déclenchée par `HBUS_TARG_WRPTR`, pompe par scrutation de `CSR_INT`, séquence ALIVE → INIT_EXTENDED_CFG → INIT_COMPLETE → config → `NVM_GET_INFO` → MAC ; branché à `pilote.rs` (étape `Pret`) | `moteur.rs`, `pilote.rs` | HOST contre un NIC/firmware **simulé** (30 tests) ; compilé ; jamais exécuté sur la carte |
-| Configuration après INIT (BT, SOC, alimentation, MCC, SCAN_CFG, filtre de balises), scan UMAC v14/v17, décodage `RX_MPDU` | `iwx/scan.rs`, `moteur.rs` | HOST contre firmware simulé ; tailles des commandes vérifiées sur `if_iwxreg.h` compilé en C |
-| Connexion : contextes PHY/MAC, liaison, station, protection de session, file d'émission, trames auth/assoc, clés CCMP ; données Ethernet ↔ 802.11 | `iwx/assoc.rs`, `connexion.rs`, `tx.rs` | HOST (machine d'états contre un AP simulé ; moteur contre firmware simulé) |
-| Demandeur WPA2-PSK : poignée de main à 4 messages, GTK, renouvellement de groupe | `net/wifi/eapol.rs` | HOST (AP simulé, MIC, rejeu, IE RSN) |
+| Configuration après INIT (BT, SOC, alimentation, MCC, SCAN_CFG, filtre de balises), scan UMAC v14/v17, décodage `RX_MPDU` | `wifid/src/scan.rs`, `moteur.rs` | HOST contre firmware simulé ; tailles des commandes vérifiées sur `if_iwxreg.h` compilé en C |
+| Connexion : contextes PHY/MAC, liaison, station, protection de session, file d'émission, trames auth/assoc, clés CCMP ; données Ethernet ↔ 802.11 | `wifid/src/assoc.rs`, `connexion.rs`, `tx.rs` | HOST (machine d'états contre un AP simulé ; moteur contre firmware simulé) |
+| Demandeur WPA2-PSK : poignée de main à 4 messages, GTK, renouvellement de groupe | `wifid/src/eapol.rs` | HOST (AP simulé, MIC, rejeu, IE RSN) |
 | Transport HCI sur USB : interface E0/01/01 énumérée par le pilote xHCI (interruption IN = événements, bulk IN/OUT = ACL, contrôle classe = commandes) | `xhci_active.rs` (kinds 9/10/11), `bluetooth/transport.rs` | compilé ; jamais exécuté sur un contrôleur |
 | Mise en route Intel : version TLV (boot loader / opérationnel), envoi du `.sfi`, réénumération, amorce HCI | `bluetoothd/src/main.rs`, `intel.rs` | HOST (TLV, découpage) ; compilé |
 | L2CAP (fragmentation/réassemblage), SMP legacy « Just Works » (vecteurs c1/s1 de la spécification), liaison LE → appairage → chiffrement → HOGP → files d'entrée existantes | `bluetoothd/src/l2cap.rs`, `smp.rs`, `lien.rs` | HOST contre un contrôleur et un périphérique **simulés** |
@@ -92,6 +92,8 @@ Le profil production n'a ni BRDP ni télémétrie : le diagnostic se lit à l'é
 ## Le Bluetooth est hors du noyau (`BOUCHAUD_BLUETOOTHD_V1`)
 
 Tout ce que dit un appareil se lit dans `/bin/bluetoothd` (`userland/services/bluetoothd`), construit avec le noyau. Il n'a ni fichier, ni réseau, ni droit de lancer un programme : deux tubes seulement. Le noyau garde l'USB, les entrées, le son et les secrets, et juge chaque demande : une frappe ne compte que pendant la connexion d'un clavier, une clé que pendant celle d'une enceinte, un fichier que si c'est un firmware Bluetooth. Tué ou tombé, il repart au premier ordre.
+
+De même, le protocole du firmware Wi-Fi, les balises, la poignée de main et les clés de la liaison sont dans `/bin/wifid` (`userland/services/wifid`), confiné de la même façon. Le noyau garde la carte : PCI, registres, mémoire et anneaux (`iwx/anneaux.rs`). Il n'envoie que les commandes d'une liste fixe, à leur tour, et écrit lui-même la seule qui donne des adresses à la carte. Si `wifid` tombe ou sort de ce cadre, il est arrêté, la carte remise à zéro, et la liaison reprise. Preuve HOST : `tools/wifi/banc_wifid.py` joue le vrai programme devant une fausse carte et un point d'accès WPA2 indépendants (17 contrôles, dont 40 radios hostiles).
 
 `tools/ci/banc_bluetooth.py` branche une fausse clé USB à QEMU (`cle_bluetooth.py`, écrite d'après les spécifications) : recherche, clavier apparié et chiffré dont les frappes arrivent à un programme, enceinte appariée qui reçoit le son codé, clavier hostile, service tué. KVM : 21 contrôles.
 

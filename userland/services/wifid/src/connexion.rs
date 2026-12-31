@@ -66,13 +66,15 @@ pub struct Connexion {
     aid: u16,
     gtk_attente: Option<eapol::Gtk>,
     ptk_attente: Option<eapol::Ptk>,
+    /// Le message 1 arrive souvent avant que le firmware ait pris l'association.
+    en_avance: Option<Vec<u8>>,
 }
 
 fn bon(statut: u32) -> bool { statut == 0 || statut == assoc::ADD_STA_SUCCESS }
 
 impl Connexion {
     pub fn new(p: Params) -> Self {
-        Connexion { etat: Etat::Repos, p, dem: None, aid: 0, gtk_attente: None, ptk_attente: None }
+        Connexion { etat: Etat::Repos, p, dem: None, aid: 0, gtk_attente: None, ptk_attente: None, en_avance: None }
     }
 
     fn echec(&mut self, m: &'static str) -> Vec<Action> {
@@ -147,9 +149,13 @@ impl Connexion {
                 Some(pmk) => {
                     self.etat = Eapol;
                     self.dem = Some(Demandeur::new(pmk, self.p.mac, self.p.bssid, eapol::ie_rsn_wpa2_psk(), self.p.rsn_ap.clone(), self.p.snonce));
-                    Vec::new()
+                    match self.en_avance.take() { Some(t) => self.evt(Evt::Eapol(t)), None => Vec::new() }
                 }
             },
+            (MacAssocie, Evt::Eapol(t)) => {
+                self.en_avance = Some(t);
+                Vec::new()
+            }
             (Eapol, Evt::Eapol(t)) => {
                 let Some(d) = self.dem.as_mut() else { return self.echec("demandeur absent") };
                 match d.recoit(&t) {

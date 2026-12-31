@@ -44,6 +44,7 @@ pub mod fermeture;
 /// boite noire. Voir `services/mod.rs`.
 #[path = "services/mod.rs"]
 pub mod services;
+pub mod service_confine;
 #[path = "debug/lab/mod.rs"]
 pub mod lab; // LAB MODE : anneau d'evenements, auditeur, debugger distant
 

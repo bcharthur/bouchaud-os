@@ -1,0 +1,19 @@
+[package]
+name = "wifid"
+version = "1.0.0"
+edition = "2021"
+license = "(MIT OR Apache-2.0) AND ISC AND BSD-3-Clause"
+publish = false
+
+[dependencies]
+aes = "=0.8.4"
+aes-kw = "=0.2.1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

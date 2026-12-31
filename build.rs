@@ -111,7 +111,7 @@ fn main() {
 
     images_embarquees(&output);
     commandes_de_fichiers(&output);
-    service_bluetooth(&output);
+    for nom in ["bluetoothd", "wifid"] { service(nom, &output); }
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -186,11 +186,12 @@ fn commandes_de_fichiers(output: &std::path::Path) {
 }
 
 /// BOUCHAUD_BLUETOOTHD_V1 : le Bluetooth, un programme que le noyau porte et confine.
-fn service_bluetooth(output: &std::path::Path) {
+fn service(nom: &str, output: &std::path::Path) {
     let ici = env::current_dir().expect("depot");
-    let projet = ici.join("userland/services/bluetoothd");
-    println!("cargo:rerun-if-changed=userland/services/bluetoothd");
-    let cible = output.join("bluetoothd");
+    let projet = ici.join("userland/services").join(nom);
+    println!("cargo:rerun-if-changed=userland/services/{nom}");
+    println!("cargo:rerun-if-changed=userland/services/commun");
+    let cible = output.join(nom);
     let mut cargo = std::process::Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     // Les reglages du noyau (`target`, `RUSTFLAGS`) ne sont pas les siens. Depuis la
     // racine, son `.cargo/config.toml` ne s'applique pas.
@@ -204,8 +205,8 @@ fn service_bluetooth(output: &std::path::Path) {
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
         .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--remap-path-prefix={}=.", ici.display()))
         .status().expect("lancer cargo");
-    assert!(etat.success(), "bluetoothd ne se construit pas");
-    embarque(&cible.join("x86_64-unknown-linux-musl/release/bluetoothd"), &output.join("bluetoothd.deflate"));
+    assert!(etat.success(), "{nom} ne se construit pas");
+    embarque(&cible.join("x86_64-unknown-linux-musl/release").join(nom), &output.join(format!("{nom}.deflate")));
 }
 
 fn embarque(programme: &std::path::Path, sortie: &std::path::Path) {

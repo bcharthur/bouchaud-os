@@ -20,8 +20,10 @@ mod hci;
 mod l2cap;
 #[path = "../../userland/services/bluetoothd/src/sbc.rs"]
 mod sbc;
-#[path = "../../src/net/wifi/trame.rs"]
+#[path = "../../userland/services/wifid/src/trame.rs"]
 mod trame;
+#[path = "../../userland/services/wifid/src/protocole.rs"]
+mod protocole;
 #[path = "../../src/net/wifi/memoire.rs"]
 mod memoire;
 #[path = "../../src/drivers/network/iwx/regs.rs"]
@@ -30,15 +32,15 @@ mod regs;
 mod fw;
 #[path = "../../src/drivers/network/iwx/cmd.rs"]
 mod cmd;
-#[path = "../../src/drivers/network/iwx/proto.rs"]
+#[path = "../../userland/services/wifid/src/proto.rs"]
 mod proto;
 #[path = "../../src/drivers/network/iwx/carte.rs"]
 mod carte;
-#[path = "../../src/drivers/network/iwx/scan.rs"]
+#[path = "../../userland/services/wifid/src/scan.rs"]
 mod scan;
-#[path = "../../src/drivers/network/iwx/assoc.rs"]
+#[path = "../../userland/services/wifid/src/assoc.rs"]
 mod assoc;
-#[path = "../../src/drivers/network/iwx/nvm.rs"]
+#[path = "../../userland/services/wifid/src/nvm.rs"]
 mod nvm;
 #[path = "../../src/net/application/dhcp/options.rs"]
 mod options;
