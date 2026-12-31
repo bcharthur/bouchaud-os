@@ -10,7 +10,7 @@
 //!            <longueur du contenu : u32 LE>          <contenu>
 //!
 //! Refus : chemin non relatif ou contenant `.` / `..` / segment vide, doublon,
-//! chemin reserve (`.manifeste`, `.signature`), plus de 512 entrees, contenu
+//! chemin reserve (`.manifeste`, `.signature`, `.icone`), plus de 512 entrees, contenu
 //! total au-dela de ce que le manifeste annonce (`taille`), octets en trop.
 use crate::manifeste::chemin_valide;
 use alloc::string::{String, ToString};
@@ -35,7 +35,7 @@ pub fn analyse<'a>(octets: &'a [u8], taille_max: u64) -> Result<Vec<Entree<'a>>,
         let chemin = octets.get(i + 2..i + 2 + n).ok_or("entree tronquee")?;
         let chemin = core::str::from_utf8(chemin).map_err(|_| "chemin non ASCII")?;
         if !chemin_valide(chemin) { return Err("chemin refuse"); }
-        if chemin == ".manifeste" || chemin == ".signature" { return Err("chemin reserve"); }
+        if matches!(chemin, ".manifeste" | ".signature" | ".icone") { return Err("chemin reserve"); }
         let d = i + 2 + n;
         let l = octets.get(d..d + 4).ok_or("entree tronquee")?;
         let l = u32::from_le_bytes([l[0], l[1], l[2], l[3]]) as usize;

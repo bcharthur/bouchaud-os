@@ -2083,7 +2083,7 @@ fn melange_pixel(buf: &mut [u32], idx: usize, rgb: u32, alpha: u8) {
 // appels a `blend_rgb`, chacun relisant quatre atomiques -- pour une image que
 // le compositeur repeint a chaque degat qui la touche.
 //
-// L'alpha n'est PAS premultiplie : c'est ce que rend `gui::png::decode`, et le
+// L'alpha n'est PAS premultiplie : c'est ce que rend `atelier::assets::ouvre`, et le
 // melange se fait ici.
 pub fn blit_argb_span(x: usize, y: usize, ligne: &[u32]) {
     if ligne.is_empty() { return }

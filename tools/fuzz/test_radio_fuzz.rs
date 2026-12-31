@@ -44,7 +44,7 @@ mod options;
 mod reception;
 #[path = "../../src/net/encoding/inflate.rs"]
 pub mod inflate_reel;
-#[path = "../../src/gui/png.rs"]
+#[path = "../../userland/libs/image/png.rs"]
 mod png;
 
 /// Les chemins que `png` nomme dans le noyau.

@@ -53,7 +53,7 @@ Tout le bureau est un **fil noyau** (`gui::window_manager`) qui compose par **d�
 | Primitives | `gui/graphics.rs` | rectangles arrondis par segments, AA, `melange` | `test_anticrenelage`, `test_rendu` |
 | Framebuffer | `gui/framebuffer.rs` → `bochs.rs` | `fill_rect_rgb`, `blend_rect_rgb` (mélange sur le tampon), `ligne_mut`, découpe | — |
 | Texte | `gui/font.rs`, `polices.rs` | DejaVu via `fontdue`, glyphes en cache par (car., corps) | `test_texte` |
-| Icônes | `gui/icones.rs`, `png.rs` | PNG décodés et réduits une fois par taille | `verifie-rendu-professionnel.py` |
+| Icônes | `gui/icones.rs`, `build.rs` | PNG convertis à la construction ; ceux des paquets par `bo-pkg` | `verifie-rendu-professionnel.py` |
 | Peintres | `gui/widgets.rs` | fond, barre haute, icônes, fenêtres, dock, menu, curseur | `verifie-lien-reseau`, `verifie-chargement-unique`, `verifie-surface-tampons`, `tools/dev/verifie-v15.py` |
 | Applications | `userland/apps/*` | aucune n'est dans le noyau ; leur palette est celle du bureau (`/proc/bouchaud/apparence`, `userland/libs/bo`) | `verifie-rendu-professionnel`, `verifie-fenetre-services` |
 | Thème historique | `gui/theme/tokens.rs` | palette sombre (`COLOR_*`) utilisée par les applications | — |

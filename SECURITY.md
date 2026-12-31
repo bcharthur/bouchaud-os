@@ -25,7 +25,8 @@ Tout ce tableau tourne **dans le noyau**, sauf mention contraire.
 | Bluetooth : HCI, L2CAP, SMP, ATT, AVDTP | un appareil à portée que l'on choisit | `src/drivers/bluetooth` | les mêmes, `tools/bt` |
 | Ethernet, IP, TCP, DHCP, DNS | le réseau local, un serveur | `src/net` | `tools/net` |
 | Descripteurs USB, HID, disques GPT et FAT32 | qui branche un appareil | `src/drivers/usb`, `src/fs/{gpt,fat32,cle_usb}.rs` | `tools/fuzz/test_decodeurs_fuzz.rs` |
-| Images PNG et archives compressées | un paquet installé | `src/gui/png.rs`, `src/net/encoding/inflate.rs` | `tools/fuzz/test_radio_fuzz.rs` |
+| Images PNG | un paquet installé, un fichier ouvert ; toujours dans un programme, jamais dans le noyau | `userland/libs/image/png.rs` | `tools/fuzz/test_radio_fuzz.rs` |
+| Archives compressées | un paquet installé | `src/net/encoding/inflate.rs` | `tools/fuzz/test_radio_fuzz.rs` |
 | Programmes ACPI du fabricant | le micrologiciel | `system/aml-core` (sans `unsafe`) | ses tests, 361 tables de vrais portables |
 | Appels système : ABI native, puis Linux | tout programme | `src/kernel/native`, `src/compat/linux` | `tools/ci/banc_api_native.py`, `tools/security` |
 | Protocole des fenêtres | toute application graphique | `src/gui/protocole.rs`, `src/gui/client.rs` | `tools/gui` |

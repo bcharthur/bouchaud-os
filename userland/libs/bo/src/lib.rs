@@ -37,7 +37,7 @@ pub mod theme;
 #[path = "../../../../src/gui/atelier/saisie.rs"]
 #[allow(dead_code)]
 pub mod saisie;
-#[path = "../../../../src/gui/png.rs"]
+#[path = "../../image/png.rs"]
 #[allow(dead_code)]
 pub mod png;
 #[path = "../../../../src/net/encoding/mod.rs"]

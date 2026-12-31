@@ -40,6 +40,14 @@ use bouchaud_pkg_core::installateur::{self as inst, Echec, Emplacements, Stockag
 use bouchaud_pkg_core::sha256::sha256;
 use bouchaud_pkg_core::CleDeConfiance;
 
+extern crate alloc;
+
+mod icone;
+mod net {
+    pub mod encoding {
+        pub use crate::icone::inflate;
+    }
+}
 #[allow(dead_code)]
 #[path = "../../../services/ota/src/natif.rs"]
 mod natif;
@@ -198,6 +206,7 @@ fn main() {
                         "BOUCHAUD_PKG_INSTALLE id={} version={} octets={} signature=fiable charge=valide",
                         p.id, p.version_texte, octets.len()
                     );
+                    icone::prepare(&d, &e);
                     0
                 }
                 Err(x) => refus(decrit(&x)),
@@ -212,6 +221,7 @@ fn main() {
         },
         Some("liste") => match inst::recupere(&mut d, &e).and_then(|_| inst::lit_etat(&d, &e)) {
             Ok(etat) => {
+                icone::prepare(&d, &e);
                 for i in etat.tous() {
                     let lance = inst::chemin_lancement(&d, &e, &i.id).unwrap_or_else(|| "-".into());
                     println!("{}|{}|{}|{}|{}", i.id, i.version_texte, i.taille, i.explicite as u8, lance);
@@ -223,6 +233,7 @@ fn main() {
         },
         Some("recupere") => match inst::recupere(&mut d, &e) {
             Ok(()) => {
+                icone::prepare(&d, &e);
                 println!("BOUCHAUD_PKG_REPRISE ok");
                 0
             }
@@ -385,6 +396,7 @@ fn installe_id(d: &mut Disque, e: &Emplacements, id: &str) -> i32 {
             Err(x) => return refus(decrit(&x)),
         }
     }
+    icone::prepare(d, e);
     0
 }
 

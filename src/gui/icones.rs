@@ -5,7 +5,7 @@
 //! Chaque icone est une tuile « matiere douce », dessin original du projet
 //! ecrit par `tools/assets/icones.py` (BOUCHAUD_ICONES_MATIERE_V1), puis RENDUE
 //! par resvg a chaque taille posee. Rien n'est dessine ici : ce module choisit
-//! le PNG de la bonne taille, le decode une fois, et le recopie. Le dock, le
+//! l'image de la bonne taille, l'ouvre une fois, et la recopie. Le dock, le
 //! bureau, les menus et les barres montrent la MEME image.
 //!
 //! # Le cache
@@ -27,6 +27,7 @@
 //! fenetres est un fil unique, et c'est lui seul qui dessine.
 
 use alloc::vec::Vec;
+use crate::gui::atelier::assets::{embarquee, ouvre};
 use crate::gui::icone_image;
 
 /// Cote d'une icone du bureau, en pixels.
@@ -44,12 +45,12 @@ const TAILLES: [usize; 6] = [TAILLE_PETITE, 48, TAILLE_BUREAU, TAILLE_DOCK, 72, 
 macro_rules! tuile {
     ($nom:literal) => {
         [
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-18.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-48.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-56.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-64.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-72.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-104.png")).as_slice(),
+            embarquee!(concat!("apps/", $nom, "-18")),
+            embarquee!(concat!("apps/", $nom, "-48")),
+            embarquee!(concat!("apps/", $nom, "-56")),
+            embarquee!(concat!("apps/", $nom, "-64")),
+            embarquee!(concat!("apps/", $nom, "-72")),
+            embarquee!(concat!("apps/", $nom, "-104")),
         ]
     };
 }
@@ -92,21 +93,22 @@ tuiles!(
 pub const NOMBRE: usize = SOURCES.len();
 
 /// Logos OFFICIELS des logiciels exterieurs, deposes tels quels dans l'image
-/// systeme par `tools/release/assemble_systeme.sh`. Jamais une icone redessinee :
-/// sans le fichier de l'editeur, l'appelant montre l'initiale du nom.
+/// systeme par `tools/release/assemble_systeme.sh`, qui en prepare aussi les
+/// pixels (`.rvba`). Jamais une icone redessinee : sans le fichier de l'editeur,
+/// l'appelant montre l'initiale du nom.
 /// Lu une fois : le bureau le redemande a chaque trame.
 pub fn logo_officiel(nom: &'static str) -> Option<&'static [u8]> {
     static mut LOGOS: Vec<(&'static str, &'static [u8])> = Vec::new();
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
     let logos = unsafe { &mut *core::ptr::addr_of_mut!(LOGOS) };
-    if let Some(&(_, png)) = logos.iter().find(|l| l.0 == nom) {
-        return Some(png);
+    if let Some(&(_, pixels)) = logos.iter().find(|l| l.0 == nom) {
+        return Some(pixels);
     }
     let fs = crate::fs::ramfs::fs();
-    let noeud = fs.resolve(&alloc::format!("/usr/share/logos/{nom}.png"), 0)?;
-    let png: &'static [u8] = fs.nodes[noeud].content.clone().leak();
-    logos.push((nom, png));
-    Some(png)
+    let noeud = fs.resolve(&alloc::format!("/usr/share/logos/{nom}.rvba"), 0)?;
+    let pixels: &'static [u8] = fs.nodes[noeud].content.clone().leak();
+    logos.push((nom, pixels));
+    Some(pixels)
 }
 
 /// Indice de la tuile du gestionnaire de taches.
@@ -161,8 +163,7 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         }
         // Une taille non fabriquee se reduit depuis la plus petite qui la
         // couvre (net), jamais depuis une plus petite.
-        let png = octets(index, icone_image::source_proche(&TAILLES, cote)?)?;
-        let image = crate::gui::png::decode(png)?;
+        let image = ouvre(octets(index, icone_image::source_proche(&TAILLES, cote)?)?)?;
         let pixels = if image.largeur == cote && image.hauteur == cote {
             image.pixels
         } else {
@@ -195,31 +196,33 @@ pub fn dessine(index: usize, x: usize, y: usize, cote: usize) {
     }
 }
 
-/// Icone d'une application TIERCE (celle de son paquet, voir `app::manifest`).
+/// Icone d'une application TIERCE : `ICONE_COTE` pixels de cote, RVBA.
 ///
-/// `png` est le fichier tel que l'editeur l'a livre : taille, forme et
-/// transparence quelconques. Il est decode, cadre sans deformation dans une
-/// cellule de `cote` pixels PHYSIQUES (taille logique x echelle, voir
-/// `icone_image::physique`), puis garde dans un cache borne. Un fichier
-/// illisible ne dessine rien : jamais d'icone de remplacement qui ferait
-/// passer l'application pour une autre.
-pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
+/// Des pixels, jamais un fichier d'image : l'executable d'une application native
+/// les porte, `bo-pkg` les prepare a l'installation d'un paquet
+/// (BOUCHAUD_IMAGES_HORS_NOYAU_V1). Cadree sans deformation dans une cellule de
+/// `cote` pixels PHYSIQUES (taille logique x echelle, voir
+/// `icone_image::physique`), puis gardee dans un cache borne. Une autre longueur
+/// ne dessine rien : jamais d'icone de remplacement qui ferait passer
+/// l'application pour une autre.
+pub fn dessine_externe(rvba: &[u8], x: usize, y: usize, cote: usize) {
+    use crate::kernel::security::natif::{ICONE_COTE, ICONE_OCTETS};
+    if rvba.len() != ICONE_OCTETS { return; }
+    pose_gardee(rvba, x, y, cote, || {
+        let pixels: Vec<u32> = rvba.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+        Some(icone_image::rend(&pixels, ICONE_COTE, ICONE_COTE, cote, None))
+    });
+}
+
+/// Pose ce que `fabrique` rend pour `source` a cette taille, calcule une fois.
+fn pose_gardee(source: &[u8], x: usize, y: usize, cote: usize, fabrique: impl FnOnce() -> Option<Vec<u32>>) {
     if cote == 0 || !crate::gui::framebuffer::decoupe_touche(x, y, cote, cote) {
         return;
     }
-    let cle = icone_image::Cle::neuve(icone_image::empreinte(png), cote, None);
+    let cle = icone_image::Cle::neuve(icone_image::empreinte(source), cote, None);
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(EXTERNES) };
-    let Some(pixels) = cache.obtient(cle, || {
-        use crate::kernel::security::natif::{ICONE_COTE, ICONE_OCTETS};
-        // Un PNG commence par sa signature : la taille ne suffit pas a s'y tromper.
-        if png.len() == ICONE_OCTETS && !png.starts_with(b"\x89PNG") {
-            let pixels: Vec<u32> = png.chunks_exact(4).map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
-            return Some(icone_image::rend(&pixels, ICONE_COTE, ICONE_COTE, cote, None));
-        }
-        let image = crate::gui::png::decode(png)?;
-        Some(icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None))
-    }) else { return };
+    let Some(pixels) = cache.obtient(cle, fabrique) else { return };
     for ligne in 0..cote {
         crate::gui::framebuffer::blit_argb_span(x, y + ligne, &pixels[ligne * cote..(ligne + 1) * cote]);
     }
@@ -229,9 +232,9 @@ pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
 pub fn dessine_fichier(nom: &str, dossier: bool, x: usize, y: usize, cote: usize) {
     use crate::gui::genre_fichier::{genre, Genre};
     macro_rules! type_fichier {
-        ($nom:literal) => { include_bytes!(concat!("../assets/atelier/fichiers/", $nom, "-48.png")).as_slice() };
+        ($nom:literal) => { embarquee!(concat!("fichiers/", $nom, "-48")) };
     }
-    dessine_externe(match genre(nom, dossier) {
+    let source = match genre(nom, dossier) {
         Genre::Dossier => type_fichier!("dossier"),
         Genre::Fichier => type_fichier!("fichier"),
         Genre::Texte => type_fichier!("texte"),
@@ -240,7 +243,11 @@ pub fn dessine_fichier(nom: &str, dossier: bool, x: usize, y: usize, cote: usize
         Genre::Archive => type_fichier!("archive"),
         Genre::Executable => type_fichier!("executable"),
         Genre::Corbeille => type_fichier!("corbeille"),
-    }, x, y, cote);
+    };
+    pose_gardee(source, x, y, cote, || {
+        let image = ouvre(source)?;
+        Some(icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None))
+    });
 }
 
 /// L'icone associee a un `kind` d'application, s'il en a une.

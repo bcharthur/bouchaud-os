@@ -92,18 +92,18 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Rendu du bureau Atelier : fond, effets, animations, widgets |
-| Dépendances | `framebuffer`, `font`, `png` |
+| Dépendances | `framebuffer`, `font` |
 | Pourquoi dans le noyau | Le compositeur était le noyau |
 | Cible | Ring 3, dans `composited` ou une bibliothèque cliente |
 
 - **Primitives nécessaires :** lecture des assets (fichiers) et rendu de texte côté client.
 - **Supprimable :** tout, une fois le bureau noyau retiré.
 
-### `font.rs`, `polices.rs`, `texte.rs`, `png.rs`, `icones.rs` (1 281 lignes)
+### `font.rs`, `polices.rs`, `texte.rs`, `icones.rs` (1 281 lignes)
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Polices TrueType, PNG, icônes |
+| Responsabilité | Polices TrueType, icônes (les PNG sont convertis hors du noyau) |
 | Dépendances | Assets embarqués |
 | Pourquoi dans le noyau | Le rendu se faisait en anneau 0 |
 | Cible | Bibliothèque ring 3 |
@@ -147,6 +147,6 @@ Chaque étape doit retirer du code noyau, prouvée par un banc. Le chemin de ret
 3. **Fait :** Journal, Insights, Système, Services → applications ring 3.
 4. **Fait :** Fichiers et Bouchaud Commande → ring 3.
 5. **Le bureau par défaut devient `composited`.** Il faut fond, icônes, menu et barre. Le bureau noyau reste disponible par configuration (retour).
-6. **Retrait de `window_manager.rs`, `windowing/*`, `atelier/*`, `font`/`png`/`icones` du noyau**, une fois l'étape 5 démontrée stable.
+6. **Retrait de `window_manager.rs`, `windowing/*`, `atelier/*`, `font`/`icones` du noyau**, une fois l'étape 5 démontrée stable.
 
 Limite visible de l'étape 1 : la calculatrice ring 3 dessine avec une police bitmap 5×7. L'ancienne utilisait le TrueType anticrénelé du noyau. La bibliothèque de texte de l'étape 2 rendra cette qualité aux applications ring 3.

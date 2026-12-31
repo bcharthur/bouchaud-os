@@ -7,6 +7,19 @@
 
 use std::{env, fs, path::PathBuf};
 
+extern crate alloc;
+#[allow(dead_code)]
+#[path = "src/net/encoding/inflate.rs"]
+pub mod inflate;
+mod net {
+    pub mod encoding {
+        pub use crate::inflate;
+    }
+}
+#[allow(dead_code)]
+#[path = "userland/libs/image/png.rs"]
+mod png;
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(volume_rr)");
     println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
@@ -96,6 +109,8 @@ fn main() {
             .expect("ecrire la police compressee");
     }
 
+    images_embarquees(&output);
+
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
         let cell_height = 10 * scale;
@@ -123,6 +138,29 @@ fn main() {
 
         fs::write(output.join(format!("fault-font-{scale}.bin")), atlas)
             .expect("write exception font atlas");
+    }
+}
+
+/// BOUCHAUD_IMAGES_HORS_NOYAU_V1 : les images du bureau, pixels compresses
+/// (`atelier::assets::ouvre`). Le noyau ne lit pas de PNG.
+fn images_embarquees(sortie: &std::path::Path) {
+    println!("cargo:rerun-if-changed=userland/libs/image/png.rs");
+    for dossier in ["apps", "fichiers", "logo", "symboles"] {
+        let source = format!("src/assets/atelier/{dossier}");
+        println!("cargo:rerun-if-changed={source}");
+        let sortie = sortie.join("atelier").join(dossier);
+        fs::create_dir_all(&sortie).expect("dossier des images");
+        for entree in fs::read_dir(&source).expect("images du bureau") {
+            let chemin = entree.expect("image du bureau").path();
+            if chemin.extension().is_none_or(|e| e != "png") { continue; }
+            let image = png::decode(&fs::read(&chemin).expect("lire une image"))
+                .unwrap_or_else(|| panic!("{} illisible", chemin.display()));
+            let cotes = [image.largeur, image.hauteur].map(|c| u16::try_from(c).expect("image trop grande"));
+            let mut octets: Vec<u8> = cotes.iter().flat_map(|c| c.to_le_bytes()).collect();
+            let pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+            octets.extend(miniz_oxide::deflate::compress_to_vec(&pixels, 10));
+            fs::write(sortie.join(chemin.file_stem().unwrap()).with_extension("img"), octets).expect("ecrire une image");
+        }
     }
 }
 

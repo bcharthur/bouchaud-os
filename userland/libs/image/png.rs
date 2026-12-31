@@ -1,16 +1,12 @@
 //! Decodeur PNG : de quoi peindre de vraies images, pas des cercles.
 //!
-//! # Pourquoi le bureau en avait besoin
+//! # Ou il tourne (BOUCHAUD_IMAGES_HORS_NOYAU_V1)
 //!
-//! Les icones du bureau etaient DESSINEES : des disques, des rectangles et des
-//! degrades empiles a la main, un par application. Cela tenait tant qu'on ne
-//! regardait pas de trop pres -- et le premier coup d'oeil sur une capture
-//! d'ecran suffisait a voir des cercles empiles.
-//!
-//! Une vraie image demande un decodeur. PNG en est un petit : un en-tete, des
-//! morceaux, un flux zlib, et cinq filtres de ligne. Le noyau a deja `inflate`
-//! -- il decompresse les reponses HTTP depuis longtemps -- donc il ne manquait
-//! que la couche PNG.
+//! Jamais dans le noyau. Un PNG vient d'ailleurs -- d'un paquet, d'une page,
+//! d'une cle -- et le lire, c'est derouler un flux compresse ecrit par quelqu'un
+//! d'autre. Les applications le font dans leur processus ; `bo-pkg` y prepare
+//! l'icone d'un paquet a l'installation ; `build.rs` y prepare, a la
+//! construction, les images que le noyau embarque.
 //!
 //! # Ce qui est gere
 //!
@@ -23,7 +19,7 @@
 //! # La sortie
 //!
 //! Un `Image` en `0xAARRGGBB` non premultiplie, c'est-a-dire exactement ce que
-//! `framebuffer::blend_rgb` attend. Le compositeur n'a donc aucune conversion
+//! le compositeur attend. Le compositeur n'a donc aucune conversion
 //! a faire par pixel.
 //!
 //! Le format est PUR : ce fichier ne parle ni au materiel ni au compositeur, et

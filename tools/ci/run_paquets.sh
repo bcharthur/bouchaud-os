@@ -23,7 +23,8 @@ tools/release/build_bo_pkg.sh "$OUT/bo-pkg" --banc >/dev/null
 "$SDK" "$OUT/paquet-demo" userland/apps/paquets/demo/paquet-demo.c
 FAB=tools/paquets/fabrique-paquet.py
 python3 "$FAB" --graine-test --id paquet-demo --nom "Paquet de demonstration" --version 1.0 \
-  --lance bin/paquet-demo --fichier "$OUT/paquet-demo:bin/paquet-demo:x" -o "$OUT/demo.bpkg"
+  --lance bin/paquet-demo --fichier "$OUT/paquet-demo:bin/paquet-demo:x" \
+  --icone icone.png --fichier src/assets/atelier/apps/notes-104.png:icone.png -o "$OUT/demo.bpkg"
 python3 - "$OUT/demo.bpkg" "$OUT/altere.bpkg" <<'PY'
 import sys; b=bytearray(open(sys.argv[1],'rb').read()); b[-1]^=1; open(sys.argv[2],'wb').write(b)
 PY
@@ -122,6 +123,8 @@ need "$OUT/boot1.log" 'BOUCHAUD_PKG_FICHE id=paquet-demo .*statut=non-installe .
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_PROGRES id=paquet-demo phase=verification'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_INSTALLE id=paquet-demo version=1.0 .*signature=fiable charge=valide'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_ICONE id=paquet-demo octets=7'
+# Le PNG du paquet est ouvert par bo-pkg ; le noyau n'en recoit que les pixels.
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_ICONE id=paquet-demo statut=prete'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_ESPACE quota=50331648 utilise=[1-9]'
 need "$OUT/boot2.log" 'BOUCHAUD_PKG_CATALOGUE sequence=1 n=1'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_LISTE n=1'

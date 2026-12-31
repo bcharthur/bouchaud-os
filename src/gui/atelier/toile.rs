@@ -3,7 +3,7 @@
 //! vibe-gfx (`third_party/vibeos/gfx`, MIT) est une bibliotheque 2D pure :
 //! surfaces, degrades, chemins anticrenels, mise a l'echelle bilineaire. Elle
 //! travaille en `0xAARRGGBB` PREMULTIPLIE ; le backbuffer du bureau est en
-//! `0x00RRGGBB` opaque et `gui::png` rend de l'ARGB NON premultiplie. Ce
+//! `0x00RRGGBB` opaque et `atelier::assets` rend de l'ARGB NON premultiplie. Ce
 //! module est le seul endroit qui traduit entre les trois.
 //!
 //! # Regle d'usage

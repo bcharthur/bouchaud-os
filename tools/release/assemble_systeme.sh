@@ -104,7 +104,10 @@ userland/apps/logiciels/build.sh "$SORTIE/bin/logiciels-gui"
 # Logo officiel de RustRover, tel que l'IDE le livre (dock et barre de titre).
 if [ -n "${BO_RR_LOGO:-}" ]; then
   mkdir -p "$SORTIE/usr/share/logos"; cp "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.png"
-  chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
+  # Ses pixels, pour la barre de titre : le noyau ne lit pas de PNG.
+  mkdir -p target; rustc --edition 2021 -A dead_code -o target/logo-rvba tools/gui/logo_logiciels.rs
+  target/logo-rvba --rvba "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.rvba"
+  chmod 644 "$SORTIE/usr/share/logos/rustrover.png" "$SORTIE/usr/share/logos/rustrover.rvba"
 fi
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 # Programmes telecharges (Linux, Windows) : reconnus, installes, lances.

@@ -11,7 +11,9 @@ Regles :
      `tuile!` / `type_fichier!`) vise un fichier du manifeste ;
   5. seul un SOUS-ENSEMBLE de Lucide est versionne (pas la bibliotheque), et
      chaque glyphe porte son en-tete de licence ;
-  6. `assets/atelier/ATTRIBUTIONS.md` cite chaque auteur et chaque licence.
+  6. `assets/atelier/ATTRIBUTIONS.md` cite chaque auteur et chaque licence ;
+  7. le noyau ne lit pas d'image d'un autre : ni PNG, ni JPEG
+     (BOUCHAUD_IMAGES_HORS_NOYAU_V1).
 
 Fail-closed ; negatifs par mutation.
 """
@@ -38,7 +40,9 @@ def etat_disque() -> dict:
     # Le bureau, et Fichiers, qui embarque ses icones dans l'anneau 3.
     code = "\n".join(p.read_text(encoding="utf-8") for p in [*(RACINE / "src/gui").rglob("*.rs"),
                                                              RACINE / "userland/apps/fichiers/src/vue.rs"])
+    noyau = "\n".join(p.read_text(encoding="utf-8") for p in (RACINE / "src").rglob("*.rs"))
     return {
+        "noyau": noyau,
         "manifeste": json.loads((SORTIE / "MANIFEST.json").read_text(encoding="utf-8")),
         "fichiers": fichiers,
         "lucide": lucide,
@@ -81,6 +85,9 @@ def verifie(t: dict) -> list:
     for chemin in re.findall(r'include_bytes!\("\.\./(?:\.\./)?assets/atelier/([^"]+)"\)', t["code"]):
         if f"src/assets/atelier/{chemin}" not in entrees:
             f.append(f"include_bytes vers {chemin} : hors manifeste")
+    for chemin in re.findall(r'embarquee!\("([^"]+)"\)', t["code"]):
+        if f"src/assets/atelier/{chemin}.png" not in entrees:
+            f.append(f"embarquee! vers {chemin} : hors manifeste")
     for nom in re.findall(r'tuile!\("([a-z_]+)"\)', t["code"]):
         for taille in ("18", "48", "56", "72"):
             if f"src/assets/atelier/apps/{nom}-{taille}.png" not in entrees:
@@ -104,6 +111,9 @@ def verifie(t: dict) -> list:
     for mot in ("Lucide", "ISC", "Risto Saukonp", "LGPL-3.0", "PROVISOIRE"):
         if mot not in t["attributions"]:
             f.append(f"ATTRIBUTIONS.md : « {mot} » absent")
+    # 7
+    if re.search(r'png::decode|image/png\.rs|x89PNG|0x89, *b.P|jpeg::|xff\\xd8', t["noyau"]):
+        f.append("le noyau lit de nouveau des fichiers d'image")
     return f
 
 
@@ -122,6 +132,9 @@ def main() -> int:
         ("bibliotheque entiere", lambda x: x["lucide"].update({f"g{i}.svg": "<!-- @license lucide-static -->" for i in range(64)})),
         ("attribution du fond retiree", lambda x: x.__setitem__("attributions", x["attributions"].replace("Risto Saukonp", "X"))),
         ("include hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\ninclude_bytes!("../../assets/atelier/fond/autre.png")')),
+        ("image embarquee hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\nembarquee!("logo/autre")')),
+        ("decodeur PNG dans le noyau", lambda x: x.__setitem__("noyau", x["noyau"] + "\nlet i = crate::gui::png::decode(o)?;")),
+        ("signature PNG dans le noyau", lambda x: x.__setitem__("noyau", x["noyau"] + '\nif o.starts_with(b"\\x89PNG") {}')),
         ("icone de fichier hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\ntype_fichier!("inconnu")')),
         ("symbole hors manifeste", lambda x: x.__setitem__("code", x["code"] + '\nsymbole!("inconnu")')),
     ]

@@ -19,8 +19,8 @@ use bouchaud_pkg_core::manifeste;
 pub const CHEMIN_BIBLIOTHEQUE: &str = "/bin/bibliotheque-gui";
 const RACINE: &str = "/persist/apps";
 const ETAT: &str = "/persist/.bouchaud/paquets";
-/// Une icone plus grosse n'est pas decodee a chaque ouverture du lanceur.
-const ICONE_MAX: usize = 512 * 1024;
+/// Les pixels que `bo-pkg` a prepares depuis l'icone du paquet, dans son processus.
+const ICONE: &str = ".icone";
 /// Plafond d'applications montrees (le lanceur est une grille d'ecran).
 const MAX: usize = 56;
 
@@ -29,7 +29,7 @@ pub struct Installee {
     pub nom: String,
     /// Chemin absolu de l'executable.
     pub exec: String,
-    /// PNG d'un paquet signe, ou pixels bruts d'une application native.
+    /// Des pixels RVBA, `natif::ICONE_COTE` de cote.
     pub icone: Option<Vec<u8>>,
     /// Le fichier qui porte cette icone, pour la barre de Smooth ; vide sans icone.
     pub image: String,
@@ -74,7 +74,7 @@ pub fn rafraichit() {
                 continue;
             }
             let Some(lance) = p.lance.as_ref() else { continue };
-            let icone = p.icone.as_ref().and_then(|c| lit(&alloc::format!("{dir}/{c}"))).filter(|b| b.len() <= ICONE_MAX);
+            let icone = lit(&alloc::format!("{dir}/{ICONE}")).filter(|b| b.len() == crate::kernel::security::natif::ICONE_OCTETS);
             let image = match (&icone, &p.icone) { (Some(_), Some(c)) => alloc::format!("{dir}/{c}"), _ => String::new() };
             v.push(Installee { id: p.id.clone(), nom: p.nom.clone(), exec: alloc::format!("{dir}/{lance}"), icone, image });
         }
