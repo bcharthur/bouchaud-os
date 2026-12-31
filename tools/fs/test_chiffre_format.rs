@@ -49,6 +49,19 @@ fn xts_comme_openssl_sur_vingt_secteurs() {
     assert_eq!(d, clair);
 }
 
+// Les copies du noyau, sans XMM. Celles de la libc prennent XMM5 a XMM7 sur certains
+// processeurs : le test jugerait la libc du PC, pas le chiffre.
+#[no_mangle]
+unsafe extern "C" fn memcpy(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+    core::arch::asm!("rep movsb", inout("rcx") n => _, inout("rdi") d => _, inout("rsi") s => _, options(nostack, preserves_flags));
+    d
+}
+#[no_mangle]
+unsafe extern "C" fn memset(d: *mut u8, o: i32, n: usize) -> *mut u8 {
+    core::arch::asm!("rep stosb", inout("rcx") n => _, inout("rdi") d => _, in("al") o as u8, options(nostack, preserves_flags));
+    d
+}
+
 /// Le noyau chiffre au milieu d'un programme : ses registres doivent lui revenir.
 #[test]
 fn les_registres_du_programme_lui_reviennent() {
