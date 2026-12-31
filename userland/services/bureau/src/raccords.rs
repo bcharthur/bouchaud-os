@@ -72,8 +72,9 @@ pub mod drivers {
         pub fn dernier_bouton_ns() -> u64 { lit().6 }
         pub fn take_wheel() -> i32 { appel::souris_molette() }
         pub fn prend_mouvement() -> Option<u64> { appel::souris_mouvement() }
-        pub fn reserve_source_souris() -> usize { appel::souris_source() }
-        pub fn inject_usb_report(s: usize, b: u8, dx: i8, dy: i8, m: i8) { appel::souris_injecte(s, b, dx as i32, dy as i32, m as i32) }
+        /// Le noyau lui en donne une, toujours la meme.
+        pub fn reserve_source_souris() -> usize { 0 }
+        pub fn inject_usb_report(_: usize, b: u8, dx: i8, dy: i8, m: i8) { appel::souris_injecte(b, dx as i32, dy as i32, m as i32) }
     }
 
     pub mod virtio_gpu {
@@ -357,8 +358,10 @@ pub mod kernel {
     pub mod exec {
         use alloc::{string::String, vec::Vec};
         pub fn shell_environment() -> Vec<String> { crate::appel::environnement() }
-        pub fn lance_detache(chemin: &str, _args: &[String], env: &[String], _cwd: usize, _f: &mut dyn FnMut(usize) -> Vec<i32>) -> Result<u32, String> {
-            crate::appel::lance_seul(chemin.into(), env.to_vec())
+        /// Le noyau ne demarre pour lui qu'un programme sans fenetre, et compose son environnement.
+        pub fn lance_detache(chemin: &str, _args: &[String], _env: &[String], _cwd: usize, _f: &mut dyn FnMut(usize) -> Vec<i32>) -> Result<u32, String> {
+            if chemin != crate::gui::window_manager::CHEMIN_FONDS { return Err(String::from("programme refusé au bureau")); }
+            crate::appel::lance_fonds()
         }
     }
     pub mod historique {

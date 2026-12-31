@@ -7,6 +7,7 @@ pub mod chemins;
 pub mod credentials;
 pub mod execution;
 pub mod filesystem;
+pub mod lancements;
 pub mod memory;
 pub mod natif;
 pub mod network;
