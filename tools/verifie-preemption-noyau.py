@@ -90,6 +90,9 @@ IF_AUTORISES = {
     # publier la passation et ne le rouvre qu'apres complete_switch_handoff,
     # et seulement s'il etait leve a l'entree (jamais depuis une IRQ).
     ORDO: "switch_to : restauration d'un IF leve a l'entree, apres la passation",
+    # BOUCHAUD_BUREAU_RELEVE_V1 : apres `abandon_sur`, qui exige un IF leve avant
+    # la panique, aucune IRQ en cours et aucun verrou.
+    "src/gui/reprise.rs": "restauration d'un IF leve a l'entree de la panique, en tache",
     "src/kernel/process/thread/registre.rs": "restauration d'un IF leve a l'entree",
     "src/kernel/sync/spinlock.rs": "restauration d'un IF leve a la prise",
     "src/net/transport/tcp.rs": "attente en tache",

@@ -49,7 +49,11 @@ impl Write for MessagePanique {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    let ouvertes = x86_64::instructions::interrupts::are_enabled();
     unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
+
+    // BOUCHAUD_BUREAU_RELEVE_V1 : le bureau, s'il ne tenait rien, repart seul.
+    crate::gui::reprise::tente(info, ouvertes);
 
     let cpu = smp::cpu_index();
     if !idt::prends_la_panique(cpu) {

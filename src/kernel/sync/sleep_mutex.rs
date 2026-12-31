@@ -37,7 +37,7 @@ impl<T: ?Sized> SleepMutex<T> {
                 .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
                 .is_ok()
             {
-                return SleepMutexGuard { mutex: self };
+                return SleepMutexGuard { mutex: self, bureau: crate::kernel::task::note_mutex_du_bureau() };
             }
             let ticket = self.waiters.ticket();
             if self.locked.load(Ordering::Acquire) {
@@ -50,12 +50,24 @@ impl<T: ?Sized> SleepMutex<T> {
         self.locked
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()
-            .map(|_| SleepMutexGuard { mutex: self })
+            .map(|_| SleepMutexGuard { mutex: self, bureau: crate::kernel::task::note_mutex_du_bureau() })
+    }
+
+    pub fn est_tenu(&self) -> bool { self.locked.load(Ordering::Acquire) }
+
+    /// Rend ce verrou a la place de son porteur (BOUCHAUD_BUREAU_RELEVE_V1).
+    ///
+    /// # Safety
+    /// Le porteur est l'appelant, son garde a ete abandonne et ne servira plus.
+    pub unsafe fn rend_abandonne(&self) {
+        if self.locked.swap(false, Ordering::Release) { self.waiters.wake_one(); }
     }
 }
 
 pub struct SleepMutexGuard<'a, T: ?Sized> {
     mutex: &'a SleepMutex<T>,
+    /// Pris par le fil du bureau : compte pour sa releve.
+    bureau: bool,
 }
 
 impl<T: ?Sized> Deref for SleepMutexGuard<'_, T> {
@@ -73,6 +85,7 @@ impl<T: ?Sized> DerefMut for SleepMutexGuard<'_, T> {
 
 impl<T: ?Sized> Drop for SleepMutexGuard<'_, T> {
     fn drop(&mut self) {
+        if self.bureau { crate::kernel::task::rend_mutex_du_bureau(); }
         self.mutex.locked.store(false, Ordering::Release);
         self.mutex.waiters.wake_one();
     }

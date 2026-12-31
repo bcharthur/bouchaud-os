@@ -420,6 +420,21 @@ fn essaie(e: &mut Ecran) -> bool {
 
 /// Affiche l'ecran et ne rend la main qu'une fois la session ouverte.
 pub fn demande(raison: Raison) {
+    EN_COURS.store(true, Relaxed);
+    tient(raison);
+    EN_COURS.store(false, Relaxed);
+}
+
+/// L'ecran du mot de passe est affiche.
+static EN_COURS: AtomicBool = AtomicBool::new(false);
+pub fn en_cours() -> bool { EN_COURS.load(Relaxed) }
+
+/// BOUCHAUD_BUREAU_RELEVE_V1 : une session protegee revient verrouillee.
+pub fn apres_une_releve() {
+    if en_cours() { demande(Raison::Verrouillage); } else { verrouille(Raison::Verrouillage); }
+}
+
+fn tient(raison: Raison) {
     let mut comptes_buf = [0u16; MAX_USERS];
     let mut n = users::comptes_proteges(&mut comptes_buf);
     // Le volume ferme suit le mot de passe de root, et n'attend personne d'autre.

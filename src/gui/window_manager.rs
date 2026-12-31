@@ -746,6 +746,7 @@ pub fn run() {
 
 /// Corps du fil noyau du bureau.
 fn fil_bureau() -> ! {
+    task::declare_bureau();
     crate::platform::pc::ecran_faute::point_silencieux("bureau-entree");
     #[cfg(feature = "reference-desktop")]
     crate::serial_println!("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER");
@@ -755,9 +756,24 @@ fn fil_bureau() -> ! {
     crate::drivers::dcn_mode::avant_le_bureau();
     crate::gui::verrou::avant_le_bureau();
     crate::drivers::dcn_mode::delai_depuis_le_bureau();
+    vit()
+}
+
+fn vit() -> ! {
+    crate::gui::reprise::admis();
     boucle();
+    crate::gui::reprise::rend();
+    task::bureau_parti();
     crate::drivers::dcn_curseur::cache();
     task::exit_current(0)
+}
+
+/// BOUCHAUD_BUREAU_RELEVE_V1 : le meme fil, apres une panique. Le mot de passe
+/// d'abord, s'il y en a un.
+pub fn fil_bureau_releve() -> ! {
+    crate::gui::atelier::effets::reprend();
+    crate::gui::verrou::apres_une_releve();
+    vit()
 }
 
 /// Codes de touche du protocole GUI.
@@ -874,10 +890,14 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut smooth = crate::gui::smooth::Barre::default();
-    crate::kernel::portable::demarre();
-    let mut wins: Vec<Win> = Vec::new();
+    // BOUCHAUD_BUREAU_RELEVE_V1 : apres une panique, les fenetres d'avant.
+    let releve = crate::gui::reprise::prends();
+    let premier = releve.is_none();
+    if premier { crate::kernel::portable::demarre(); }
+    let (mut wins, cause_releve): (Vec<Win>, _) = releve.unwrap_or_default();
+    crate::gui::reprise::confie(&mut wins, &mut widgets_visuels, &mut smooth);
     // BOUCHAUD_ATELIER_ACCUEIL_V1 : le bureau prend sa place.
-    if fb::width() != 0 {
+    if premier && fb::width() != 0 {
         widgets_visuels_tente = true;
         widgets_visuels = crate::gui::visuels_widgets::lance(home);
         // La barre entre deja a sa place : sans ce court delai, celle du noyau
@@ -936,7 +956,7 @@ fn boucle() {
     // BOUCHAUD_ATELIER_EFFETS_V1 : ce fil est le seul a toucher l'etat des
     // effets (voir `effets::fil_ok`).
     crate::gui::atelier::effets::adopte_fil();
-    crate::gui::equipe::demarre();
+    if premier { crate::gui::equipe::demarre(); }
     let mut prev_left = false;
     // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
     let mut appuis_vus = mouse::appuis_gauche();
@@ -997,13 +1017,13 @@ fn boucle() {
     // sans Ladybird, lancement DOOM...) : c'est le Terminal « deja ouvert »
     // vu au demarrage. Le Terminal ne s'ouvre plus qu'a la demande.
     #[cfg(not(feature = "reference-desktop"))]
-    if lancement_explicite {
+    if premier && lancement_explicite {
         match window::navigateur_demande(home) {
             Some(fenetre) => ouvre_fenetre(&mut wins, fenetre, &mut degats),
             None => crate::serial_println!("BOUCHAUD_ATELIER_TERMINAL_BOOT_V16 repli_terminal_refuse=1"),
         }
     }
-    for kind in window::fenetres_demandees_au_demarrage() {
+    for kind in window::fenetres_demandees_au_demarrage().into_iter().filter(|_| premier) {
         if kind == window::KIND_CALCULATRICE {
             lance_calculatrice(&mut wins, home, &mut degats);
             continue;
@@ -1016,11 +1036,11 @@ fn boucle() {
     // pour double-cliquer ; `BO_AUTOSTART_DOOM=1` ouvre DOOM comme le ferait
     // l'icone (meme chemin `lance_doom`). Une session normale ne l'exporte pas.
     #[cfg(not(feature = "reference-desktop"))]
-    if crate::shell::exported().iter().any(|e| e == "BO_AUTOSTART_DOOM=1") {
+    if premier && crate::shell::exported().iter().any(|e| e == "BO_AUTOSTART_DOOM=1") {
         lance_doom(&mut wins, home, &mut degats);
     }
     #[cfg(not(feature = "reference-desktop"))]
-    for entree in crate::shell::exported().iter() {
+    for entree in crate::shell::exported().iter().filter(|_| premier) {
         if let Some(chemin) = entree.strip_prefix("BO_AUTOSTART_APP=") {
             let chemin = alloc::string::String::from(chemin);
             lance_application(&mut wins, home, &mut degats, &chemin);
@@ -1091,7 +1111,12 @@ fn boucle() {
     let mut mouvements_vus = crate::drivers::mouse::mouvements();
 
     crate::gui::power_screen::bureau_peint(true);
+    if !premier {
+        crate::kernel::incidents::bureau(&cause_releve, crate::kernel::timer::monotonic_ms(), !wins.is_empty());
+        crate::serial_println!("BOUCHAUD_BUREAU_RELEVE_FAITE fenetres={}", wins.len());
+    }
     while !quit {
+        crate::gui::reprise::essai();
         tours = tours.saturating_add(1);
         if crate::gui::power_screen::ecran_demande() {
             crate::gui::composition::materialise(&wins);

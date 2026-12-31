@@ -110,6 +110,27 @@ fn current_index_raw() -> usize {
     interrupts::without_interrupts(|| CURRENT[local_cpu()].load(Ordering::Acquire))
 }
 
+// BOUCHAUD_BUREAU_RELEVE_V1 : quel fil est le bureau, et combien de verrous
+// dormants il tient. Une lecture d'atomique pour tous les autres fils.
+static BUREAU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(NO_TASK);
+static MUTEX_DU_BUREAU: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Le fil appelant devient le bureau.
+pub fn declare_bureau() { BUREAU.store(current_index_raw(), Ordering::Release); }
+pub fn bureau_parti() { BUREAU.store(NO_TASK, Ordering::Release); }
+pub fn est_le_bureau() -> bool {
+    let b = BUREAU.load(Ordering::Acquire);
+    b != NO_TASK && b == current_index_raw()
+}
+pub fn note_mutex_du_bureau() -> bool {
+    let oui = est_le_bureau();
+    if oui { MUTEX_DU_BUREAU.fetch_add(1, Ordering::Relaxed); }
+    oui
+}
+pub fn rend_mutex_du_bureau() { MUTEX_DU_BUREAU.fetch_sub(1, Ordering::Relaxed); }
+pub fn mutex_du_bureau() -> u32 { MUTEX_DU_BUREAU.load(Ordering::Relaxed) }
+pub fn oublie_mutex_du_bureau() { MUTEX_DU_BUREAU.store(0, Ordering::Relaxed); }
+
 /// Contexte uniquement atomique, lu au moment exact ou un CPU
 /// devient proprietaire. Aucun domaine Process verrouille n'est touche ici.
 // BOUCHAUD_DF_FORENSIC_V1
