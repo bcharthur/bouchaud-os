@@ -111,6 +111,7 @@ fn main() {
 
     images_embarquees(&output);
     commandes_de_fichiers(&output);
+    service_bluetooth(&output);
 
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
@@ -181,8 +182,35 @@ fn commandes_de_fichiers(output: &std::path::Path) {
         .env_remove("RUSTC_WRAPPER").env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS")
         .status().expect("lancer rustc");
     assert!(etat.success(), "{source} ne se construit pas : rustup target add x86_64-unknown-linux-musl");
-    let octets = fs::read(&programme).expect("lire outils");
-    fs::write(output.join("outils.deflate"), miniz_oxide::deflate::compress_to_vec(&octets, 10)).expect("ecrire outils");
+    embarque(&programme, &output.join("outils.deflate"));
+}
+
+/// BOUCHAUD_BLUETOOTHD_V1 : le Bluetooth, un programme que le noyau porte et confine.
+fn service_bluetooth(output: &std::path::Path) {
+    let ici = env::current_dir().expect("depot");
+    let projet = ici.join("userland/services/bluetoothd");
+    println!("cargo:rerun-if-changed=userland/services/bluetoothd");
+    let cible = output.join("bluetoothd");
+    let mut cargo = std::process::Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    // Les reglages du noyau (`target`, `RUSTFLAGS`) ne sont pas les siens. Depuis la
+    // racine, son `.cargo/config.toml` ne s'applique pas.
+    for (nom, _) in env::vars_os() {
+        let nom = nom.to_string_lossy().into_owned();
+        if nom.starts_with("CARGO_") && nom != "CARGO_HOME" && nom != "CARGO_NET_OFFLINE" || nom.starts_with("RUSTC") || nom == "RUSTFLAGS" { cargo.env_remove(nom); }
+    }
+    if let Some(rustc) = env::var_os("RUSTC") { cargo.env("RUSTC", rustc); }
+    let etat = cargo.current_dir("/").args(["build", "--release", "--locked", "--quiet", "--target", "x86_64-unknown-linux-musl", "--manifest-path"])
+        .arg(projet.join("Cargo.toml")).arg("--target-dir").arg(&cible)
+        .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
+        .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--remap-path-prefix={}=.", ici.display()))
+        .status().expect("lancer cargo");
+    assert!(etat.success(), "bluetoothd ne se construit pas");
+    embarque(&cible.join("x86_64-unknown-linux-musl/release/bluetoothd"), &output.join("bluetoothd.deflate"));
+}
+
+fn embarque(programme: &std::path::Path, sortie: &std::path::Path) {
+    let octets = fs::read(programme).expect("lire un programme");
+    fs::write(sortie, miniz_oxide::deflate::compress_to_vec(&octets, 10)).expect("ecrire un programme");
 }
 
 /// Le commit court, lu depuis git au moment de la construction.

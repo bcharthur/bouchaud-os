@@ -127,6 +127,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/taches-bureau
 
+      - name: Bluetooth hors du noyau -- clavier, enceinte, appareil hostile (fausse cle USB)
+        run: |
+          command -v musl-gcc >/dev/null || sudo apt-get install -y -qq musl-tools
+          python3 tools/ci/banc_bluetooth.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/bluetooth
+
       # BOUCHAUD_USB_GESTIONNAIRE_V1 : clavier puis cles branches a chaud,
       # montage, formatage depuis l'interface, ecriture, ejection, arrachage ;
       # `fsck.fat` et `mtype` jugent l'image de la cle hors de la machine.

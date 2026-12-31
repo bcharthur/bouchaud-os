@@ -2,7 +2,7 @@
 //!     rustc --edition 2021 --test -o /tmp/sbc tools/bt/test_sbc.rs && /tmp/sbc
 //! Avec `BO_SBC_SORTIE=dossier`, ecrit aussi `essai.pcm` et `essai.sbc`, pour les
 //! passer a un decodeur exterieur (libsbc 1.3.1, 2026-12-30 : 44 a 49 dB).
-#[path = "../../src/drivers/bluetooth/sbc.rs"]
+#[path = "../../userland/services/bluetoothd/src/sbc.rs"]
 mod sbc;
 use sbc::*;
 

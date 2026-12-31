@@ -1,13 +1,13 @@
 //! Banc hote de l'enceinte Bluetooth : l'automate complet contre une enceinte
 //! SIMULEE, de la recherche au flux.
 //!     rustc --edition 2021 --test -o /tmp/enceinte tools/bt/test_enceinte.rs && /tmp/enceinte
-#[path = "../../src/drivers/bluetooth/enceinte.rs"]
+#[path = "../../userland/services/bluetoothd/src/enceinte.rs"]
 mod enceinte;
-#[path = "../../src/drivers/bluetooth/hci.rs"]
+#[path = "../../userland/services/bluetoothd/src/hci.rs"]
 mod hci;
-#[path = "../../src/drivers/bluetooth/l2cap.rs"]
+#[path = "../../userland/services/bluetoothd/src/l2cap.rs"]
 mod l2cap;
-#[path = "../../src/drivers/bluetooth/sbc.rs"]
+#[path = "../../userland/services/bluetoothd/src/sbc.rs"]
 mod sbc;
 use enceinte::*;
 

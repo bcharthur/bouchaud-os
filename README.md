@@ -153,7 +153,7 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Ethernet (environ 60 Mo/s en réseau local), HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
 | Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Wi-Fi WPA2 | ⚠️ connexion prouvée depuis le laboratoire, pas encore depuis les Réglages | Machine réelle |
-| Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
+| Bluetooth, hors du noyau | ⚠️ recherche sur machine réelle ; clavier et enceinte avec des appareils simulés | Machine réelle / QEMU |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
 | Son des applications natives, mélangé, coupé application par application | ✅ pas de micro | Machine réelle pour la lecture, émulateur pour le mélange |
 | Applications natives (`bo`) : fichiers, réseau, fenêtres, tâches, canaux, permissions, sans POSIX | ✅ [les écrire](docs/current/ECRIRE_UNE_APPLICATION.md) | Machine réelle |

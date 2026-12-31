@@ -842,7 +842,7 @@ pub fn nice(argc: usize, argv: &[&str]) -> i32 {
 }
 
 pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
-    use crate::drivers::bluetooth::{hci, pilote, transport::Usb};
+    use crate::drivers::bluetooth::pilote;
     let sous = if argc > 1 { argv[1] } else { "etat" };
     match sous {
         "etat" => { println!("{}", pilote::resume()); 0 }
@@ -851,16 +851,9 @@ pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
             println!("{}", pilote::resume());
             if e >= pilote::Etape::Amorce { 0 } else { 1 }
         }
-        "scan" => match hci::scanne(&mut Usb, 400) {
-            Ok(v) => {
-                for p in &v {
-                    let a = p.adresse;
-                    println!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi);
-                }
-                println!("{} peripherique(s)", v.len());
-                0
-            }
-            Err(e) => { println!("bluetooth: scan : {:?}", e); 1 }
+        "scan" => match pilote::cherche() {
+            Ok(liste) => { print!("{}", liste); 0 }
+            Err(e) => { println!("bluetooth: {}", e); 1 }
         },
         "connecte" if argc > 2 => {
             let mut a = [0u8; 6];
@@ -868,12 +861,14 @@ pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
             if !ok { println!("bluetooth: adresse AA:BB:CC:DD:EE:FF attendue"); return 1; }
             let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
             let fin = timer::monotonic_ms() + secs * 1000;
-            match pilote::connecte_hid(a, 0, |_| timer::monotonic_ms() < fin) {
+            // 0 : adresse publique, 1 : aleatoire, 2 : une enceinte.
+            let genre = argv.get(4).and_then(|g| g.parse().ok()).unwrap_or(0);
+            match pilote::connecte(a, genre, |_| timer::monotonic_ms() < fin) {
                 Ok(m) => { println!("{}", m); 0 }
                 Err(m) => { println!("bluetooth: {}", m); 1 }
             }
         }
-        _ => { println!("usage: bluetooth [etat|demarre|scan|connecte AA:BB:CC:DD:EE:FF [secondes]]"); 1 }
+        _ => { println!("usage: bluetooth [etat|demarre|scan|connecte AA:BB:CC:DD:EE:FF [secondes [type]]]"); 1 }
     }
 }
 

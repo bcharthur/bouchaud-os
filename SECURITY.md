@@ -22,7 +22,7 @@ Tout ce tableau tourne **dans le noyau**, sauf mention contraire.
 | Entrée | Qui peut l'atteindre | Code | Ce qui l'éprouve déjà |
 |---|---|---|---|
 | Trames Wi‑Fi, balises, poignée WPA2 | toute personne à portée radio | `src/net/wifi`, `src/drivers/network/iwx` | `tools/fuzz/test_radio_fuzz.rs`, `tools/wifi/hote/tests` |
-| Bluetooth : HCI, L2CAP, SMP, ATT, AVDTP | un appareil à portée que l'on choisit | `src/drivers/bluetooth` | les mêmes, `tools/bt` |
+| Bluetooth : HCI, L2CAP, SMP, ATT, AVDTP | un appareil à portée que l'on choisit | `userland/services/bluetoothd`, hors du noyau | les mêmes, `tools/bt`, `tools/ci/banc_bluetooth.py` |
 | Ethernet, IP, TCP, DHCP, DNS | le réseau local, un serveur | `src/net` | `tools/net` |
 | Descripteurs USB, HID, disques GPT et FAT32 | qui branche un appareil | `src/drivers/usb`, `src/fs/{gpt,fat32,cle_usb}.rs` | `tools/fuzz/test_decodeurs_fuzz.rs` |
 | Images PNG | un paquet installé, un fichier ouvert ; toujours dans un programme, jamais dans le noyau | `userland/libs/image/png.rs` | `tools/fuzz/test_radio_fuzz.rs` |

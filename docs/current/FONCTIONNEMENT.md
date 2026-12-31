@@ -83,7 +83,7 @@ Les réglages FIFO du RTL8168h (`regle_le_8168h`) reprennent `rtl_hw_start_8168h
 | RTL8168 | Ethernet du Trigkey | Trames DMA de la carte | Trames vers `net/` ; trames émises | `drivers/network/rtl8168.rs`, `anneau_rx.rs` |
 | e1000 | Ethernet sous QEMU ; façade commune des deux cartes filaires | Idem | Idem | `drivers/network/e1000.rs` |
 | AX200 (iwx) | Wi-Fi du Trigkey | Firmware, trames 802.11 | Liste des réseaux, association WPA2, trames de données | `drivers/network/iwx/`, `net/wifi/` |
-| Bluetooth Intel | Clavier/souris Bluetooth LE | Événements HCI sur USB | Rapports HID vers l'entrée commune | `drivers/bluetooth/` |
+| Bluetooth | Claviers, souris, enceintes | Transferts USB, transmis tels quels à `/bin/bluetoothd` | Rapports HID vers l'entrée commune, son vers le service | `drivers/bluetooth/` ; protocoles dans `userland/services/bluetoothd` |
 | HDA / AC'97 | Son | Échantillons PCM de `/dev/dsp` | Son sur la sortie choisie (`hda_choix.rs`) | `drivers/audio/` |
 | GOP + présentation | Écran du Trigkey : le firmware UEFI fournit un framebuffer linéaire | Rectangles du tampon arrière | Pixels dans la mémoire d'écran | `gui/framebuffer.rs`, `drivers/display/encodage_gop.rs` |
 | DCN (AMD) | Lire la fréquence réelle de l'écran ; son HDMI | Registres OTG du moteur d'affichage (lecture) | Fréquence en mHz pour la cadence du compositeur | `drivers/display/dcn_cadence.rs`, `dcn_audio.rs` |

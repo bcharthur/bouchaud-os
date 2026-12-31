@@ -17,6 +17,7 @@ pub fn qui(image: &str) -> Option<String> {
         "notes-gui" => "Notes",
         "commande" | "commande-gui" | "outils" | "sh" | "bash" => "Le Terminal",
         "desktop" => "Le bureau",
+        "bluetoothd" => "Le Bluetooth",
         "bo-ota" => "Les mises à jour",
         "bo-ia" | "assistant-gui" => "L'Assistant",
         "widget-radios" | "visuels-widgets" => "La météo du bureau",

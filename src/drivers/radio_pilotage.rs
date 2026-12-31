@@ -143,8 +143,7 @@ fn fil_appareil() -> ! {
             APPAREIL_VOULU.load(Ordering::Acquire)
                 && (actif || crate::kernel::timer::monotonic_ms() - debut < 30_000)
         };
-        // Type 2 : une enceinte ou un casque (Bluetooth classique).
-        let issue = if type_adresse == 2 { bluetooth::son::joue(adresse, garde) } else { bluetooth::pilote::connecte_hid(adresse, type_adresse, garde) };
+        let issue = bluetooth::pilote::connecte(adresse, type_adresse, garde);
         crate::serial_println!("BOUCHAUD_BT_APPAREIL fin={:?}", issue);
         let actif = APPAREIL_ACTIF.swap(false, Ordering::AcqRel);
         *RELEVE.lock() = Releve { action: 14, reussie: actif, texte: match issue {
@@ -258,23 +257,9 @@ fn execute(n: u8) -> (bool, String) {
             let e = bluetooth::pilote::demarre();
             (e == bluetooth::pilote::Etape::Amorce, bluetooth::pilote::resume())
         }
-        7 => match bluetooth::hci::scanne(&mut bluetooth::transport::Usb, 400) {
-            Ok(vus) => {
-                let audio = bluetooth::son::cherche();
-                let mut s = alloc::format!("{} peripherique(s)\n", vus.len() + audio.len());
-                for p in audio {
-                    let a = p.adresse;
-                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type=2 {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
-                        p.nom.as_deref().map(lisible).unwrap_or_default());
-                }
-                for p in vus.iter().take(32) {
-                    let a = p.adresse;
-                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type={} {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
-                        p.type_adresse, p.nom.as_deref().map(lisible).unwrap_or_default());
-                }
-                (true, s)
-            }
-            Err(e) => (false, alloc::format!("scan : {:?}\n{}", e, bluetooth::pilote::resume())),
+        7 => match bluetooth::pilote::cherche() {
+            Ok(liste) => (true, liste),
+            Err(e) => (false, alloc::format!("{}\n{}", e, bluetooth::pilote::resume())),
         },
         8 => (true, bluetooth::pilote::resume()),
         9 => internet_par_wifi(),

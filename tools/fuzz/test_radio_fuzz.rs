@@ -10,15 +10,15 @@
 #![allow(dead_code)]
 extern crate alloc;
 
-#[path = "../../src/drivers/bluetooth/att.rs"]
+#[path = "../../userland/services/bluetoothd/src/att.rs"]
 mod att;
-#[path = "../../src/drivers/bluetooth/enceinte.rs"]
+#[path = "../../userland/services/bluetoothd/src/enceinte.rs"]
 mod enceinte;
-#[path = "../../src/drivers/bluetooth/hci.rs"]
+#[path = "../../userland/services/bluetoothd/src/hci.rs"]
 mod hci;
-#[path = "../../src/drivers/bluetooth/l2cap.rs"]
+#[path = "../../userland/services/bluetoothd/src/l2cap.rs"]
 mod l2cap;
-#[path = "../../src/drivers/bluetooth/sbc.rs"]
+#[path = "../../userland/services/bluetoothd/src/sbc.rs"]
 mod sbc;
 #[path = "../../src/net/wifi/trame.rs"]
 mod trame;

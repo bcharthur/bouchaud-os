@@ -1,14 +1,16 @@
 //! Banc hote de la couche HCI Bluetooth contre un controleur SIMULE.
 //!     rustc --edition 2021 --test -o /tmp/hci tools/bt/test_hci.rs && /tmp/hci
-#[path = "../../src/drivers/bluetooth/hci.rs"]
+#[path = "../../src/drivers/bluetooth/choix.rs"]
+mod choix;
+#[path = "../../userland/services/bluetoothd/src/hci.rs"]
 mod hci;
-#[path = "../../src/drivers/bluetooth/intel.rs"]
+#[path = "../../userland/services/bluetoothd/src/intel.rs"]
 mod intel;
-#[path = "../../src/drivers/bluetooth/att.rs"]
+#[path = "../../userland/services/bluetoothd/src/att.rs"]
 mod att;
 #[path = "../../src/drivers/usb/hid/decodage.rs"]
 mod decodage;
-#[path = "../../src/drivers/bluetooth/l2cap.rs"]
+#[path = "../../userland/services/bluetoothd/src/l2cap.rs"]
 mod l2cap;
 use hci::*;
 use std::collections::VecDeque;
@@ -285,7 +287,7 @@ fn la_version_de_l_ax200_se_lit_au_format_d_origine() {
     let boot = [0x37, 0x14, 0x01, 0x06, 0x03, 0, 0, 0, 0];
     let v = intel::lit_version(&boot).unwrap();
     assert_eq!((v.variante, v.revision_materiel, v.mode, v.revision_firmware), (0x14, 1, Mode::BootLoader, 3));
-    assert_eq!(v.chemin_sfi(), "/lib/firmware/intel/ibt-20-1-3.sfi");
+    assert_eq!(v.fichier_sfi(), "ibt-20-1-3.sfi");
     let op = [0x37, 0x14, 0x01, 0x23, 0x03, 0, 0, 0, 0];
     assert_eq!(intel::lit_version(&op).unwrap().mode, Mode::Operationnel);
     assert_eq!(intel::lit_version(&boot[..8]), None, "tronquee");
@@ -447,8 +449,16 @@ fn la_puce_intel_integree_passe_avant_une_cle_usb() {
     // Trigkey, physique 2026-12-10 : la cle TP-Link (Realtek) est enumeree
     // avant l'AX200 integree, et recevait les commandes Intel.
     let (cle, intel_) = (0x2357_0604, 0x8087_0029);
-    assert!(intel::preferer(0, cle), "faute de mieux");
-    assert!(intel::preferer(cle, intel_));
-    assert!(!intel::preferer(intel_, cle));
-    assert!(intel::preferer(intel_, intel_), "re-enumeration apres chargement du firmware");
+    assert!(choix::preferer(0, cle), "faute de mieux");
+    assert!(choix::preferer(cle, intel_));
+    assert!(!choix::preferer(intel_, cle));
+    assert!(choix::preferer(intel_, intel_), "re-enumeration apres chargement du firmware");
+}
+
+#[test]
+fn le_service_n_obtient_que_des_firmwares_bluetooth() {
+    assert!(choix::firmware_permis(b"ibt-20-1-3.sfi"));
+    for non in [&b"ibt-../../../etc/ombre.sfi"[..], b"ibt-20/1.sfi", b"iwlwifi-cc.ucode", b"/ibt-20-1-3.sfi", b"ibt-20-1-3.sfi\0", b"ibt-.sf", b""] {
+        assert!(!choix::firmware_permis(non), "{non:?}");
+    }
 }

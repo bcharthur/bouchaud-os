@@ -16,7 +16,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | 3D | OpenGL et Vulkan en fenêtre seulement. Suites publiques de tests, endurance et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
 | Son | Entendu sur la prise jack. Rien en HDMI (écran sans haut-parleurs probable). |
 | Wi-Fi | Réglable à l'écran ; la connexion avec le bon mot de passe depuis cette page est `NOT_RUN` sur le Trigkey. |
-| Bluetooth | Recherche seulement, aucun appairage qualifié. |
+| Bluetooth | Clavier et enceinte : appairage et usage prouvés avec des appareils simulés seulement ; sur machine réelle, la recherche. |
 | Réglages | Plusieurs pages sont en lecture seule. |
 | Bouchaud Commande | L'application est en anneau 3 ; le shell qui exécute les commandes du système est encore dans le noyau. Une commande qui attend une saisie se lance depuis le shell texte. |
 | Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, creux d'environ 3 s à l'entrée en plein écran. TF1 et SoundCloud ne lisent pas. |

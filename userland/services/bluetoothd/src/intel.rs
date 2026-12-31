@@ -154,12 +154,6 @@ pub fn demande_version<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<u
         .map_err(|e| format!("avec 0xFF : {:?} ; sans parametre : {:?} ; HCI reset : {:?} ; apres reset : {:?}", avec, sans, reset, e))
 }
 
-/// Entre deux controleurs (`vid << 16 | pid`, 0 = aucun), faut-il passer au
-/// nouveau ? L'Intel integre a la priorite : c'est celui dont on a le firmware.
-pub fn preferer(actuel: u32, nouveau: u32) -> bool {
-    actuel == 0 || nouveau >> 16 == 0x8087 || actuel >> 16 != 0x8087
-}
-
 /// Ce que le controleur a bien voulu dire de lui.
 pub enum Sonde {
     /// Reponse a `Read Version` d'Intel.
@@ -213,8 +207,8 @@ fn lit_version_en_champs(retour: &[u8]) -> Option<Version> {
 
 impl Version {
     /// Fichier que ce boot loader attend (`ibt-20-1-3.sfi` sur l'AX200 du Trigkey).
-    pub fn chemin_sfi(&self) -> String {
-        format!("/lib/firmware/intel/ibt-{}-{}-{}.sfi", self.variante, self.revision_materiel, self.revision_firmware)
+    pub fn fichier_sfi(&self) -> String {
+        format!("ibt-{}-{}-{}.sfi", self.variante, self.revision_materiel, self.revision_firmware)
     }
 }
 

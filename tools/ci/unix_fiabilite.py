@@ -206,10 +206,10 @@ def scenario_arborescence() -> tuple[list[str], list[Etape]]:
               attendus=[r"^root:x:0:0:root:/:/bin/sh$", r"^guest:x:1000:1000:guest:/home/guest:/bin/sh$"]),
         Etape("cat-group", "cat /etc/group", attendus=[r"^root:x:0:$", r"^guest:x:1000:$"], lignes=2),
         Etape("cat-resolv", "cat /etc/resolv.conf", attendus=[r"^(nameserver [0-9.]+|# Bouchaud: network not configured)$"], lignes=1),
-        Etape("ls-bin", "ls /bin", attendus=[r"^outils$"], lignes=1),
+        Etape("ls-bin", "ls /bin", attendus=[r"^bluetoothd$", r"^outils$"], lignes=2),
         Etape("ls-usr-bin", "ls /usr/bin", lignes=0),
         Etape("find-etc", "find /etc", lignes=len(etc), toutes=r"^/etc/"),
-        Etape("find-bin", "find /bin", attendus=[r"^/bin/outils$"], lignes=1),
+        Etape("find-bin", "find /bin", attendus=[r"^/bin/bluetoothd$", r"^/bin/outils$"], lignes=2),
         Etape("type-interne", "type ls find cat sh",
               attendus=[rf"^{c} : /bin/outils$" for c in ("ls", "find", "cat")]
               + [r"^sh : "]),

@@ -3629,7 +3629,7 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
     let bluetooth = bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
     if bluetooth > 0 {
         let identite = (vendor as u32) << 16 | product as u32;
-        if crate::drivers::bluetooth::intel::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
+        if crate::drivers::bluetooth::choix::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
             BT_IDENTITE.store(identite, Ordering::Relaxed);
             BT_CONTROLEUR.store(controller.base, Ordering::Relaxed);
             BT_SLOT.store(device.slot_id as usize, Ordering::Relaxed);
