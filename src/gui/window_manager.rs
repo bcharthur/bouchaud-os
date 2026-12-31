@@ -2968,6 +2968,7 @@ fn fond_visible(wins: &[Win], panneau: Option<Rect>, zones: &mut [Rect; fond_ani
     let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain([coins(widget)]).chain(panneau.map(coins))) else {
         return false;
     };
+    crate::gui::atelier::fond_frame::regle_ecart(fond_anime::ecart_ms(&morceaux[..combien], l as i64 * h as i64));
     for m in &morceaux[..combien] {
         zones[*n] = Rect::neuf(m.0, m.1, (m.2 - m.0) as u32, (m.3 - m.1) as u32);
         *n += 1;

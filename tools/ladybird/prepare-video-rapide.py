@@ -49,6 +49,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         EchelleVideo moteur;
         sk_sp<SkData> tampons[3];
         sk_sp<SkImage> derniere;
+        sk_sp<SkImage> bandes[3];
+        int hauts[4] {};
         u32 source { 0 };
         SkColorType couleurs { kUnknown_SkColorType };
     };
@@ -66,8 +68,7 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     auto quatre_octets = [](SkColorType type) { return type == kRGBA_8888_SkColorType || type == kBGRA_8888_SkColorType; };
     // Une page enregistree n'a pas de couleurs a elle : prendre celles de l'ecran.
     auto couleurs = quatre_octets(canvas.imageInfo().colorType()) ? canvas.imageInfo().colorType() : kN32_SkColorType;
-    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType())
-        || place.width() * 2 < pixels.width() || place.height() * 2 < pixels.height())
+    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType()))
         return false;
 
     if (!etat)
@@ -75,6 +76,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     if (!etat->derniere || etat->source != image.uniqueID() || etat->couleurs != couleurs
         || etat->derniere->width() != place.width() || etat->derniere->height() != place.height()) {
         etat->derniere = nullptr;
+        for (auto& bande : etat->bandes)
+            bande = nullptr;
         // `YUVData::to_bitmap` rend un bitmap dit transparent, dont l'alpha vaut
         // toujours 255 : le dire opaque evite un melange pixel par pixel.
         auto infos = pixels.info().makeWH(place.width(), place.height()).makeColorType(couleurs).makeAlphaType(kOpaque_SkAlphaType);
@@ -98,10 +101,24 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         etat->couleurs = couleurs;
         if (!etat->derniere)
             return false;
+        // Des coins arrondis privent toute l'image de la copie directe de Skia : seules
+        // les bandes du haut et du bas, qui les contiennent, la perdent.
+        auto const bord = AK::min(32, place.height() / 3);
+        int const hauts[4] { 0, bord, place.height() - bord, place.height() };
+        for (int i = 0; i < 3; ++i) {
+            etat->hauts[i] = hauts[i];
+            if (hauts[i + 1] == hauts[i])
+                continue;
+            SkPixmap bande(infos.makeWH(place.width(), hauts[i + 1] - hauts[i]), static_cast<u8 const*>((*libre)->data()) + infos.minRowBytes() * hauts[i], infos.minRowBytes());
+            etat->bandes[i] = SkImages::RasterFromPixmap(bande, [](void const*, void* tenu) { delete static_cast<sk_sp<SkData>*>(tenu); }, new sk_sp<SkData>(*libre));
+        }
     }
     canvas.save();
     canvas.resetMatrix();
-    canvas.drawImage(etat->derniere.get(), place.x(), place.y(), SkSamplingOptions(SkFilterMode::kNearest));
+    for (int i = 0; i < 3; ++i) {
+        if (etat->bandes[i])
+            canvas.drawImage(etat->bandes[i].get(), place.x(), place.y() + etat->hauts[i], SkSamplingOptions(SkFilterMode::kNearest));
+    }
     canvas.restore();
     return true;
 }

@@ -25,6 +25,9 @@ struct Source {
     prete: bool,
     /// Instant de la demande en cours.
     demande_ms: Option<u64>,
+    /// La demande d'avant, et l'attente avant la suivante (`fond_anime::ecart_ms`).
+    derniere_ms: u64,
+    ecart_ms: u64,
     fondu: u32,
     rangs: [Vec<u32>; 2],
     /// La soie telle qu'au debut du passage : la recalculer a chaque image
@@ -136,7 +139,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
             crate::serial_println!("BOUCHAUD_FOND_FRAME lance pid={} essai={}", client.pid, essais);
             // SAFETY : comme `source`.
             unsafe {
-                SOURCE = Some(Source { client, prete: false, demande_ms: None, fondu: 0, rangs: [Vec::new(), Vec::new()], soie: Vec::new(), releve_ms: 0 });
+                SOURCE = Some(Source { client, prete: false, demande_ms: None, derniere_ms: 0, ecart_ms: 0, fondu: 0, rangs: [Vec::new(), Vec::new()], soie: Vec::new(), releve_ms: 0 });
             }
         }
         Err(e) => {
@@ -163,11 +166,22 @@ pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
         s.fondu += 1;
         if s.fondu == FONDU { s.soie = Vec::new(); }
     }
-    if s.demande_ms.is_none() && s.client.protocole_actif() {
+    if s.demande_ms.is_none() && maintenant_ms >= s.derniere_ms + s.ecart_ms && s.client.protocole_actif() {
         s.client.envoie_pointeur(souris.0 as i32, souris.1 as i32, 0);
         s.demande_ms = Some(maintenant_ms);
+        s.derniere_ms = maintenant_ms;
     }
     (s.fondu != 0).then_some(neuve)
+}
+
+/// L'attente entre deux demandes, selon ce que les fenetres laissent voir.
+pub fn regle_ecart(ms: u64) {
+    if let Some(s) = source() { s.ecart_ms = ms; }
+}
+
+/// La prochaine demande, si c'est elle qu'on attend.
+pub fn prochaine_demande_ms() -> Option<u64> {
+    source().filter(|s| s.ecart_ms != 0 && s.demande_ms.is_none()).map(|s| s.derniere_ms + s.ecart_ms)
 }
 
 /// Une image attend-elle sa trame ?
