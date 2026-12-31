@@ -36,39 +36,39 @@ extern crate alloc;
 // Les modules du noyau, freres a la racine de ce test : `x509.rs` ecrit
 // `use super::asn1`, `validate.rs` ecrit `use super::roots`. On recree la
 // fratrie plutot que de tordre la source pour lui plaire.
-#[path = "../../src/net/security/tls/asn1.rs"]
+#[path = "../../system/tls-core/src/asn1.rs"]
 #[allow(dead_code)]
 mod asn1;
 #[path = "../../src/net/security/tls/bignum.rs"]
 #[allow(dead_code)]
 mod bignum;
-#[path = "../../src/net/security/tls/ec.rs"]
+#[path = "../../system/tls-core/src/ec.rs"]
 #[allow(dead_code)]
 mod ec;
-#[path = "../../src/net/security/tls/p256.rs"]
+#[path = "../../system/tls-core/src/p256.rs"]
 #[allow(dead_code)]
 mod p256;
-#[path = "../../src/net/security/tls/p384.rs"]
+#[path = "../../system/tls-core/src/p384.rs"]
 #[allow(dead_code)]
 mod p384;
-#[path = "../../src/net/security/tls/rsa.rs"]
+#[path = "../../system/tls-core/src/rsa.rs"]
 #[allow(dead_code)]
 mod rsa;
 #[path = "../../src/net/security/tls/sha256.rs"]
 #[allow(dead_code)]
 mod sha256;
-#[path = "../../src/net/security/tls/sha512.rs"]
+#[path = "../../system/tls-core/src/sha512.rs"]
 #[allow(dead_code)]
 mod sha512;
-#[path = "../../src/net/security/tls/validate.rs"]
+#[path = "../../system/tls-core/src/validate.rs"]
 #[allow(dead_code)]
 mod validate;
-#[path = "../../src/net/security/tls/x509.rs"]
+#[path = "../../system/tls-core/src/x509.rs"]
 #[allow(dead_code)]
 mod x509;
 
 // Le vrai magasin, pour l'epreuve de lisibilite seulement.
-#[path = "../../src/net/security/tls/roots.rs"]
+#[path = "../../system/tls-core/src/roots.rs"]
 #[allow(dead_code)]
 mod roots_embarques;
 

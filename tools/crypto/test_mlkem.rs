@@ -1,9 +1,9 @@
 //! ML-KEM-768 et SHA-3 contre les vecteurs publies par le NIST (ACVP, FIPS 203),
 //! et par recoupement avec le calcul exact (BOUCHAUD_POST_QUANTIQUE_V1).
 //! `rustc --edition 2021 --test tools/crypto/test_mlkem.rs`
-#[path = "../../src/net/security/tls/mlkem.rs"]
+#[path = "../../system/tls-core/src/mlkem.rs"]
 mod mlkem;
-#[path = "../../src/net/security/tls/sha3.rs"]
+#[path = "../../system/tls-core/src/sha3.rs"]
 mod sha3;
 use mlkem::*;
 use sha3::*;

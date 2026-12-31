@@ -5,8 +5,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CA = ROOT / 'src' / 'net' / 'security' / 'tls' / 'ca'
-ROOTS = ROOT / 'src' / 'net' / 'security' / 'tls' / 'roots.rs'
+CA = ROOT / 'system' / 'tls-core' / 'src' / 'ca'
+ROOTS = ROOT / 'system' / 'tls-core' / 'src' / 'roots.rs'
 EXPECTED = {
     'SSL_com_TLS_ECC_Root_CA_2022.der': 'c32ffd9f46f936d16c3673990959434b9ad60aafbb9e7cf33654f144cc1ba143',
     'SSL_com_TLS_RSA_Root_CA_2022.der': '8faf7d2e2cb4709bb8e0b33666bf75a5dd45b5de480f8ea8d4bfe6bebc17f2ed',

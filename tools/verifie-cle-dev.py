@@ -136,9 +136,9 @@ banc = (ROOT / "tools/ci/run_ab_rollback.sh").read_text(encoding="utf-8")
 if "CLES=$(mktemp -d)" not in banc or 'rm -rf "$TRAVAIL" "$CLES"' not in banc:
     errors.append("tools/ci/run_ab_rollback.sh: la cle de banc doit naitre et mourir dans un repertoire temporaire")
 
-racines = (ROOT / "src/net/security/tls/roots.rs").read_text(encoding="utf-8")
+racines = (ROOT / "system/tls-core/src/roots.rs").read_text(encoding="utf-8")
 if 'cfg(not(feature = "banc-ca-dev"))' not in racines or "refusing to build" not in racines:
-    errors.append("src/net/security/tls/roots.rs: garde de construction de la CA de banc absent")
+    errors.append("system/tls-core/src/roots.rs: garde de construction de la CA de banc absent")
 
 mod = (ROOT / "src/kernel/update/mod.rs").read_text(encoding="utf-8")
 if 'cfg(not(feature = "banc-cle-dev"))' not in mod or "refusing to build" not in mod:

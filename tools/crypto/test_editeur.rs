@@ -9,7 +9,7 @@ mod ed25519;
 mod editeur;
 #[path = "../../system/update-core/src/mldsa.rs"]
 mod mldsa;
-#[path = "../../src/net/security/tls/sha3.rs"]
+#[path = "../../system/tls-core/src/sha3.rs"]
 mod sha3;
 use editeur::*;
 
