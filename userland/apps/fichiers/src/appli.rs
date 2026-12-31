@@ -2,6 +2,7 @@
 
 use crate::disque::{self, raison, Corbeille};
 use crate::modele::{self as f, Action, Cible, Entree, Geometrie, Vue};
+use crate::sauvegarde;
 use crate::veille::Veille;
 use bo::saisie::Saisie;
 use bo::{touche, Boite, Corps, Polices, Task};
@@ -138,6 +139,11 @@ impl Appli {
         } else {
             "Effacé à l'extinction"
         }
+    }
+
+    /// La cle USB affichee, s'il y en a une.
+    pub fn cle(&self) -> Option<PathBuf> {
+        sauvegarde::cle_de(&self.dossier, Path::new("/media"))
     }
 
     pub fn etat(&self) -> String {
@@ -323,6 +329,17 @@ impl Appli {
         });
     }
 
+    fn sauvegarde(&mut self, cle: PathBuf) {
+        let sources = ["Documents", "Images"].map(|n| (n, self.accueil.join(n)));
+        self.lance(move |suivi| Fin {
+            message: match sauvegarde::sauvegarde(&sources, &cle, &sauvegarde::jour(), suivi) {
+                Ok(b) => b.phrase(),
+                Err(e) => format!("Sauvegarde incomplète : {} · la prochaine reprendra", raison(&e)),
+            },
+            choisi: None,
+        });
+    }
+
     fn valide_renommage(&mut self) {
         let Some((ancien, saisie)) = self.renomme.take() else { return };
         let nom = saisie.texte().trim().to_string();
@@ -438,6 +455,9 @@ impl Appli {
     // ─── Gestes ────────────────────────────────────────────────────────────
 
     fn cible(&self, p: &Polices, g: &Geometrie, x: i32, y: i32) -> Cible {
+        if self.cle().is_some() && g.sauvegarde().contient(x, y) {
+            return Cible::Sauvegarde;
+        }
         g.cible(x, y, self.entrees.len(), self.vue, self.defil, &self.boites_ariane(p, g).0)
     }
 
@@ -472,6 +492,7 @@ impl Appli {
             }
             Cible::Parent => self.remonte(),
             Cible::Segment(i) => if let Some((d, _)) = self.ariane().get(i).cloned() { self.visite(d); },
+            Cible::Sauvegarde => if let Some(cle) = self.cle() { self.sauvegarde(cle); },
             Cible::VueGrille => self.agit(Action::VueGrille, None),
             Cible::VueListe => self.agit(Action::VueListe, None),
             Cible::Raccourci(i) if self.raccourcis[i] => self.visite(self.chemin_raccourci(i)),

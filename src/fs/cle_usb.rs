@@ -299,6 +299,7 @@ pub fn sous_racine(idx: usize) -> bool {
 
 /// Ecrit maintenant la cle qui porte ce noeud, fichiers ouverts compris. Faux :
 /// la cle ne porte pas l'etat du noeud (retiree, pleine, protegee, en erreur).
+/// Un dossier n'est enregistre que si tout ce qu'il contient l'est.
 pub fn synchronise(idx: usize) -> bool {
     let mut montages = MONTAGES.lock();
     let porteuse = {
@@ -307,7 +308,22 @@ pub fn synchronise(idx: usize) -> bool {
     };
     let Some(m) = porteuse.and_then(|i| montages.get_mut(i)).filter(|m| !m.lecture_seule) else { return false };
     let _ = enregistre(m, true);
-    idx == m.racine || parcourt(m).iter().any(|(c, t)| t.noeud == idx && m.connus.get(c).is_some_and(|k| inchange(k, t)))
+    let trouves = parcourt(m);
+    let dedans = if idx == m.racine { String::new() } else {
+        let Some((c, _)) = trouves.iter().find(|(_, t)| t.noeud == idx) else { return false };
+        c.clone()
+    };
+    trouves.iter().filter(|(c, _)| dedans.is_empty() || c.strip_prefix(dedans.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/')))
+        .all(|(c, t)| m.connus.get(c).is_some_and(|k| inchange(k, t)))
+}
+
+/// Ce que porte la cle ou se trouve `chemin`, pour `statfs` : secteurs pris et
+/// secteurs en tout. `None` : ce chemin n'est pas sur une cle.
+pub fn occupation(chemin: &str) -> Option<(u64, u64)> {
+    let nom = chemin.strip_prefix(RACINE)?.strip_prefix('/')?.split('/').next()?;
+    let vues = VUES.lock();
+    let v = vues.iter().find(|v| v.nom == nom)?;
+    Some((v.total.saturating_sub(v.libres) / 512, v.total / 512))
 }
 
 /// A chaque tour du bureau : lance le travail s'il y en a. Rend dans combien de
@@ -665,13 +681,7 @@ fn applique(m: &mut Montage, f: &mut Fichiers<Cle>, b: &mut Bilan, tout: bool) -
         }).collect();
     for (ancien, neuf) in deplaces {
         let (dossier, nom) = separe(&ancien);
-        let r = f.repertoire(&chemin_fat(dossier)).map_err(raison)?;
-        f.renomme(r, &fichiers::nom_permis(nom).unwrap_or_default(), separe(&neuf).1).map_err(|e| format!("{} : {}", neuf, raison(e)))?;
-        let prefixe = format!("{ancien}/");
-        let suivent: Vec<String> = m.connus.keys().filter(|k| **k == ancien || k.starts_with(&prefixe)).cloned().collect();
-        for k in suivent {
-            if let Some(c) = m.connus.remove(&k) { m.connus.insert(format!("{neuf}{}", &k[ancien.len()..]), c); }
-        }
+        renomme(m, f, &ancien, &neuf)?;
         b.renommes += 1;
     }
 
@@ -691,15 +701,34 @@ fn applique(m: &mut Montage, f: &mut Fichiers<Cle>, b: &mut Bilan, tout: bool) -
     let encore_lues: BTreeSet<u64> = trouves.iter()
         .filter(|(c, t)| t.fiche != 0 && !m.connus.get(*c).is_some_and(|k| k.fiche == t.fiche))
         .map(|(_, t)| t.fiche).collect();
+    let retenu = |m: &Montage, c: &str| {
+        let prefixe = format!("{c}/");
+        m.connus.iter().any(|(k, v)| (k == c || k.starts_with(&prefixe)) && encore_lues.contains(&v.fiche))
+    };
+    // BOUCHAUD_CLE_REMPLACE_V1 -- Deplace, puis remplace au meme endroit : ecrire
+    // le nouveau rendrait les amas que la copie de l'ancien va lire. Il cede son
+    // nom d'abord, puis disparait avec les autres une fois recopie.
+    let cedent: Vec<String> = m.connus.iter()
+        .filter(|(c, k)| trouves.get(*c).is_some_and(|t| t.dossier != k.dossier || (!k.dossier && !inchange(k, t))) && retenu(m, c))
+        .map(|(c, _)| c.clone()).collect();
+    for c in cedent {
+        // Parti avec le dossier au-dessus.
+        if !m.connus.contains_key(&c) { continue; }
+        let mut n = 0;
+        let libre = loop {
+            let essai = joint(separe(&c).0, &format!("bouchaud-ancien-{n}.tmp"));
+            if !m.connus.contains_key(&essai) && !trouves.contains_key(&essai) { break essai; }
+            n += 1;
+        };
+        renomme(m, f, &c, &libre)?;
+    }
     let mut tard = Vec::new();
     let disparus: Vec<String> = m.connus.iter().filter(|(c, k)| !trouves.get(*c).is_some_and(|t| t.dossier == k.dossier))
         .map(|(c, _)| c.clone()).collect();
     for c in disparus {
         // Le dossier au-dessus, supprime, a deja tout emporte.
         if !m.connus.contains_key(&c) { continue; }
-        let prefixe = format!("{c}/");
-        let retenu = m.connus.iter().any(|(k, v)| (*k == c || k.starts_with(&prefixe)) && encore_lues.contains(&v.fiche));
-        if retenu { tard.push(c) } else { supprime(m, f, b, &c)?; }
+        if retenu(m, &c) { tard.push(c) } else { supprime(m, f, b, &c)?; }
     }
 
     // 3. Les dossiers, parents d'abord (l'ordre des chemins le garantit).
@@ -762,6 +791,19 @@ fn applique(m: &mut Montage, f: &mut Fichiers<Cle>, b: &mut Bilan, tout: bool) -
     soucis.map_or(Ok(()), Err)
 }
 
+/// Renomme sur la cle, dans le meme dossier ; ce qu'on en sait suit.
+fn renomme(m: &mut Montage, f: &mut Fichiers<Cle>, ancien: &str, neuf: &str) -> Result<(), String> {
+    let (dossier, nom) = separe(ancien);
+    let r = f.repertoire(&chemin_fat(dossier)).map_err(raison)?;
+    f.renomme(r, &fichiers::nom_permis(nom).unwrap_or_default(), separe(neuf).1).map_err(|e| format!("{} : {}", neuf, raison(e)))?;
+    let prefixe = format!("{ancien}/");
+    let suivent: Vec<String> = m.connus.keys().filter(|k| *k == ancien || k.starts_with(&prefixe)).cloned().collect();
+    for k in suivent {
+        if let Some(c) = m.connus.remove(&k) { m.connus.insert(format!("{neuf}{}", &k[ancien.len()..]), c); }
+    }
+    Ok(())
+}
+
 fn supprime(m: &mut Montage, f: &mut Fichiers<Cle>, b: &mut Bilan, chemin: &str) -> Result<(), String> {
     let (dossier, nom) = separe(chemin);
     let r = f.repertoire(&chemin_fat(dossier)).map_err(raison)?;
@@ -783,6 +825,14 @@ fn allege(m: &mut Montage, f: &mut Fichiers<Cle>) {
         let Ok(Some(e)) = f.element(&chemin_fat(&chemin)) else { continue };
         let Some(c) = m.connus.get_mut(&chemin) else { continue };
         if e.octets == 0 { continue; }
+        // Recopie depuis un autre endroit de la cle, qui vient d'etre efface : son
+        // contenu se lit desormais ici.
+        if backing::cle(c.noeud).is_some() {
+            if backing::disk_len(c.noeud) == Some(e.octets as usize) && ramfs::fs().nodes[c.noeud].version == c.version {
+                c.fiche = adosse(c.noeud, m.numero, m.volume, &e);
+            }
+            continue;
+        }
         let rendu;
         {
             let mut fs = ramfs::fs();

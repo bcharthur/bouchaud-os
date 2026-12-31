@@ -139,4 +139,5 @@ Une clé FAT32 branchée est montée dans `/media/<nom>` par `src/fs/cle_usb.rs`
 - Le système n'écrit sur aucune clé de lui-même. Un accord (`Identite::Accordee`) ne vaut que pour une commande d'écriture ou de vidange, vers un support USB amovible, sans système Bouchaud OS, qui n'a pas servi au démarrage. Les disques internes restent hors de portée ; `tools/verifie-ecriture-interne.py` garde ces chemins.
 - Le formatage n'est accepté que de `/bin/usb-gui`, qui a le foyer, après confirmation.
 - Limites : FAT32 seulement (exFAT et NTFS sont « à formater ») ; au plus 12 000 éléments, au-delà lecture seule ; un fichier modifié est repris en mémoire en entier.
+- Sauvegarde (`BOUCHAUD_SAUVEGARDE_V1`, `userland/apps/fichiers/src/sauvegarde.rs`) : un clic dans Fichiers copie Documents et Images dans « Sauvegarde Bouchaud ». Rien n'est effacé sur la clé ; une version remplacée passe dans `Remplacés/<date>`. Preuve : `tools/ci/banc_sauvegarde.py` (QEMU).
 - Preuves : `tools/fs/test_cle_format.rs` (HOST, coupure à chaque écriture, jugée par `fsck.fat`) ; `tools/ci/banc_usb_bureau.py` (QEMU).

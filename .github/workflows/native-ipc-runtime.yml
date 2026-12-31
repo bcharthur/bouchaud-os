@@ -137,6 +137,14 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/usb-bureau
 
+      # BOUCHAUD_SAUVEGARDE_V1 : sauvegarder ses documents sur la cle, garder les
+      # anciennes versions, refuser ce qui ne tient pas. Meme juge exterieur.
+      - name: Bureau noyau -- sauvegarde sur cle USB (TCG)
+        run: |
+          python3 tools/ci/banc_sauvegarde.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/sauvegarde
+
       # BOUCHAUD_PERMISSIONS_V1 : une application telechargee n'ouvre ni
       # document, ni prise reseau, ni cle sans la reponse de la personne.
       - name: Bureau noyau -- permissions par application (TCG)
@@ -293,6 +301,8 @@ jobs:
             target/taches-bureau/*.png
             target/usb-bureau/serie.log
             target/usb-bureau/*.png
+            target/sauvegarde/serie.log
+            target/sauvegarde/*.png
             target/permissions-bureau/serie.log
             target/permissions-bureau/*.png
             target/journal-bureau/serie.log

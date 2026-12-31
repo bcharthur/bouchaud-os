@@ -29,6 +29,8 @@ pub use super::noms::nom_libre;
 pub const BARRE_H: i32 = 44;
 /// Hauteur de la barre d'etat.
 pub const ETAT_H: i32 = 26;
+/// Largeur du bouton « Sauvegarder Documents et Images ».
+pub const SAUVEGARDE_L: i32 = 236;
 /// Largeur de la barre laterale (quand la fenetre est assez large).
 pub const LATERALE_L: i32 = 176;
 /// En dessous de cette largeur, la barre laterale se replie.
@@ -103,6 +105,8 @@ pub enum Cible {
     VueGrille,
     VueListe,
     Raccourci(usize),
+    /// Sauvegarder sur la cle affichee (BOUCHAUD_SAUVEGARDE_V1).
+    Sauvegarde,
     /// Element `i` de la liste triee du dossier.
     Element(usize),
     /// Contenu, hors de tout element (desselectionne).
@@ -144,6 +148,11 @@ impl Geometrie {
 
     pub const fn etat(&self) -> Boite {
         Boite { x: 0, y: self.h - ETAT_H, w: self.l, h: ETAT_H }
+    }
+
+    /// Le bouton de sauvegarde, au bout de la barre d'etat d'une cle USB.
+    pub const fn sauvegarde(&self) -> Boite {
+        Boite { x: self.l - 6 - SAUVEGARDE_L, y: self.h - ETAT_H + 3, w: SAUVEGARDE_L, h: ETAT_H - 5 }
     }
 
     /// Boite d'un bouton de la barre.
