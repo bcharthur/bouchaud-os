@@ -68,6 +68,8 @@ tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
 # BOUCHAUD_COMMANDE_RING3_V1 : le terminal et son agent.
 tools/release/build_commande.sh "$SORTIE/bin/commande-gui" >/dev/null
+# BOUCHAUD_INSIGHTS_RING3_V1 : l'arbre des services et ce qu'ils consomment.
+tools/release/build_insights.sh "$SORTIE/bin/insights-gui" >/dev/null
 # BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
 tools/release/build_application.sh userland/apps/relais "$SORTIE/usr/share/bouchaud/applications/Relais.bo" >/dev/null
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null

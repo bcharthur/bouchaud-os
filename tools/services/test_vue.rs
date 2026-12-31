@@ -303,7 +303,7 @@ fn les_etats_degrades_se_distinguent_visuellement() {
     assert_ne!(couleur_etat(Etat::Actif), couleur_etat(Etat::Degrade));
     assert_ne!(couleur_etat(Etat::Degrade), couleur_etat(Etat::Panne));
     assert_ne!(couleur_etat(Etat::Actif), couleur_etat(Etat::Panne));
-    assert_eq!(etat_affiche(Etat::Degrade), "Degrade");
+    assert_eq!(etat_affiche(Etat::Degrade), "Dégradé");
 }
 
 #[test]

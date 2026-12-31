@@ -121,6 +121,9 @@ pub enum Genre {
     /// `/bin/commande-gui`, qui a le foyer pour en lancer une
     /// (BOUCHAUD_COMMANDE_RING3_V1).
     Commande = 21,
+    /// Insights demarre ou arrete Nautile (`demarre`, `arrete`). Le bureau
+    /// n'obeit qu'a `/bin/insights-gui`, qui a le foyer.
+    Navigateur = 22,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -176,6 +179,7 @@ impl Genre {
             19 => Genre::Telecharge,
             20 => Genre::DemandeGeste,
             21 => Genre::Commande,
+            22 => Genre::Navigateur,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

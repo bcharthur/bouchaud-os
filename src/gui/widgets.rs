@@ -427,7 +427,6 @@ pub(crate) fn application_active(wins: &[Win]) -> &str {
         return window::epingles().nth(e).map_or("Application", |e| e.0);
     }
     match &w.app {
-        App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
         _ if !w.title.is_empty() => &w.title,
         _ => "Application",
@@ -1299,7 +1298,6 @@ fn draw_window(w: &Win, focused: bool) {
             (largeur > 0 && hauteur > 0)
                 .then(|| crate::gui::windowing::Rect::new(zone.x, zone.y, largeur, hauteur))
         }
-        _ => None,
     };
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que

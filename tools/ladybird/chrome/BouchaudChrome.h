@@ -278,6 +278,7 @@ enum Genre : u16 {
     Telecharge = 19,
     DemandeGeste = 20, // uniquement depuis l'Assistant
     Commande = 21, // uniquement depuis Bouchaud Commande
+    Navigateur = 22, // uniquement depuis Insights
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

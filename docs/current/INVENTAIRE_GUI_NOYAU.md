@@ -61,25 +61,16 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 - **Primitive ajoutée :** `Genre::Commande`, une ligne du shell exécutée par le noyau, acceptée du seul `/bin/commande-gui` au premier plan. Le **shell lui-même reste dans le noyau** : c'est la prochaine étape.
 - **Supprimable :** **supprimé**, avec `App::Terminal` et l'aiguillage du clavier et de la molette vers les vues du noyau.
 
-### `apps/services.rs`, `gui/services.rs` (1 896 lignes)
+### `apps/services.rs`, `apps/insights.rs`, `apps/journal.rs`, `apps/system_info.rs`
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Vue des services et supervision |
-| Dépendances | `kernel::services`, journal |
-| Pourquoi dans le noyau | Lit les tables du noyau |
-| Cible | Ring 3 (client de `serviced` et `logd`, déjà ring 3) |
+| Responsabilité | Vue des services, compteurs, journal, informations système |
+| État | **Fait** : `insights-gui` (l'arbre des services et les compteurs, en une fenêtre), `journal-gui`, `moniteur-gui`. Les quatre fichiers sont **supprimés**. |
 
-- **Primitives nécessaires :** un appel natif « état des services » en lecture.
-- **Supprimable :** `apps/services.rs` (902 lignes).
-
-### `apps/journal.rs`, `insights.rs`, `system_info.rs`, `releve.rs`
-
-| Propriété | Valeur |
-|---|---|
-| Responsabilité | Journal, mesures, informations système |
-| Cible | Ring 3 |
-| État | Journal et Moniteur : **faits** (`journal-gui`, `moniteur-gui`), `journal.rs` et `system_info.rs` **supprimés**. Insights et `releve.rs` (110 lignes) restent : `banc_atelier.py` mesure le bureau avec cette fenêtre. |
+- **Primitives ajoutées :** `/proc/bouchaud/services` (instantané du registre en texte, `kernel::services::texte`, écrit et relu par le même fichier) et `Genre::Navigateur` (démarrer ou arrêter Nautile), accepté du seul `/bin/insights-gui` au premier plan.
+- **Reste dans le noyau :** `gui/services.rs`, qui supervise le navigateur et publie ses mesures.
+- **Le noyau ne dessine plus aucune application.** Il lui reste le bureau lui-même : fenêtres, barre, menus, centre de contrôle.
 
 ### `window_manager.rs`, `window.rs`, `windowing/*` (4 319 lignes)
 
@@ -153,8 +144,8 @@ Chaque étape doit retirer du code noyau, prouvée par un banc. Le chemin de ret
    - `calculator.rs` supprimé (−163 lignes nettes) ;
    - le bureau noyau la lance comme DOOM (`banc_calculatrice_bureau_noyau.py`).
 2. **Fait :** Notes et Rustpad → un éditeur ring 3.
-3. **Journal, Insights, Système, Services → applications ring 3.** Il faut d'abord un appel natif de lecture des compteurs et des services.
-4. **Fichiers → ring 3.**
+3. **Fait :** Journal, Insights, Système, Services → applications ring 3.
+4. **Fait :** Fichiers et Bouchaud Commande → ring 3.
 5. **Le bureau par défaut devient `composited`.** Il faut fond, icônes, menu et barre. Le bureau noyau reste disponible par configuration (retour).
 6. **Retrait de `window_manager.rs`, `windowing/*`, `atelier/*`, `font`/`png`/`icones` du noyau**, une fois l'étape 5 démontrée stable.
 

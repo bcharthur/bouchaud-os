@@ -1035,6 +1035,14 @@ impl Client {
                 if self.image == crate::gui::window_manager::CHEMIN_ASSISTANT { crate::gui::geste::demande(self.pid, charge, self.a_le_focus); }
                 false
             }
+            Genre::Navigateur => {
+                use crate::gui::services::{demande, ARRETER, DEMARRER};
+                let action = match charge { b"demarre" => DEMARRER, b"arrete" => ARRETER, _ => 0 };
+                let acceptee = action != 0 && self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_INSIGHTS;
+                if acceptee { demande(action); }
+                crate::serial_println!("BOUCHAUD_NAVIGATEUR_DEMANDE action={} acceptee={}", action, acceptee as u8);
+                false
+            }
             Genre::Commande => {
                 let permis = self.image == crate::gui::window_manager::CHEMIN_COMMANDE
                     // Le premier echange precede le foyer ; il ne demande rien a executer.

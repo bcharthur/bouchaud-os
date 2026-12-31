@@ -7,11 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # BOUCHAUD_CALCULATRICE_RING3_V1 : `src/gui/apps/calculator.rs` n'existe plus
 # (la Calculatrice est l'application ring 3 `userland/apps/calculatrice`), ni
-# Notes, le Journal, le Moniteur et Fichiers, sortis de meme du noyau. La
+# Notes, le Journal, le Moniteur, Fichiers et Insights, sortis de meme du noyau. La
 # regle vaut pour les interfaces que le NOYAU dessine encore.
 interfaces = [
-    "src/gui/apps/insights.rs",
-    "src/gui/apps/services.rs",
     "src/gui/power_screen.rs",
 ]
 erreurs: list[str] = []

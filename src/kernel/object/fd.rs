@@ -1094,6 +1094,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud/usb" => crate::fs::cle_usb::releve(),
             "bouchaud/permissions" => crate::kernel::security::autorisations::releve(),
             "bouchaud/diagnostic" => crate::kernel::diagnostic::releve().into_bytes(),
+            "bouchaud/services" => crate::gui::apps::releve::services(),
             "bouchaud/osi" => crate::net::releve_osi::texte(),
             "bouchaud/connexions" => crate::net::connexions::texte(),
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees

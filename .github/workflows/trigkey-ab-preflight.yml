@@ -33,6 +33,7 @@ on:
       - 'tools/release/build_bo_ota.sh'
       - 'tools/release/build_fichiers.sh'
       - 'tools/release/build_commande.sh'
+      - 'tools/release/build_insights.sh'
       - 'userland/libs/bo/**'
       - 'userland/apps/fichiers/**'
       - 'userland/services/ota/**'

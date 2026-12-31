@@ -306,11 +306,10 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_PERSONNALISATION => PERSONNALISATION,
             crate::gui::window_manager::CHEMIN_TACHES => TACHES,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
+            crate::gui::window_manager::CHEMIN_INSIGHTS => 7,
             _ => return None,
         },
         App::Navigateur { .. } => 0,
         App::Doom { .. } => 11,
-        App::Services => 5,
-        App::Insights => 7,
     })
 }

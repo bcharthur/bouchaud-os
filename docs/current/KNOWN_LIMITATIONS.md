@@ -17,7 +17,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Wi-Fi | Réglable à l'écran ; la connexion avec le bon mot de passe depuis cette page est `NOT_RUN` sur le Trigkey. |
 | Bluetooth | Recherche seulement, aucun appairage qualifié. |
 | Réglages | Plusieurs pages sont en lecture seule. |
-| Terminal | Ne lance pas de programme externe en attendant sa fin depuis le bureau. |
+| Bouchaud Commande | L'application est en anneau 3 ; le shell qui exécute les commandes du système est encore dans le noyau. Une commande qui attend une saisie se lance depuis le shell texte. |
 | Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, creux d'environ 3 s à l'entrée en plein écran. TF1 et SoundCloud ne lisent pas. |
 | Matériel | Températures, fréquences et puissance lues sur AMD Cezanne seulement, jamais comparées à un autre outil sur la même machine. Pas de ventilateur, pas de gestion d'énergie. |
 | Fond d'écran | Effets automatiques : les nuages s'arrêtent près des objets, un ciel très encombré reste donc presque fixe. Scènes du Workshop et GIF non éprouvés avec les effets. Endurance de plusieurs heures avec les effets : `NOT_RUN`. |

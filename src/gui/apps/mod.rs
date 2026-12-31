@@ -1,14 +1,9 @@
-//! Applications natives du bureau et aiguillage des événements.
-//!
-//! Il n'en reste que deux dans le noyau, des vues de diagnostic : Services et
-//! Insights. Tout le reste, Bouchaud Commande comprise, tourne en anneau 3.
+//! Ce que les applications demandent au bureau. Aucune n'est dans le noyau.
 
 pub(crate) mod releve;
-pub mod insights;
-pub mod services;
 pub(crate) mod terminal_exec;
 
-use crate::gui::window::{App, Win, TITLE_H};
+use crate::gui::window::Win;
 
 // ── Demandes d'ouverture ──────────────────────────────────────────────────────
 //
@@ -53,39 +48,12 @@ pub(crate) fn geste(e: &crate::gui::event::KeyEvent) -> Option<crate::gui::ateli
     })
 }
 
-// ── Souris : clic ─────────────────────────────────────────────────────────────
-
-pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
-    let (x, y) = (mx - w.window.x - 3, my - w.window.y - TITLE_H - 2);
-    match &mut w.app {
-        App::Services => services::click(x, y),
-        _ => {}
-    }
-}
-
 // ── Rendu ─────────────────────────────────────────────────────────────────────
 
 pub(crate) fn draw_app(w: &Win) {
-    let bx = w.x.max(0) as usize + 3;
-    let by = w.y.max(0) as usize + TITLE_H as usize + 2;
-    let bw = w.w as usize - 6;
-    let bh = w.h as usize - TITLE_H as usize - 4;
-    // BOUCHAUD_GFX_CULLING_AMONT_V1
-    //
-    // Le compositeur rappelle ce peintre pour CHAQUE rectangle de degat qui
-    // touche la fenetre -- y compris un degat limite a la barre de titre, a une
-    // bordure ou a l'ombre. Les peintres d'application ne se contentent pas de
-    // poser des pixels : le moniteur lit l'horloge par ports d'E/S et prend les verrous
-    // du tas et de l'ordonnanceur -- le tout sous le gros verrou du noyau.
-    //
-    // La decoupe jetait les pixels ; elle ne pouvait rien contre le travail qui
-    // les produit. Ce test le peut.
-    //
-    // Le rectangle teste est `zone_utile`, pas la boite passee aux peintres :
-    // `compose_client` recopie la surface d'un client sur la zone utile
-    // ENTIERE, qui deborde de deux pixels a gauche et a droite et d'un en haut
-    // et en bas. Tester la boite la plus etroite ecarterait les degats limites
-    // a cette bordure, et personne ne la repeindrait.
+    // BOUCHAUD_GFX_CULLING_AMONT_V1 : le compositeur rappelle cette fonction pour
+    // CHAQUE rectangle de degat qui touche la fenetre, meme limite a sa barre de
+    // titre ou a son ombre. La decoupe jetterait les pixels, pas la recopie.
     let visible = crate::gui::window::zone_utile(w);
     if !crate::gui::framebuffer::decoupe_touche(
         visible.x.max(0) as usize, visible.y.max(0) as usize,
@@ -93,13 +61,7 @@ pub(crate) fn draw_app(w: &Win) {
     ) {
         return;
     }
-    match &w.app {
-        App::Services                       => services::draw(bx, by, bw, bh),
-        App::Insights                       => insights::draw(bx, by, bw, bh),
-        // Le contenu d'un client ring 3 n'est pas dessine : il est *compose*.
-        // Les pixels existent deja, dans la surface partagee.
-        App::Navigateur { client }          => crate::gui::widgets::compose_client(w, client),
-        App::Doom { client }                => crate::gui::widgets::compose_client(w, client),
-        App::Application { client }         => crate::gui::widgets::compose_client(w, client),
-    }
+    // Le contenu d'une application n'est pas dessine : il est *compose*. Les
+    // pixels existent deja, dans la surface partagee.
+    if let Some(client) = w.app.client() { crate::gui::widgets::compose_client(w, client); }
 }

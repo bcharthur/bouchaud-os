@@ -26,6 +26,9 @@ jobs:
       - name: QEMU
         run: |
           tools/ci/apt-installe-ubuntu.sh qemu-system-x86
+      # Le banc construit la fenetre qu'il ouvre (`build_insights.sh`).
+      - name: Chaine Rust epinglee
+        run: rustup toolchain install
       - if: inputs.bootimage_artifact == ''
         uses: actions/download-artifact@v4
         with:

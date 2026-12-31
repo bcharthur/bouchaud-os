@@ -12,7 +12,7 @@
 | DOOM, Calculatrice, toute application du protocole GUI | **ring 3** (`App::Application` générique depuis le 10/11) | `BO_AUTOSTART_APP`, banc GPU |
 | Politique de fenêtres `windowd` (#261) | **ring 3**, testée par IPC | `WINDOWD_RING3_IPC_OK` ; **pas** reliée aux fenêtres réelles |
 | Composition du contenu des fenêtres | **GPU de l'hôte** sous VIRGL (`BOUCHAUD_GPU_COMPOSITION_V2`) ; CPU noyau sinon | [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) |
-| Boucle du bureau (entrées, focus, z-order, chrome, dock, menus, vues Services et Insights) | **fil noyau** `window_manager::boucle` | — |
+| Boucle du bureau (entrées, focus, z-order, chrome, dock, menus) | **fil noyau** `window_manager::boucle` | — |
 
 Conséquence directe de la session du 10/11 : le gestionnaire de fenêtres ne
 traite plus aucune application comme « le navigateur ». Le titre, l'écran de
