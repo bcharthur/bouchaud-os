@@ -3,7 +3,7 @@
 
 Releve sur le Trigkey (YouTube, 1080p60 en accelere, 2026-12-31) : Compositor
 a deux coeurs, fil de la page occupe a 85 %, son en avance sur l'image au
-depart, clics en attente. Six causes, six corrections :
+depart, clics en attente. Neuf causes, neuf corrections :
 
 1. Plus d'images que l'oeil n'en suit (110 par seconde) etaient toutes peintes.
    Au-dela de 77 par seconde sur un ecran rapide, une image sur deux battements.
@@ -19,6 +19,14 @@ depart, clics en attente. Six causes, six corrections :
    donnees et 150 ms de decodage d'avance, deux secondes au plus.
 6. Decodeur en retard : le son continuait seul. Au-dela de 300 ms, l'horloge
    attend l'image. Le seuil double a chaque recidive, jusqu'a deux secondes.
+7. YouTube envoyait de la 4K pour un lecteur de 731 points : rien ne lui disait
+   ce que l'ecran montre. Un format plus grand que l'ecran n'est pas annonce, et
+   MediaCapabilities dit fluide ce qui l'est.
+8. Une image plus de deux fois trop grande est reduite avant d'etre convertie :
+   un octet et demi par point au lieu de quatre.
+9. Un film dont la premiere image est a 33 ms (H.264 a images B) restait noir ou
+   ne partait pas, selon un arrondi. Au debut, une seconde d'ecart est admise,
+   comme dans Chrome.
 
 S'applique apres prepare-fluidite.py, prepare-mse-retrait.py et
 prepare-video-rapide.py.
@@ -133,7 +141,58 @@ void CompositorState::present_contexts_drawing_video_sink(CompositorStateWebCont
     "Libraries/LibWeb/Painting/DisplayListResourceStorage.cpp": [(
         "    RefPtr<Media::VideoSink> sink;\n    mutable DisplayListCachedVideoSinkImageResource cached_image;\n",
         "    RefPtr<Media::VideoSink> sink;\n    mutable DisplayListCachedVideoSinkImageResource cached_image;\n"
-        "    mutable Vector<NonnullRefPtr<Gfx::Bitmap>, 3> tampons; // BOUCHAUD_VIDEO_TENUE_V1\n"), (
+        "    mutable Vector<NonnullRefPtr<Gfx::Bitmap>, 3> tampons; // BOUCHAUD_VIDEO_TENUE_V1\n"
+        "    mutable Vector<u8> plans; // la derniere image, reduite\n"), (
+        "    RefPtr<Gfx::SkiaBackendContext> skia_backend_context;\n    sk_sp<SkImage> image;\n};\n\nstruct DisplayListStoredVideoSinkResource {\n",
+        "    RefPtr<Gfx::SkiaBackendContext> skia_backend_context;\n    sk_sp<SkImage> image;\n    int moities { 0 }; // BOUCHAUD_VIDEO_TENUE_V1\n};\n\nstruct DisplayListStoredVideoSinkResource {\n"), (
+        "static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,",
+        """// BOUCHAUD_VIDEO_TENUE_V1 : combien de fois l'image se divise par deux sans devenir plus
+// petite que ce que l'ecran en montre. Tous les plans restent pairs.
+static int moities_possibles(Gfx::YUVData const& yuv, Gfx::IntSize montree)
+{
+    if (montree.is_empty() || yuv.bit_depth() != 8 || !yuv.subsampling().x() || !yuv.subsampling().y()
+        || yuv.cicp().matrix_coefficients() == Media::MatrixCoefficients::Identity)
+        return 0;
+    int moities = 0;
+    auto taille = yuv.size();
+    while (taille.width() % 4 == 0 && taille.height() % 4 == 0 && taille.width() >= 2 * montree.width() && taille.height() >= 2 * montree.height()) {
+        taille = { taille.width() / 2, taille.height() / 2 };
+        ++moities;
+    }
+    return moities;
+}
+
+// Reduire les plans avant de convertir. Chaque passe ecrit avant ce qui lui reste a lire.
+static ErrorOr<Gfx::YUVData> reduit(Gfx::YUVData const& yuv, int moities, Vector<u8>& plans)
+{
+    auto l = static_cast<size_t>(yuv.size().width());
+    auto h = static_cast<size_t>(yuv.size().height());
+    TRY(plans.try_resize(l * h / 4 * 3 / 2));
+    u8 const* source[3] { yuv.y_data().data(), yuv.u_data().data(), yuv.v_data().data() };
+    for (int i = 0; i < moities; ++i) {
+        l /= 2;
+        h /= 2;
+        u8* sortie[3] { plans.data(), plans.data() + l * h, plans.data() + l * h / 4 * 5 };
+        for (int plan = 0; plan < 3; ++plan) {
+            EchelleVideo::moitie_plan(source[plan], static_cast<int>(plan ? l / 2 : l), static_cast<int>(plan ? h / 2 : h), sortie[plan]);
+            source[plan] = sortie[plan];
+        }
+    }
+    auto octets = plans.span();
+    return Gfx::YUVData::create({ static_cast<int>(l), static_cast<int>(h) }, 8, yuv.subsampling(), yuv.cicp(),
+        octets.slice(0, l * h), octets.slice(l * h, l * h / 4), octets.slice(l * h / 4 * 5, l * h / 4));
+}
+
+static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,"""), (
+        "skia_image_for_video_sink(VideoSinkResourceId id, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context) const\n",
+        "skia_image_for_video_sink(VideoSinkResourceId id, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, Gfx::IntSize montree) const\n"), (
+        "    auto cached_image_matches = [&] {\n        if (!cached_image_storage.image)\n            return false;\n        if (cached_image_storage.pool_id",
+        "    auto const moities = moities_possibles(frame->yuv_data(), montree);\n    auto cached_image_matches = [&] {\n        if (!cached_image_storage.image)\n            return false;\n"
+        "        if (cached_image_storage.moities > moities)\n            return false;\n        if (cached_image_storage.pool_id"), (
+        "    cached_image_storage.skia_backend_context = skia_backend_context;\n    cached_image_storage.image = image;\n",
+        "    cached_image_storage.skia_backend_context = skia_backend_context;\n    cached_image_storage.image = image;\n    cached_image_storage.moities = moities;\n"), (
+        "#include <LibWeb/Painting/DisplayListResourceStorage.h>\n",
+        "#include <LibWeb/Painting/DisplayListResourceStorage.h>\n#include <LibWeb/Painting/EchelleVideo.h>\n"), (
         "        auto bitmap_or_error = frame->yuv_data().to_bitmap();\n",
         """        // BOUCHAUD_VIDEO_TENUE_V1 : un tampon que plus aucune image ne lit ressert.
         cached_image_storage.image = nullptr;
@@ -145,13 +204,111 @@ void CompositorState::present_contexts_drawing_video_sink(CompositorStateWebCont
                 break;
             }
         }
-        auto bitmap_or_error = frame->yuv_data().to_bitmap(libre);
+        auto yuv = frame->yuv_data();
+        if (moities > 0) {
+            if (auto reduite = reduit(yuv, moities, resolved.plans); !reduite.is_error())
+                yuv = reduite.release_value();
+        }
+        auto bitmap_or_error = yuv.to_bitmap(libre);
         if (!bitmap_or_error.is_error() && bitmap_or_error.value() != libre) {
             resolved.tampons.remove_all_matching([](auto const& tampon) { return tampon->ref_count() == 1; });
             if (resolved.tampons.size() < 3)
                 resolved.tampons.append(bitmap_or_error.value());
         }
         libre = nullptr;
+""")],
+
+    "Libraries/LibWeb/Painting/DisplayListResourceStorage.h": [(
+        "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&) const;",
+        "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntSize montree = {}) const;")],
+    "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [(
+        "    auto image = resource_storage().skia_image_for_video_sink(command.video_sink_id, m_skia_backend_context);\n",
+        """    // BOUCHAUD_VIDEO_TENUE_V1 : la taille a l'ecran, inconnue si l'image est tournee.
+    Gfx::IntSize montree;
+    if (auto const matrice = surface().canvas().getTotalMatrix(); matrice.isScaleTranslate()) {
+        auto const ecran = matrice.mapRect(to_skia_rect(command.dst_rect));
+        if (ecran.isFinite() && ecran.width() < 16384 && ecran.height() < 16384)
+            montree = { static_cast<int>(ceilf(ecran.width())), static_cast<int>(ceilf(ecran.height())) };
+    }
+    auto image = resource_storage().skia_image_for_video_sink(command.video_sink_id, m_skia_backend_context, montree);
+""")],
+
+    # 7. Ce que l'ecran peut montrer.
+    "Libraries/LibWeb/MediaSourceExtensions/MediaSource.h": [(
+        "    static bool is_type_supported(Utf16View);\n",
+        "    static bool is_type_supported(Utf16View);\n    static bool depasse_l_ecran(double largeur, double hauteur); // BOUCHAUD_VIDEO_TENUE_V1\n")],
+    "Libraries/LibWeb/MediaSourceExtensions/MediaSource.cpp": [(
+        "#include <LibWeb/HTML/VideoTrackList.h>\n",
+        "#include <LibWeb/HTML/VideoTrackList.h>\n#include <LibWeb/HTML/Window.h>\n"), (
+        "#include <LibWeb/MimeSniff/MimeType.h>\n",
+        "#include <LibWeb/MimeSniff/MimeType.h>\n#include <LibWeb/Page/Page.h>\n"), (
+        "    auto codecs_iter = mime_type->parameters().find(\"codecs\"sv);\n",
+        """    // BOUCHAUD_VIDEO_TENUE_V1 : un site qui precise la taille demande si elle sert.
+    auto const nombre = [&](StringView nom) {
+        auto const trouve = mime_type->parameters().find(nom);
+        return trouve == mime_type->parameters().end() ? 0.0 : trouve->value.bytes_as_string_view().to_number<double>().value_or(0.0);
+    };
+    if (MediaSource::depasse_l_ecran(nombre("width"sv), nombre("height"sv)))
+        return false;
+
+    auto codecs_iter = mime_type->parameters().find("codecs"sv);
+"""), (
+        "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv))\n",
+        "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv)\n"
+        "                && !niveau_depasse_l_ecran(AK::StringUtils::convert_to_uint_from_hex<u32>(nom.substring_view(9, 2)).value_or(0), 42))\n"), (
+        "        if (!codec.starts_with(\"vp9\"sv) && !codec.starts_with(\"vp09\"sv) && !codec.starts_with(\"opus\"sv)) {\n",
+        """        // vp09.<profil>.<niveau>.<bits>
+        if (auto const nom = codec.trim_whitespace(); nom.starts_with("vp09."sv) && nom.length() >= 10
+            && niveau_depasse_l_ecran(nom.substring_view(8, 2).template to_number<u32>().value_or(0), 41)) {
+            had_unsupported_codec = true;
+            return IterationDecision::Break;
+        }
+        if (!codec.starts_with("vp9"sv) && !codec.starts_with("vp09"sv) && !codec.starts_with("opus"sv)) {
+"""), (
+        "static bool is_type_supported(Utf16View type)\n{\n",
+        """// BOUCHAUD_VIDEO_TENUE_V1 : les niveaux au-dela de `limite` (1080p60) ne servent qu'aux
+// images plus grandes que 1920 sur 1080.
+static bool niveau_depasse_l_ecran(u32 niveau, u32 limite)
+{
+    return niveau > limite && MediaSource::depasse_l_ecran(2560, 1440);
+}
+
+static bool is_type_supported(Utf16View type)
+{
+"""), (
+        "bool MediaSource::is_type_supported(Utf16View type)\n{\n",
+        """// BOUCHAUD_VIDEO_TENUE_V1 : en points de l'ecran, dans un sens ou dans l'autre, et jamais
+// moins de 1080p. Un lecteur ne montre pas plus.
+bool MediaSource::depasse_l_ecran(double largeur, double hauteur)
+{
+    double grand = 1920;
+    double petit = 1088;
+    if (auto* window = as_if<HTML::Window>(HTML::current_principal_global_object())) {
+        auto const ecran = window->page().client().screen_rect();
+        double const l = ecran.width().value();
+        double const h = ecran.height().value();
+        grand = max(grand, max(l, h));
+        petit = max(petit, min(l, h));
+    }
+    return max(largeur, hauteur) > grand || min(largeur, hauteur) > petit;
+}
+
+bool MediaSource::is_type_supported(Utf16View type)
+{
+""")],
+    "Libraries/LibWeb/MediaCapabilitiesAPI/MediaCapabilities.cpp": [(
+        "#include <LibWeb/MediaCapabilitiesAPI/MediaCapabilities.h>\n",
+        "#include <LibWeb/MediaCapabilitiesAPI/MediaCapabilities.h>\n#include <LibWeb/MediaSourceExtensions/MediaSource.h>\n"), (
+        "    // FIXME: Actually check this.\n    info.smooth = false;\n",
+        """    // BOUCHAUD_VIDEO_TENUE_V1 : le decodeur logiciel tient 1080p a 60 images par seconde.
+    info.smooth = info.supported;
+    if (configuration.video.has_value()) {
+        auto const& video = configuration.video.value();
+        auto const largeur = static_cast<double>(video.width);
+        auto const hauteur = static_cast<double>(video.height);
+        if (MediaSourceExtensions::MediaSource::depasse_l_ecran(largeur, hauteur) || largeur * hauteur * video.framerate > 1920.0 * 1088 * 61)
+            info.smooth = false;
+    }
 """)],
 
     # 3. IntersectionObserver.
@@ -203,7 +360,17 @@ void CompositorState::present_contexts_drawing_video_sink(CompositorStateWebCont
         "    // Find the first frame at or after the start of the range.\n    size_t remove_start = 0;\n",
         "    // BOUCHAUD_VIDEO_TENUE_V1 : ajout en fin de tampon, le cas courant.\n"
         "    if (start > m_derniere_presentation)\n        return;\n\n"
-        "    // Find the first frame at or after the start of the range.\n    size_t remove_start = 0;\n")],
+        "    // Find the first frame at or after the start of the range.\n    size_t remove_start = 0;\n"), (
+        "        auto max_gap = maximum_time_range_gap();\n        // Dans l'ordre de decodage",
+        "        auto max_gap = maximum_time_range_gap();\n"
+        "        // BOUCHAUD_VIDEO_TENUE_V1 : une seconde admise devant la toute premiere image.\n"
+        "        auto const debut = AK::Duration::from_milliseconds(1000);\n"
+        "        auto const premiere_proche = !m_coded_frames.is_empty() && m_coded_frames[0].decode_timestamp() <= debut;\n"
+        "        // Dans l'ordre de decodage"), (
+        "frame.is_keyframe() && frame.decode_timestamp() - timestamp <= max_gap) {",
+        "frame.is_keyframe() && frame.decode_timestamp() - timestamp <= (i == 0 && premiere_proche ? max(max_gap, debut) : max_gap)) {"), (
+        "future_frame.is_keyframe() && future_frame.timestamp() - timestamp <= max_gap) {",
+        "future_frame.is_keyframe() && future_frame.timestamp() - timestamp <= (best_position == 0 && premiere_proche ? max(max_gap, debut) : max_gap)) {")],
 
     # 5. De l'avance avant de (re)partir.
     "Libraries/LibMedia/PlaybackManager.h": [(
@@ -220,7 +387,8 @@ bool PlaybackManager::a_de_l_avance() const
     if (position + avance >= m_duration)
         return true;
     auto const plage = buffered_time_ranges().range_at_or_after(position);
-    return plage.has_value() && plage->start <= position + AK::Duration::from_milliseconds(100) && plage->end >= position + avance;
+    auto const ecart = AK::Duration::from_milliseconds(position < avance ? 1000 : 100);
+    return plage.has_value() && plage->start <= position + ecart && plage->end >= position + avance;
 }
 
 TimeRanges PlaybackManager::buffered_time_ranges() const

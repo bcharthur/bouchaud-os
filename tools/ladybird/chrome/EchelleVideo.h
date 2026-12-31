@@ -83,8 +83,37 @@ public:
         return presente;
     }
 
+    /// Un plan de `2 l` octets sur `2 h` lignes, moyenne par blocs de 2 : `l` octets sur `h`
+    /// lignes. `sortie` peut etre `source`, ou un endroit avant elle.
+    static void moitie_plan(uint8_t const* source, int l, int h, uint8_t* sortie, bool vectoriel = avx2())
+    {
+        for (int y = 0; y < h; ++y) {
+            auto const* a = source + static_cast<size_t>(y) * 4 * static_cast<size_t>(l);
+            auto const* b = a + 2 * static_cast<size_t>(l);
+            auto* s = sortie + static_cast<size_t>(y) * static_cast<size_t>(l);
+            for (int x = vectoriel ? moitie_plan_avx2(a, b, s, l) : 0; x < l; ++x)
+                s[x] = static_cast<uint8_t>((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1] + 2) >> 2);
+        }
+    }
+
 private:
     static constexpr int MAX = 16384;
+
+    __attribute__((target("avx2"))) static int moitie_plan_avx2(uint8_t const* a, uint8_t const* b, uint8_t* sortie, int l)
+    {
+        auto const un = _mm256_set1_epi8(1);
+        auto const deux = _mm256_set1_epi16(2);
+        auto const seize = [&](int i) __attribute__((target("avx2"), always_inline)) {
+            auto const h = _mm256_maddubs_epi16(_mm256_loadu_si256(reinterpret_cast<__m256i const*>(a + i)), un);
+            auto const d = _mm256_maddubs_epi16(_mm256_loadu_si256(reinterpret_cast<__m256i const*>(b + i)), un);
+            return _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(h, d), deux), 2);
+        };
+        int x = 0;
+        for (; x + 32 <= l; x += 32)
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(sortie + x),
+                _mm256_permute4x64_epi64(_mm256_packus_epi16(seize(2 * x), seize(2 * x + 32)), _MM_SHUFFLE(3, 1, 2, 0)));
+        return x;
+    }
 
     /// Le voisin de gauche (ou du haut) de `i`, et le poids sur 64 du suivant.
     static void place(int i, int source, int cible, int& voisin, int& poids)

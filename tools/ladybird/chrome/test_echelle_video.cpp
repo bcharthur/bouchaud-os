@@ -82,6 +82,24 @@ int main(int argc, char**)
         if (sl == dl && sh == dh)
             for (int y = 0; y < dh; ++y) VERIFIE(std::memcmp(&a[y * pas], &s[static_cast<size_t>(y) * sl], dl * 4) == 0, "identite ligne %d", y);
     }
+    // Un plan reduit de moitie : exact, meme vectoriel, meme sur place.
+    for (auto [l, h] : { std::pair { 960, 540 }, { 480, 270 }, { 33, 3 }, { 7, 1 } }) {
+        auto s = bruit(l, h, 5); // 4 l h octets : un plan de 2 l sur 2 h
+        auto const* o = reinterpret_cast<uint8_t const*>(s.data());
+        std::vector<uint8_t> v(static_cast<size_t>(l) * h), w(v);
+        EchelleVideo::moitie_plan(o, l, h, v.data());
+        EchelleVideo::moitie_plan(o, l, h, w.data(), false);
+        bool exact = v == w;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < l; ++x) {
+                auto const* b = o + 4 * static_cast<size_t>(l) * y + 2 * x;
+                exact &= v[static_cast<size_t>(y) * l + x] == (b[0] + b[1] + b[2 * l] + b[2 * l + 1] + 2) / 4;
+            }
+        auto* place = reinterpret_cast<uint8_t*>(s.data());
+        EchelleVideo::moitie_plan(place, l, h, place);
+        exact &= std::equal(v.begin(), v.end(), place);
+        VERIFIE(exact, "plan %dx%d", l, h);
+    }
     std::vector<uint32_t> uni(64 * 36, 0xff336699), sortie(1920 * 1080);
     e.dessine(uni.data(), 64 * 4, 64, 36, sortie.data(), 1920 * 4, 1920, 1080, false);
     VERIFIE(std::all_of(sortie.begin(), sortie.end(), [](auto p) { return p == 0xff336699; }), "aplat altere");
@@ -96,6 +114,13 @@ int main(int argc, char**)
             for (int i = 0; i < 100; ++i) e.dessine(s.data(), sl * 4, sl, sh, d.data(), dl * 4, dl, dh, true);
             std::printf("%dx%d->%dx%d %.2f ms\n", sl, sh, dl, dh, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count() / 100);
         }
+    if (argc > 1) {
+        auto s = bruit(1920, 1080, 1);
+        std::vector<uint8_t> d(1920 * 1080);
+        auto t = std::chrono::steady_clock::now();
+        for (int i = 0; i < 100; ++i) EchelleVideo::moitie_plan(reinterpret_cast<uint8_t*>(s.data()), 1920, 1080, d.data());
+        std::printf("plan 4K->1080p %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count() / 100);
+    }
     std::printf(echecs ? "%d echec(s)\n" : "echelle video : OK\n", echecs);
     return echecs != 0;
 }
