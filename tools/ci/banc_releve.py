@@ -89,10 +89,11 @@ class Banc(banc_incident.Banc):
         avant = self.taille()
         self.tape("n")
         self.exige(self.attend(r"BOUCHAUD_AVIS pid=\d+ suite=devant", 10, avant) is not None, "la meme application recoit encore le clavier")
-        fin = self.taille()
         time.sleep(3)
+        fin = self.taille()
+        self.tape("n")
         self.exige("BOUCHAUD_INCIDENT application" not in self.texte()[depuis:], "aucune application n'est tombee")
-        self.exige(self.taille() > fin and re.search(ARRET, self.texte()) is None, "et la machine continue")
+        self.exige(self.attend(r"BOUCHAUD_AVIS pid=\d+ suite=devant", 10, fin) is not None and re.search(ARRET, self.texte()) is None, "et la machine continue")
 
     def bilan(self) -> int:
         print(f"BANC_RELEVE bras={self.o.bras} controles_ok={self.oks} echecs={len(self.echecs)}" + "".join(f" | {e}" for e in self.echecs))
