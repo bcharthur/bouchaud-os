@@ -254,43 +254,10 @@ void DisplayListPlayerSkia::play_command(DrawVideoFrame const& command)
         "#include <LibWeb/HTML/VideoTrackList.h>\n#include <LibWeb/HTML/Window.h>\n"), (
         "#include <LibWeb/MimeSniff/MimeType.h>\n",
         "#include <LibWeb/MimeSniff/MimeType.h>\n#include <LibWeb/Page/Page.h>\n"), (
-        "    auto codecs_iter = mime_type->parameters().find(\"codecs\"sv);\n",
-        """    // BOUCHAUD_VIDEO_TENUE_V1 : un site qui precise la taille demande si elle sert.
-    auto const nombre = [&](StringView nom) -> double {
-        auto trouve = mime_type->parameters().find(nom);
-        return trouve == mime_type->parameters().end() ? 0.0 : trouve->value.bytes_as_string_view().to_number<double>().value_or(0.0);
-    };
-    if (MediaSource::depasse_l_ecran(nombre("width"sv), nombre("height"sv)))
-        return false;
-
-    auto codecs_iter = mime_type->parameters().find("codecs"sv);
-"""), (
-        "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv))\n",
-        "                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of(\"42\"sv, \"4d\"sv, \"64\"sv)\n"
-        "                && !niveau_depasse_l_ecran(AK::parse_hexadecimal_number<u32>(nom.substring_view(9, 2)).value_or(0), 42))\n"), (
-        "        if (!codec.starts_with(\"vp9\"sv) && !codec.starts_with(\"vp09\"sv) && !codec.starts_with(\"opus\"sv)) {\n",
-        """        // vp09.<profil>.<niveau>.<bits>
-        if (auto const nom = codec.trim_whitespace(); nom.starts_with("vp09."sv) && nom.length() >= 10
-            && niveau_depasse_l_ecran(nom.substring_view(8, 2).template to_number<u32>().value_or(0), 41)) {
-            had_unsupported_codec = true;
-            return IterationDecision::Break;
-        }
-        if (!codec.starts_with("vp9"sv) && !codec.starts_with("vp09"sv) && !codec.starts_with("opus"sv)) {
-"""), (
-        "static bool is_type_supported(Utf16View type)\n{\n",
-        """// BOUCHAUD_VIDEO_TENUE_V1 : les niveaux au-dela de `limite` (1080p60) ne servent qu'aux
-// images plus grandes que 1920 sur 1080.
-static bool niveau_depasse_l_ecran(u32 niveau, u32 limite)
-{
-    return niveau > limite && MediaSource::depasse_l_ecran(2560, 1440);
-}
-
-static bool is_type_supported(Utf16View type)
-{
-"""), (
         "bool MediaSource::is_type_supported(Utf16View type)\n{\n",
         """// BOUCHAUD_VIDEO_TENUE_V1 : en points de l'ecran, dans un sens ou dans l'autre, et jamais
-// moins de 1080p. Un lecteur ne montre pas plus.
+// moins de 1080p. Ces formats se lisent, si la personne les choisit ; ils ne sont pas
+// annonces fluides, et le reglage automatique d'un site les laisse.
 bool MediaSource::depasse_l_ecran(double largeur, double hauteur)
 {
     double grand = 1920;

@@ -83,6 +83,15 @@ MODIFICATIONS = {
         ("    virtual void flush(Gfx::PaintingSurface&) = 0;\n",
          "    // " + MARQUE + " : le prochain execute() ne joue que ces commandes, un morceau de sa liste.\n"
          "    void joue_seulement(ReadonlyBytes partie) { m_partie = partie; }\n"
+         "    // Duree de chaque genre de dessin ; le contexte (calques, decoupes) a part.\n"
+         "    struct Couts {\n"
+         "        struct Genre {\n            u32 nombre { 0 };\n            i64 dessin_ns { 0 };\n            i64 contexte_ns { 0 };\n        };\n"
+         "        Array<Genre, 256> genres {};\n"
+         "        struct Gros {\n            i64 ns { 0 };\n            u8 genre { 0 };\n            Gfx::IntRect ou;\n        };\n"
+         "        Vector<Gros> gros;\n"
+         "        i64 fin_ns { 0 };\n"
+         "    };\n"
+         "    void mesure_les_couts(Couts* couts) { m_couts = couts; }\n"
          "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"
          "    // Ce qu'un filtre dessine a partir de `rect`, en pixels de la surface. Vide : inconnu.\n"
          "    // L'image de cette video existe et cache tout ce qui est dessous.\n"
@@ -91,7 +100,7 @@ MODIFICATIONS = {
          "    virtual void decoupe_autour(Gfx::IntRect) { }\n"
          "    virtual Optional<Gfx::FloatRect> zone_du_filtre(Gfx::Filter const&, Gfx::FloatMatrix4x4 const&, Gfx::FloatRect const&) const { return {}; }\n"),
         ("    ReadonlyBytes m_current_command_payload;\n",
-         "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n"),
+         "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n    Couts* m_couts { nullptr };\n"),
         ("    struct ReplayPaletteStorage {\n",
          "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
          "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
@@ -247,13 +256,19 @@ MODIFICATIONS = {
                     visible = {};
                     break;
                 }
-                // Un rectangle rentre de 0,3 rayon tient dans l'arrondi.
+                // Un rectangle rentre de 0,3 rayon tient dans l'arrondi, rayon mesure a l'ecran :
+                // la page a pu agrandir le lecteur.
                 if (clip->corner_radii.has_any_radius()) {
                     auto const& r = clip->corner_radii;
                     float rayon = 0;
                     for (auto const& coin : { r.top_left, r.top_right, r.bottom_right, r.bottom_left })
                         rayon = max(rayon, static_cast<float>(max(coin.horizontal_radius, coin.vertical_radius)));
-                    bord->shrink(0.6f * rayon, 0.6f * rayon);
+                    auto const nu = clip->rect.to_type<int>().to_type<float>();
+                    if (nu.is_empty()) {
+                        visible = {};
+                        break;
+                    }
+                    bord->shrink(0.6f * rayon * bord->width() / nu.width(), 0.6f * rayon * bord->height() / nu.height());
                 }
                 visible->intersect(*bord);
             }
@@ -283,6 +298,19 @@ MODIFICATIONS = {
         if (backface_culled[header.context_index.value()])
             return;
 
+        auto const depart = m_couts ? MonotonicTime::now().nanoseconds() : 0;
+        i64 dessin = depart;
+        ScopeGuard const compte = [&] {
+            if (!m_couts)
+                return;
+            auto const fin = MonotonicTime::now().nanoseconds();
+            auto& genre = m_couts->genres[to_underlying(header.type)];
+            ++genre.nombre;
+            genre.contexte_ns += dessin - depart;
+            genre.dessin_ns += fin - dessin;
+            m_couts->gros.append({ fin - depart, to_underlying(header.type), a_l_ecran(header.bounding_rect.to_type<float>(), header.context_index).value_or({}).to_type<int>() });
+        };
+
         bool peint_autour = false;
         if (payload.data() < fin_cachee && header.has_bounding_rect && !header.is_clip && header.type != DisplayListCommandType::ApplyBackdropFilter && !isole(header.context_index)) {
             bool const lettres = first_is_one_of(header.type, DisplayListCommandType::DrawGlyphRun, DisplayListCommandType::PaintTextShadow);
@@ -295,10 +323,14 @@ MODIFICATIONS = {
         }
 """),
         ("        TemporaryChange current_command_payload_change { m_current_command_payload, payload };\n",
-         "        if (peint_autour)\n            decoupe_autour(zone_cachee);\n"
+         "        if (peint_autour)\n            decoupe_autour(zone_cachee);\n        if (m_couts)\n            dessin = MonotonicTime::now().nanoseconds();\n"
          "        ScopeGuard const fin_autour = [&] {\n            if (peint_autour)\n                play_command(Restore {});\n        };\n"
          "        TemporaryChange current_command_payload_change { m_current_command_payload, payload };\n"),
-        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <AK/ScopeGuard.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <AK/ScopeGuard.h>\n#include <AK/Time.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+        ("    restore_to_length(0);\n",
+         "    auto const refermeture = m_couts ? MonotonicTime::now().nanoseconds() : 0; // " + MARQUE + "\n"
+         "    restore_to_length(0);\n"
+         "    if (m_couts)\n        m_couts->fin_ns += MonotonicTime::now().nanoseconds() - refermeture;\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
         ("    canvas.saveLayer(nullptr, nullptr);\n",
@@ -429,6 +461,7 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
          "    struct Coupe {\n        size_t position { 0 };\n        ByteBuffer suite;\n    };\n"
          "    Optional<Coupe> coupe_avant_flou(Gfx::IntRect zone, bool sans_calque_de_page) const;\n"
          "    bool calque_de_page_inutile(Gfx::IntRect zone) const;\n"
+         "    void releve_les_couts(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface const&, Gfx::IntRect zone, CompositedContextResolver const*) const;\n"
          "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
          "    void paint_current_display_list("),
         ("    void invalidate_wheel_event_listener_state(u64 generation);\n",
@@ -700,6 +733,46 @@ Optional<ContextState::Coupe> ContextState::coupe_avant_flou(Gfx::IntRect zone, 
     return Coupe { position, move(suite) };
 }
 
+// Une image sur cent vingt, la meme zone est redessinee a part, par un seul coeur, commande
+// par commande : la console dit ce que chaque genre de dessin coute, et les plus chers.
+void ContextState::releve_les_couts(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface const& surface, Gfx::IntRect zone, CompositedContextResolver const* resolveur) const
+{
+    using namespace Web::Painting;
+    static u32 images = 0;
+    if (++images % 120 != 0)
+        return;
+    auto brouillon = Gfx::PaintingSurface::create_with_size(surface.size(), Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied);
+    brouillon->canvas().clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()));
+    DisplayListPlayer::Couts couts;
+    lecteur.mesure_les_couts(&couts);
+    auto const debut = MonotonicTime::now();
+    lecteur.execute(*m_display_list, visual_context_tree_for_compositing(), m_display_list_resource_storage, m_scroll_state_snapshot, brouillon, &m_canvas_surface_registry, resolveur);
+    auto const total = (MonotonicTime::now() - debut).to_microseconds();
+    lecteur.mesure_les_couts(nullptr);
+    auto nom = [](size_t genre) {
+        switch (static_cast<DisplayListCommandType>(genre)) {
+#define NOM_DE_COMMANDE(commande, methode)  \\
+    case DisplayListCommandType::commande: \\
+        return #commande##sv;
+            ENUMERATE_DISPLAY_LIST_COMMANDS(NOM_DE_COMMANDE)
+#undef NOM_DE_COMMANDE
+        }
+        return "?"sv;
+    };
+    StringBuilder genres;
+    for (size_t i = 0; i < couts.genres.size(); ++i) {
+        auto const& g = couts.genres[i];
+        if (g.dessin_ns + g.contexte_ns >= 50'000)
+            genres.appendff(" {}={}:{}+{}", nom(i), g.nombre, g.dessin_ns / 1000, g.contexte_ns / 1000);
+    }
+    quick_sort(couts.gros, [](auto const& a, auto const& b) { return a.ns > b.ns; });
+    StringBuilder gros;
+    for (size_t i = 0; i < min<size_t>(12, couts.gros.size()); ++i)
+        gros.appendff(" {}@{},{}+{}x{}={}", nom(couts.gros[i].genre), couts.gros[i].ou.x(), couts.gros[i].ou.y(), couts.gros[i].ou.width(), couts.gros[i].ou.height(), couts.gros[i].ns / 1000);
+    warnln("[LB:COUTS] total_us={} zone={}x{} fin_us={}{}", total, zone.width(), zone.height(), couts.fin_ns / 1000, genres.string_view());
+    warnln("[LB:COUTS-GROS]{}", gros.string_view());
+}
+
 // Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
 // comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
 bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
@@ -744,6 +817,7 @@ void ContextState::paint_current_display_list("""),
                 else
                     joue(toile, octets.slice(0, coupe->position));
             })) {
+            releve_les_couts(display_list_player, surface, *damage_rect, composited_context_resolver);
             if (!entiere) {
                 auto& toile = surface.canvas();
                 auto const etat = toile.save();
@@ -759,7 +833,7 @@ void ContextState::paint_current_display_list("""),
 
 """
          "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
-        ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
+        ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <AK/QuickSort.h>\n#include <AK/StringBuilder.h>\n#include <AK/Time.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
     ],
     "Services/Compositor/CompositorState.h": [
         ("    struct VideoSinkState {\n",
