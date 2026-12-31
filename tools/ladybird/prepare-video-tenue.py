@@ -370,7 +370,11 @@ bool MediaSource::is_type_supported(Utf16View type)
         "frame.is_keyframe() && frame.decode_timestamp() - timestamp <= max_gap) {",
         "frame.is_keyframe() && frame.decode_timestamp() - timestamp <= (i == 0 && premiere_proche ? max(max_gap, debut) : max_gap)) {"), (
         "future_frame.is_keyframe() && future_frame.timestamp() - timestamp <= max_gap) {",
-        "future_frame.is_keyframe() && future_frame.timestamp() - timestamp <= (best_position == 0 && premiere_proche ? max(max_gap, debut) : max_gap)) {")],
+        "future_frame.is_keyframe() && future_frame.timestamp() - timestamp <= (best_position == 0 && premiere_proche ? max(max_gap, debut) : max_gap)) {"), (
+        # La date demandee, retenue comme derniere lue, faisait prendre l'ecart jusqu'a
+        # la premiere image pour un trou : lecture bloquee, son seul, image noire.
+        "                best_timestamp = timestamp;\n                break;\n",
+        "                best_timestamp = future_frame.decode_timestamp();\n                break;\n")],
 
     # 5. De l'avance avant de (re)partir.
     "Libraries/LibMedia/PlaybackManager.h": [(
