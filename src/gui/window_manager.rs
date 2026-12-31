@@ -1415,7 +1415,10 @@ fn boucle() {
                     ferme_menu(&mut menu_open, &mut degats);
                 } else {
                     use crate::gui::atelier::session::{action_echap, EchapSansMenu};
-                    match action_echap(!wins.is_empty()) {
+                    // Un client recoit Echap lui-meme : le bureau n'en fait rien.
+                    let prise = client_actif;
+                    match action_echap(prise, !wins.is_empty()) {
+                        EchapSansMenu::PrisParApplication => {}
                         EchapSansMenu::FermerFenetre => {
                             if !ferme_fenetre_du_dessus(&mut wins, &mut degats) {
                                 crate::serial_println!("BOUCHAUD_ATELIER_ECHAP_IGNOREE raison=aucune_fenetre_fermable");
