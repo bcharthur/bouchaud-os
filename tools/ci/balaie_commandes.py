@@ -27,7 +27,7 @@ RACINE = Path(__file__).resolve().parents[2]
 HORS = {
     "elles arretent la machine, c'est leur role": "halt exit reboot poweroff shutdown logout panic-test breakpoint",
     "elles ouvrent un ecran ou attendent une personne":
-        "desktop gui gui-surface installer nano edit su passwd session launch rustrover useradd userdel pybrowser",
+        "desktop gui gui-surface installer nano edit su passwd session launch rustrover useradd userdel",
     "elles injectent une panne ou occupent la machine expres":
         "usbfault compta-injection serie-banc-attend serie-detenteur-suspendu serie-dormeur-masque serie-lente "
         "serie-minuteur-perdu serie-rafale-masquee serie-verrou-suspendu ordo-cession ordo-rejet-injecte "
