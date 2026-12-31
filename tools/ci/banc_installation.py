@@ -65,7 +65,7 @@ class Banc(banc_permissions.Banc):
         """Double-clic sur le fichier `rang` de la grille de Fichiers."""
         x, y, w, h, _, _ = self.geometrie("Fichiers")
         x0, y0 = x + (w - ZONE[0]) // 2, y + h - ZONE[1] - 2
-        self.clique(x0 + 10, y0 + 400)  # la ramene devant
+        self.clique(x0 + 10, y0 + ZONE[1] - 10)  # la barre d'etat : la ramene devant, et rien d'autre
         time.sleep(0.5)
         self.mon.va(x0 + 240 + 104 * (rang % COLONNES), y0 + 91 + 100 * (rang // COLONNES))
         time.sleep(0.4)

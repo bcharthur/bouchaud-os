@@ -49,11 +49,13 @@ pub fn http_complet(r: &[u8]) -> bool {
     let tete = String::from_utf8_lossy(&r[..fin]).to_ascii_lowercase();
     // Ces reponses-la n'ont jamais de corps.
     if matches!(tete.split_whitespace().nth(1), Some("204" | "304")) { return true; }
-    if let Some(n) = tete.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()) {
-        return r.len() - (fin + 4) >= n;
-    }
+    // Les morceaux l'emportent sur une longueur annoncee en plus (RFC 9112, 6.3),
+    // comme dans `analyse` : sinon un corps coupe passerait pour entier.
     if tete.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) {
         return dechunk(&r[fin + 4..]).map(|(_, complet)| complet).unwrap_or(false);
+    }
+    if let Some(n) = tete.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()) {
+        return r.len() - (fin + 4) >= n;
     }
     false
 }
