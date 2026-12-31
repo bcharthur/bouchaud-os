@@ -187,6 +187,39 @@ pub const fn luminance(c: u32) -> u32 {
     (r * 299 + v * 587 + b * 114) / 1000
 }
 
+/// BOUCHAUD_CONTRASTE_V1 : la meme palette, lisible par une vue basse. Textes au
+/// moins a 7 pour 1 sur leur fond (WCAG AAA), traits francs, verre presque plein.
+pub const fn renforcee(p: Palette, a: Apparence) -> Palette {
+    let sombre = matches!(a, Apparence::Sombre);
+    let encre = if sombre { 0xffffff } else { 0x000000 };
+    Palette {
+        encre,
+        encre_douce: if sombre { 0xe4e4ea } else { 0x26262a },
+        encre_tenue: if sombre { 0xb8b8c0 } else { 0x46464c },
+        verre: if sombre { 0x08080c } else { 0xffffff },
+        verre_bas: if sombre { 0x050508 } else { 0xf6f6fa },
+        verre_barre: 0xf4,
+        verre_dock: 0xf4,
+        verre_panneau: 0xf7,
+        lisere: encre,
+        lisere_opacite: 0x90,
+        filet: encre,
+        filet_opacite: 0x90,
+        bordure_fenetre: if sombre { 0xa8a8b0 } else { 0x4c4c52 },
+        separateur: if sombre { 0x84848c } else { 0x6c6c72 },
+        contenu: if sombre { 0x0a0a0d } else { 0xffffff },
+        lateral: if sombre { 0x121216 } else { 0xf4f4f7 },
+        champ: if sombre { 0x000000 } else { 0xffffff },
+        survol: encre,
+        survol_opacite: 0x34,
+        infobulle: if sombre { 0x000000 } else { 0x101014 },
+        infobulle_opacite: 0xf7,
+        infobulle_encre: 0xffffff,
+        indicateur: encre,
+        ..p
+    }
+}
+
 /// Ecart de luminance entre deux couleurs : le texte doit se detacher de sa
 /// matiere (verifie par le test d'hote pour chaque apparence).
 pub const fn contraste(a: u32, b: u32) -> u32 {

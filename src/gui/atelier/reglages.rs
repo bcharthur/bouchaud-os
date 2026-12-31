@@ -97,6 +97,9 @@ fn refait_palettes() {
         };
         [teinte(super::theme::CLAIRE), teinte(super::theme::SOMBRE)]
     };
+    let neuves = if c.contraste {
+        [super::theme::renforcee(neuves[0], Apparence::Claire), super::theme::renforcee(neuves[1], Apparence::Sombre)]
+    } else { neuves };
     *PALETTES.lock() = neuves;
     crate::serial_println!("BOUCHAUD_ATELIER_ACCENT fond={:06x} clair={:06x} sombre={:06x}",
         code & 0xffffff, neuves[0].accent, neuves[1].accent);
@@ -146,6 +149,7 @@ fn applique_choix() {
     let c = choix();
     super::animations::ALLURE.store(c.allure(), Ordering::Relaxed);
     super::animations::SOUPLE.store(c.souple, Ordering::Relaxed);
+    super::loupe::regle(c.zoom);
     refait_palettes();
 }
 

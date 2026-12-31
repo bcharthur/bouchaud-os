@@ -24,6 +24,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Fond d'écran | Effets automatiques : les nuages s'arrêtent près des objets, un ciel très encombré reste donc presque fixe. Scènes du Workshop et GIF non éprouvés avec les effets. Endurance de plusieurs heures avec les effets : `NOT_RUN`. |
 | Stockage | Documents, Images et Téléchargements vont sur 64 Gio, avec versions d'avant, **s'ils étaient vides** ; un dossier déjà rempli reste dans `/persist` : 64 Mio, 2 048 éléments, réécrits d'un bloc, sans versions d'avant. |
 | Chiffrement du disque | À activer dans les Réglages, et sur le grand volume seulement. **Restent en clair** : `/persist` (réglages, mots de passe Wi‑Fi, dossiers non déplacés) et ce que Nautile y garde. Tailles et dates des états se voient. Un disque rendu a pu être modifié sans que cela se remarque. Un SSD garde hors d'atteinte des copies de ses cellules écrites avant le chiffrement. Mot de passe oublié et clé de secours perdue : les fichiers sont perdus. |
+| Accessibilité | Loupe d'écran et contraste renforcé (Personnalisation → Accessibilité). Pas de lecteur d'écran, pas de navigation complète au clavier ; loupe sans effet sur un écran virtio-gpu. |
 | Matériel qualifié | Une seule machine réelle, le Trigkey ([matrice](MATERIEL.md)). |
 | Noyau | Le bureau, les pilotes et la pile réseau tournent avec tous les droits : une faute y emporte la machine. |
 | Cryptographie | Écrite ici, vérifiée contre des vecteurs publics et OpenSSL ; aucun audit extérieur, fuites par le temps d'exécution non mesurées. |

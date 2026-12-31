@@ -1310,6 +1310,25 @@ fn boucle() {
                 sale = true;
                 continue;
             }
+            // BOUCHAUD_LOUPE_V1 : Ctrl+Alt+Plus et Moins agrandissent tout l'ecran,
+            // Ctrl+Alt+0 le rend. Les touches voisines du clavier francais comptent.
+            if evenement.modificateurs.ctrl && evenement.modificateurs.alt {
+                let zoom = crate::gui::atelier::reglages::choix().zoom;
+                let neuf = match k {
+                    Key::Char(b'+' | b'=') => Some(zoom.saturating_add(1).min(5)),
+                    Key::Char(b'-' | b'6') => Some(zoom.saturating_sub(1)),
+                    Key::Char(b'0') => Some(0),
+                    _ => None,
+                };
+                if let Some(neuf) = neuf {
+                    TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                    if neuf != zoom && crate::gui::atelier::reglages::personnalise(&alloc::format!("zoom={neuf}")) {
+                        degats.tout();
+                        sale = true;
+                    }
+                    continue;
+                }
+            }
             // BOUCHAUD_ALT_TAB_V1 : Alt+Tab passe a la fenetre visible juste sous
             // celle du dessus ; repete, il alterne entre les deux dernieres
             // (ordre d'usage). Les fenetres reduites sont sautees : le Dock
@@ -1538,6 +1557,11 @@ fn boucle() {
             );
             for (rect, cible) in traces.iter() {
                 degats.ajoute(origine_de(cible), rect);
+            }
+            crate::gui::atelier::loupe::vise(mxu, myu);
+            if crate::gui::atelier::loupe::active() {
+                // La vue suit : un point suffit a la faire represente toute entiere.
+                degats.ajoute(Origine::Curseur, crate::gui::protocole::Rect { x: mx, y: my, largeur: 1, hauteur: 1 });
             }
             derniere_souris = (mxu, myu);
             derniers_boutons = boutons;
