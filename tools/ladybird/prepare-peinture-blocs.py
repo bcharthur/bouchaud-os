@@ -12,13 +12,20 @@ ses descendants. Tant qu'aucun n'a ete invalide, la plage est recopiee d'un bloc
 Ce qui invalide un bloc :
   - un descendant invalide (`invalidate_paint_cache` remonte jusqu'a la racine) ;
   - un ordre de peinture reconstruit (mise en page, z-index, position) ;
-  - un arbre de contextes visuels reconstruit ;
+  - un arbre de contextes visuels de forme differente, ou renumerote ;
   - toute demande de repeinture qui ne designe pas un element precis ;
   - un masque ou un fond fixe dans le sous-arbre : jamais repris d'un bloc.
 
 Defaut d'origine corrige au passage, trouve par l'oracle : le fond de la racine
 couvrait la zone visible au moment du dessin et restait en cache apres un
 defilement. Il couvre maintenant toute la page, sans cache.
+
+Une mise en page PARTIELLE ne reconstruit que ce qu'elle touche. Relevee sur le
+Trigkey le 2026-12-31, video YouTube agrandie, commandes visibles : une petite
+mise en page par image refaisait l'ordre de peinture de tout le document, donc
+tous les blocs, soit 19 ms par image et 97 % du fil de la page. Seul est refait
+le contexte d'empilement qui entoure la racine de cette mise en page ; les blocs
+qui contiennent cette racine sont perimes, les autres restent vrais.
 
 Un bloc recopie laisse les caches de ses elements dates d'un ancien rendu. Le
 bloc retient ou ses elements ont ete enregistres (`interieur`) : quand il faut y
@@ -111,7 +118,22 @@ class WEB_API DisplayListRecordingContext {
     static constexpr size_t phases_de_bloc = 4;
     BlocPeinture& bloc_peinture(size_t phase) const;
     void perime_blocs() const;
+
+    // Un bloc garde les numeros de contexte de ses elements : ils ne doivent pas bouger.
+    struct NumerosDeContexte {
+        VisualContextIndex soi, descendants, defilement;
+        bool operator==(NumerosDeContexte const&) const = default;
+    };
+    NumerosDeContexte numeros_de_contexte() const { return { m_accumulated_visual_context_index, m_accumulated_visual_context_for_descendants_index, m_own_scroll_node_index }; }
+    // Rend vrai s'ils etaient deja poses.
+    bool pose_contextes()
+    {
+        bool const avant = m_contextes_poses;
+        m_contextes_poses = true;
+        return avant;
+    }
 """),
+        ("    bool m_inline : 1 { false };\n", "    bool m_inline : 1 { false };\n    bool m_contextes_poses : 1 { false }; // " + MARQUE + "\n"),
         ("    Optional<CachedCommandRange> valid_cached_commands(PaintPhase, u64 source_display_list_id, bool phase_has_empty_effective_clip) const;\n",
          "    Optional<CachedCommandRange> valid_cached_commands(PaintPhase, u64 source_display_list_id, bool phase_has_empty_effective_clip, DecalageBloc const&) const;\n"),
         ("    Optional<HitTestItemRange> valid_cached_hit_test_items(PaintPhase, u64 source_hit_test_display_list_id) const;\n",
@@ -122,6 +144,7 @@ class WEB_API DisplayListRecordingContext {
         ("namespace Web::Painting {\n", "namespace Web::Painting {\n\nstruct DecalageBloc; // " + MARQUE + "\n"),
     ],
     P + "Paintable.cpp": [
+        ("    m_fixed_background_visual_context = {};\n\n", "    m_fixed_background_visual_context = {};\n    m_contextes_poses = false;\n\n"),
         ("            canvas_rect.unite(overflow_rect.value());\n        resolved_background.background_rect",
          "            canvas_rect.unite(overflow_rect.value());\n"
          "        // Le compositeur defile sans nous : couvrir des maintenant toute la page.\n"
@@ -182,14 +205,115 @@ void Paintable::perime_blocs() const
     P + "ViewportPaintable.h": [
         ("    void invalidate_all_cached_paint();\n",
          "    void invalidate_all_cached_paint();\n"
-         "    u64 constructions_arbre_visuel() const { return m_accumulated_visual_context_tree_build_count; } // " + MARQUE + "\n"),
+         "    // " + MARQUE + " : change quand un arbre visuel n'a plus la meme forme, ou les memes numeros.\n"
+         "    u64 constructions_arbre_visuel() const { return m_arbres_visuels_differents; }\n"
+         "    void contexte_a_refaire(Paintable& boite) { m_contextes_a_refaire.append(boite); }\n"
+         "    void contextes_renumerotes() { m_contextes_renumerotes = true; }\n"),
+        ("    void build_stacking_context_tree();\n",
+         "    void build_stacking_context_tree(bool perime = true);\n"
+         "    bool refait_contexte(Paintable&);\n"
+         "    void range_les_descendants(Paintable&, bool perime);\n"
+         "    Vector<WeakPtr<Paintable>> m_contextes_a_refaire;\n"
+         "    u64 m_arbres_visuels_differents { 0 };\n"
+         "    bool m_contextes_renumerotes { false };\n"),
     ],
     P + "ViewportPaintable.cpp": [
-        ("    set_stacking_context(StackingContext::create(*this, nullptr, 0));\n",
-         "    set_stacking_context(StackingContext::create(*this, nullptr, 0));\n"
-         "    perime_blocs(); // " + MARQUE + " : l'ordre de peinture change\n"),
-        ("        paintable_box.invalidate_stacking_context();\n",
-         "        paintable_box.invalidate_stacking_context();\n        paintable_box.perime_blocs();\n"),
+        ("    if (stacking_context())\n        return;\n    build_stacking_context_tree();\n}\n\n"
+         "void ViewportPaintable::build_stacking_context_tree()\n{\n"
+         "    set_stacking_context(StackingContext::create(*this, nullptr, 0));\n\n"
+         "    Vector<PaintableWithLines*> blocks_with_inline_box_pieces;\n    size_t index_in_tree_order = 1;\n"
+         "    for_each_in_subtree_of_type<Paintable>([&](auto& paintable_box) {\n"
+         "        paintable_box.invalidate_stacking_context();\n",
+         """    // BOUCHAUD_PEINTURE_BLOCS_V1
+    auto a_refaire = move(m_contextes_a_refaire);
+    m_contextes_a_refaire.clear();
+    if (!stacking_context()) {
+        build_stacking_context_tree();
+        return;
+    }
+    for (auto const& faible : a_refaire) {
+        auto boite = faible.strong_ref();
+        if (!boite || !refait_contexte(*boite)) {
+            build_stacking_context_tree();
+            return;
+        }
+    }
+    if (!a_refaire.is_empty() && Core::Environment::has("LADYBIRD_VERIFY_DISPLAY_LIST_CACHE"sv)) [[unlikely]] {
+        StringBuilder partiel, entier;
+        stacking_context()->dump(partiel);
+        build_stacking_context_tree(false);
+        stacking_context()->dump(entier);
+        VERIFY(partiel.string_view() == entier.string_view());
+    }
+}
+
+// Refait ce seul contexte, a sa place dans son parent. Faux : tout est a refaire.
+bool ViewportPaintable::refait_contexte(Paintable& boite)
+{
+    auto const ancien = boite.stacking_context();
+    auto parent = ancien ? ancien->parent() : RefPtr<StackingContext> {};
+    if (!parent)
+        return false;
+    auto const place = parent->m_children.find_first_index_if([&](auto const& enfant) { return enfant.ptr() == ancien.ptr(); });
+    if (!place.has_value())
+        return false;
+    auto neuf = adopt_ref(*new StackingContext(boite, parent, ancien->m_index_in_tree_order));
+    parent->m_children[*place] = neuf;
+    boite.set_stacking_context(neuf);
+    range_les_descendants(boite, false);
+    neuf->sort();
+    if (auto* lignes = as_if<PaintableWithLines>(boite); lignes && !lignes->inline_box_pieces().is_empty())
+        lignes->assign_fragment_ownership();
+    return true;
+}
+
+void ViewportPaintable::build_stacking_context_tree(bool perime)
+{
+    set_stacking_context(StackingContext::create(*this, nullptr, 0));
+    if (perime)
+        perime_blocs(); // l'ordre de peinture change
+    range_les_descendants(*this, perime);
+    stacking_context()->sort();
+}
+
+// Donne a chaque descendant de `racine` son contexte, et le range dans celui qui l'entoure.
+void ViewportPaintable::range_les_descendants(Paintable& racine, bool perime)
+{
+    Vector<PaintableWithLines*> blocks_with_inline_box_pieces;
+    size_t index_in_tree_order = 1;
+    racine.for_each_in_subtree_of_type<Paintable>([&](auto& paintable_box) {
+        paintable_box.invalidate_stacking_context();
+        if (perime)
+            paintable_box.perime_blocs();
+"""),
+        ("    stacking_context()->sort();\n\n    for (auto* block : blocks_with_inline_box_pieces)\n        block->assign_fragment_ownership();\n}\n",
+         "    for (auto* block : blocks_with_inline_box_pieces)\n        block->assign_fragment_ownership();\n}\n"),
+        ("    auto visual_context_tree = build_accumulated_visual_context_tree(*this);\n",
+         "    m_contextes_renumerotes = false; // " + MARQUE + "\n"
+         "    auto visual_context_tree = build_accumulated_visual_context_tree(*this);\n"),
+        ("    if (is_compatible) {\n        visual_context_tree.reuse_version_from(",
+         "    if (!is_compatible || m_contextes_renumerotes)\n        ++m_arbres_visuels_differents;\n"
+         "    if (is_compatible) {\n        visual_context_tree.reuse_version_from("),
+        ("#include <LibWeb/DOM/Document.h>\n", "#include <LibCore/Environment.h>\n#include <LibWeb/DOM/Document.h>\n"),
+    ],
+    P + "AccumulatedVisualContext.cpp": [
+        ("        auto& layout_node = paintable_box.layout_node();\n\n        paintable_box.set_enclosing_scroll_node_index({});\n",
+         "        auto& layout_node = paintable_box.layout_node();\n"
+         "        auto const numeros = paintable_box.numeros_de_contexte(); // " + MARQUE + "\n\n"
+         "        paintable_box.set_enclosing_scroll_node_index({});\n"),
+        ("        paintable_box.set_visual_context_node_range(first_visual_context_node_index, visual_context_tree.nodes().size());\n"
+         "        auto absolute_position_nearest_scroll_nodes",
+         "        paintable_box.set_visual_context_node_range(first_visual_context_node_index, visual_context_tree.nodes().size());\n"
+         "        // Une boite que la mise en page vient de refaire n'etait dans aucun bloc.\n"
+         "        if (paintable_box.pose_contextes() && paintable_box.numeros_de_contexte() != numeros)\n"
+         "            viewport_paintable.contextes_renumerotes();\n"
+         "        auto absolute_position_nearest_scroll_nodes"),
+    ],
+    "Libraries/LibWeb/Layout/LayoutRustBridge.cpp": [
+        ("    root.document().invalidate_stacking_context_tree();\n",
+         "    root.document().perime_autour(root); // " + MARQUE + "\n"),
+        ("    box.document().invalidate_stacking_context_tree();\n",
+         "    box.document().perime_autour(box);\n"),
     ],
     P + "HitTestDisplayList.cpp": [
         ("        // SVG subtrees are recorded outside per-paintable captures, so path-bearing items are never spliced.\n"
@@ -315,7 +439,8 @@ void StackingContext::parcourt_descendants(DisplayListRecordingContext& context,
     "Libraries/LibWeb/DOM/Document.h": [
         ("    void set_needs_to_record_display_list();\n",
          "    void set_needs_to_record_display_list();\n"
-         "    void repeint_un_element(Badge<Painting::Paintable>, InvalidateDisplayList); // " + MARQUE + "\n"),
+         "    void repeint_un_element(Badge<Painting::Paintable>, InvalidateDisplayList); // " + MARQUE + "\n"
+         "    void perime_autour(Layout::Box const& racine);\n"),
         ("    void set_needs_repaint(InvalidateDisplayList = InvalidateDisplayList::Yes);\n",
          "    void set_needs_repaint(InvalidateDisplayList = InvalidateDisplayList::Yes);\n"
          "    u64 m_repeintures_sans_element { 1 };\n"),
@@ -331,10 +456,52 @@ void Document::repeint_un_element(Badge<Painting::Paintable>, InvalidateDisplayL
     m_repeintures_sans_element = avant;
 }
 
+// Une mise en page partielle va refaire `racine`. L'ordre de peinture n'est a
+// refaire que dans le contexte qui l'entoure, et seuls ses ancetres la contiennent.
+void Document::perime_autour(Layout::Box const& racine)
+{
+    auto vue = unsafe_paintable();
+    if (!vue || !vue->stacking_context())
+        return; // tout est deja a refaire
+    auto boite = racine.paintable();
+    Painting::Paintable* contexte = nullptr;
+    for (Painting::Paintable* p = boite ? const_cast<Painting::Paintable*>(boite.ptr()) : nullptr; p; p = p->parent_ptr()) {
+        p->perime_blocs();
+        // Une boite en ligne se dessine aussi par le bloc qui porte ses lignes.
+        if (!contexte && p != boite.ptr() && p->stacking_context() && !p->is_inline())
+            contexte = p;
+    }
+    if (!contexte || contexte->is_viewport_paintable())
+        invalidate_stacking_context_tree();
+    else
+        vue->contexte_a_refaire(*contexte);
+}
+
 void Document::set_needs_to_record_display_list()
 {
     ++m_repeintures_sans_element;
 """),
+        ("    m_layout_root->invalidate_text_blocks_cache();\n\n    invalidate_stacking_context_tree();\n",
+         "    m_layout_root->invalidate_text_blocks_cache();\n\n"
+         "    // " + MARQUE + " : `perime_autour` a deja dit ce qu'une mise en page partielle change.\n"
+         "    auto const repeintures = m_repeintures_sans_element;\n"
+         "    if (layout_tree_changed == LayoutTreeChanged::Yes)\n        invalidate_stacking_context_tree();\n"),
+        ("    m_document->set_needs_repaint();\n}\n\nstatic void propagate_scrollbar_width_to_viewport(",
+         "    m_document->set_needs_repaint();\n"
+         "    if (layout_tree_changed == LayoutTreeChanged::No)\n        m_repeintures_sans_element = repeintures;\n"
+         "}\n\nstatic void propagate_scrollbar_width_to_viewport("),
+        # Les boites collantes se cherchaient dans tout l'arbre de mise en page, a
+        # chaque reconstruction : l'arbre peint le sait sans lire aucun style.
+        ("static void rebuild_sticky_insets(Layout::Node const& root)\n{\n    root.for_each_in_inclusive_subtree([&](auto& layout_node) {\n"
+         "        auto const* node_with_style = as_if<Layout::NodeWithStyle>(layout_node);\n"
+         "        if (!node_with_style || !node_with_style->is_sticky_position())\n            return TraversalDecision::Continue;\n\n"
+         "        auto paintable = const_cast<Layout::Node&>(layout_node).paintable();\n        auto* box_paintable = paintable.ptr();\n"
+         "        if (!box_paintable)\n            return TraversalDecision::Continue;\n",
+         "static void rebuild_sticky_insets(Painting::ViewportPaintable& root)\n{\n    root.for_each_in_inclusive_subtree([&](auto& paintable) {\n"
+         "        if (!paintable.is_sticky_position())\n            return TraversalDecision::Continue;\n"
+         "        auto* box_paintable = &paintable;\n        auto const* node_with_style = &paintable.layout_node();\n"),
+        ("            if (m_layout_root)\n                rebuild_sticky_insets(*m_layout_root);\n",
+         "            rebuild_sticky_insets(*paintable);\n"),
         ("    context.set_paint_command_cache_mode(cache_mode);\n",
          "    context.set_paint_command_cache_mode(cache_mode);\n"
          "    if (cache_mode == Painting::PaintCommandCacheMode::ReadWrite) // " + MARQUE + "\n"

@@ -59,7 +59,9 @@ MODIFICATIONS = {
         ("    entries: RefCell<Vec<Option<std::rc::Rc<FcRunCacheEntry>>>>,\n}\n",
          "    entries: RefCell<Vec<Option<std::rc::Rc<FcRunCacheEntry>>>>,\n"
          "    // " + MARQUE + " : resultats des passes de mesure, par emplacement.\n"
-         "    mesures: RefCell<Vec<Vec<std::rc::Rc<FcRunCacheEntry>>>>,\n}\n\n"
+         "    mesures: RefCell<Vec<Vec<std::rc::Rc<FcRunCacheEntry>>>>,\n"
+         "    /// Resultats ranges depuis le dernier balayage, et gardes par lui.\n"
+         "    neuves: Cell<usize>,\n    vivantes: Cell<usize>,\n}\n\n"
          "/// Mesures gardees par bloc ; la plus ancienne cede la place.\n"
          "const MESURES_PAR_BLOC: usize = 32;\n"),
         ("            *entry = None;\n        }\n    }\n\n",
@@ -76,11 +78,22 @@ MODIFICATIONS = {
          "        if mesures.len() <= slot as usize {\n            mesures.resize_with(slot as usize + 1, Vec::new);\n        }\n"
          "        let connues = &mut mesures[slot as usize];\n"
          "        if connues.len() >= MESURES_PAR_BLOC {\n            connues.remove(0);\n        }\n"
-         "        connues.push(entry);\n    }\n\n"),
+         "        connues.push(entry);\n        self.neuves.set(self.neuves.get() + 1);\n    }\n\n"),
+        ("        entries[slot as usize] = Some(entry);\n",
+         "        entries[slot as usize] = Some(entry);\n        self.neuves.set(self.neuves.get() + 1);\n"),
+        # Le balayage ne rend que de la memoire, une entree perimee n'etant jamais
+        # relue, et coute autant que tout le cache : a chaque image d'une page de
+        # YouTube, il prenait plus que la mise en page partielle qu'il suivait.
+        ("    pub(crate) fn retain_entries(&self, mut keep: impl FnMut(u32, FcRunCacheValidity) -> bool) {\n",
+         "    pub(crate) fn retain_entries(&self, mut keep: impl FnMut(u32, FcRunCacheValidity) -> bool) {\n"
+         "        // Attendre qu'un quart du cache soit neuf : il ne depasse pas cette marge.\n"
+         "        if self.neuves.get() < 512 + self.vivantes.get() / 4 {\n            return;\n        }\n"
+         "        self.neuves.set(0);\n        let mut vivantes = 0;\n"),
         ("                *stored = None;\n            }\n        }\n    }\n}\n",
-         "                *stored = None;\n            }\n        }\n"
+         "                *stored = None;\n            }\n            vivantes += usize::from(stored.is_some());\n        }\n"
          "        for (slot, connues) in self.mesures.borrow_mut().iter_mut().enumerate() {\n"
-         "            if !connues.is_empty() {\n                connues.retain(|entry| keep(slot as u32, entry.validity));\n            }\n        }\n    }\n}\n"),
+         "            if !connues.is_empty() {\n                connues.retain(|entry| keep(slot as u32, entry.validity));\n                vivantes += connues.len();\n            }\n        }\n"
+         "        self.vivantes.set(vivantes);\n    }\n}\n"),
         ("        shadow_entry: Option<std::rc::Rc<FcRunCacheEntry>>,\n    },\n}\n",
          "        shadow_entry: Option<std::rc::Rc<FcRunCacheEntry>>,\n        mesure: bool,\n    },\n}\n"),
         ("            || layout_mode != LayoutMode::Normal\n            || purpose.is_measurement()\n",
