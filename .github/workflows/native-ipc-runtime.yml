@@ -343,6 +343,8 @@ jobs:
             target/permissions-bureau/serie.log
             target/permissions-bureau/*.png
             target/journal-bureau/serie.log
+            target/installation-bureau/serie.log
+            target/installation-bureau/*.png
           if-no-files-found: error
           retention-days: 14
 

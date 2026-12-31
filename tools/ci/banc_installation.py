@@ -83,6 +83,10 @@ class Banc(banc_permissions.Banc):
         if dessous:  # Fichiers, clique en dernier, la recouvre
             self.mon.cmd("sendkey alt-tab")
             time.sleep(1)
+        # Elle ecrit sa ligne de console AVANT de dessiner : fermee la, elle n'aurait
+        # rien prouve, et le systeme garderait la version d'avant (avec raison).
+        lancee = self.texte().rindex("BOUCHAUD_APP_LAUNCH chemin=/persist/Applications/Outil.bo")
+        self.exige(self.attend(r"BOUCHAUD_ATELIER_CLIENT_PREMIERE_TRAME pid=\d+ titre=Outil", 20, lancee) is not None, "sa premiere image est a l'ecran")
         g = self.geometrie("Outil")
         self.clique(g[4], g[5])
         time.sleep(1.5)
