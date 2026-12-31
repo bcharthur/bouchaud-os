@@ -1044,10 +1044,10 @@ impl Client {
                 false
             }
             Genre::Commande => {
-                let permis = self.image == crate::gui::window_manager::CHEMIN_COMMANDE
-                    // Le premier echange precede le foyer ; il ne demande rien a executer.
-                    && (self.a_le_focus || charge.is_empty() || charge.last() == Some(&0));
-                let acceptee = permis && crate::gui::apps::terminal_exec::demande(self.pid, charge);
+                // Le premier echange precede le foyer ; il ne demande rien a executer.
+                let permis = self.a_le_focus || charge.is_empty() || charge.last() == Some(&0);
+                let acceptee = self.image == crate::gui::window_manager::CHEMIN_COMMANDE
+                    && crate::gui::apps::terminal_exec::demande(self.pid, charge, permis);
                 if !acceptee { crate::serial_println!("BOUCHAUD_COMMANDE_REFUS pid={} image={}", self.pid, self.image); }
                 false
             }

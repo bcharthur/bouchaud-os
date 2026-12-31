@@ -94,7 +94,8 @@ fn premier_mot(s: &str) -> &str { s.split_ascii_whitespace().next().unwrap_or(""
 
 impl Terminal {
     pub fn neuf() -> Self {
-        let mut t = Self::vide(PathBuf::from("/"));
+        // La ou le bureau l'a ouverte.
+        let mut t = Self::vide(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")));
         t.accueil();
         t.systeme("", true);
         t
