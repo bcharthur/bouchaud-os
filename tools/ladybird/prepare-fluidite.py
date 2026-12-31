@@ -225,7 +225,7 @@ MODIFICATIONS = {
                 if (!sauvegardes.is_empty())
                     decoupes.shrink(sauvegardes.take_last());
             } else if (header.type == DisplayListCommandType::AddClipRect) {
-                decoupes.append(a_l_ecran(read_display_list_command_payload<AddClipRect>(payload).rect.to_type<float>(), header.context_index));
+                decoupes.append(a_l_ecran(read_display_list_command_payload<AddClipRect>(payload).rect, header.context_index));
             } else if (header.is_clip) {
                 decoupes.append({});
             }
