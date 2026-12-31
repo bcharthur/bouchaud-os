@@ -433,6 +433,9 @@ pub fn demande(raison: Raison) {
     let mut gauche_avant = mouse::left_down();
     let mut dernier = (usize::MAX, usize::MAX);
     let mut sale = true;
+    // Verrouillee pour inactivite, la session etait deja delaissee avant.
+    let deja = if raison == Raison::Inactivite { users::identifiants::inactivite_s() as u64 * 1000 } else { 0 };
+    let mut delaissee = e.depart_ms.saturating_sub(deja);
     loop {
         let maintenant = crate::kernel::timer::monotonic_ms();
         let (mx, my) = mouse::pos();
@@ -453,6 +456,7 @@ pub fn demande(raison: Raison) {
 
         // Clavier.
         while let Some(ev) = keyboard::try_key_event() {
+            delaissee = maintenant;
             if !ev.appui {
                 continue;
             }
@@ -590,7 +594,20 @@ pub fn demande(raison: Raison) {
         if maintenant.saturating_sub(e.depart_ms) < 380 || (mx, my) != dernier {
             sale = true;
         }
+        // La premiere position n'est pas un mouvement.
+        if gauche || ((mx, my) != dernier && dernier.0 != usize::MAX) { delaissee = maintenant; }
         dernier = (mx, my);
+        // BOUCHAUD_VEILLE_V1 : verrouillee, la machine s'endort aussi.
+        let seule = crate::gui::atelier::reglages::choix()
+            .doit_dormir(maintenant.saturating_sub(delaissee), !crate::drivers::ac97::vide());
+        if crate::gui::veille::demandee() || seule {
+            e.reinitialise_saisie();
+            if crate::gui::veille::sommeille() == "arret" { return; }
+            delaissee = crate::kernel::timer::monotonic_ms();
+            gauche_avant = mouse::left_down();
+            sale = true;
+            continue;
+        }
         if sale {
             peint(&e, maintenant, (mx, my));
             sale = false;

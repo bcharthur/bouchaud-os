@@ -47,6 +47,8 @@ __attribute__((constructor)) static void sonde_gel(void)
 
 # Bureau 1280x720 : l'ilot d'etat, puis le deuxieme bouton du pied du centre.
 ILOT_ETAT = (369, 686)
+# Des lettres au meme endroit sur les claviers francais et americain.
+MOT = "bonjourbleu"
 BOUTON_VEILLE = (575, 606)
 
 
@@ -55,6 +57,9 @@ class Banc(BancPerso):
         super().construit()
         # La meme application, avec la sonde a son bord.
         scen, sonde = self.sortie / "scen", self.sortie / "sonde.c"
+        if self.o.delai:
+            debut = (scen / "autorun").read_text()
+            (scen / "autorun").write_text("session pose mdp\n" + debut)
         sonde.write_text(SONDE)
         subprocess.run(["musl-gcc", "-O1", "-static-pie", "-fPIE", "-I", "userland/libs/police", "-I", "userland/libs/mesures",
                         "-o", str(scen / "bin/personnalisation-gui"), "userland/apps/personnalisation/personnalisation-gui.c",
@@ -94,7 +99,39 @@ class Banc(BancPerso):
         pas = max(b - a for a, b in zip(avant, avant[1:]))
         self.exige(bool(apres) and apres[0] - avant[-1] < 6 * pas, "elle n'a rien calcule pendant la veille")
 
+    def tape(self, texte: str):
+        for t in texte:
+            self.mon.cmd(f"sendkey {t} 40")
+            time.sleep(0.12)
+        self.mon.cmd("sendkey ret 40")
+
+    def reveille_sur_un_bouton(self, tenu: float):
+        """Le clic qui reveille tombe sur un reglage : il ne doit rien regler."""
+        depuis = self.endort(self.par_le_centre)
+        _, _, x, y, l, h = self.zone("veille", 0)
+
+        def clic():
+            self.mon.va(self.ox + x + l // 2, self.oy + y + h // 2)
+            self.mon.bouton(True)
+            time.sleep(tenu)
+            self.mon.bouton(False)
+        self.reveille(depuis, clic, "clic")
+        time.sleep(1.5)
+        self.exige("BOUCHAUD_PERSONNALISATION" not in self.texte()[depuis:], f"le clic du reveil, tenu {tenu} s, ne regle rien")
+
+    def par_le_centre(self):
+        self.clique(*ILOT_ETAT)
+        time.sleep(1)
+        self.clique(*BOUTON_VEILLE)
+
     def joue(self):
+        if self.o.delai:
+            for question in ("Nouveau secret", "Confirmez"):
+                self.exige(self.attend(question, self.o.attente_boot) is not None, question)
+                time.sleep(0.5)
+                self.tape(MOT)
+            self.exige(self.attend(r"BOUCHAUD_SESSION_ECRAN raison=demarrage", 30) is not None, "le bureau le demande")
+            self.rouvre("le mot de passe ouvre la session")
         if not self.ouverte():
             return
         self.exige(self.attend(r"SONDE_GEL n=[1-9]\d*[\s\S]*SONDE_GEL", 10) is not None, "la sonde compte")
@@ -129,13 +166,35 @@ class Banc(BancPerso):
         depuis = self.endort(lambda: self.clique(*BOUTON_VEILLE))
         self.reveille(depuis, lambda: self.clique(300, 300), "clic")
         time.sleep(1)
+        if not self.o.delai:
+            for tenu in (0.05, 1.5):
+                self.reveille_sur_un_bouton(tenu)
         self.choisit("veille", 0, "veille=0")
         if self.o.delai:
+            self.mon.cmd("sendkey ctrl-alt-l")
+            self.exige(self.attend(r"BOUCHAUD_SESSION_ECRAN raison=verrouillage", 5) is not None, "la session se verrouille")
+            self.rouvre("le mot de passe la rouvre")
             self.choisit("veille", 1, "veille=1")
             depuis = self.taille()
             self.exige(self.attend(r"BOUCHAUD_VEILLE entree", 330, depuis) is not None, "cinq minutes sans rien toucher : elle dort seule")
             self.reveille(depuis, lambda: self.mon.cmd("sendkey x 40"), "touche")
+            self.rouvre("au reveil, le mot de passe est demande")
+
+            depuis = self.taille()
+            self.mon.cmd("sendkey ctrl-alt-l")
+            self.exige(self.attend(r"BOUCHAUD_VEILLE entree clients=1", 330, depuis) is not None, "verrouillee, elle dort aussi")
+            self.reveille(depuis, lambda: self.mon.cmd("sendkey x 40"), "touche")
+            self.exige("BOUCHAUD_SESSION_OUVERTE" not in self.texte()[depuis:], "et reste verrouillee")
+            self.capture("06-verrouillee")
+            self.rouvre("le mot de passe la rouvre")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def rouvre(self, quoi: str):
+        time.sleep(1)
+        depuis = self.taille()
+        self.tape(MOT)
+        self.exige(self.attend(r"BOUCHAUD_SESSION_OUVERTE", 15, depuis) is not None, quoi)
+        time.sleep(1)
 
     def bilan(self) -> int:
         print(f"BANC_VEILLE controles_ok={self.oks} echecs={len(self.echecs)}")
@@ -149,7 +208,7 @@ def main() -> int:
     p.add_argument("--sortie", required=True)
     p.add_argument("--smp", type=int, default=4)
     p.add_argument("--attente-boot", type=int, default=90)
-    p.add_argument("--delai", action="store_true", help="attendre aussi la veille automatique (5 min)")
+    p.add_argument("--delai", action="store_true", help="session protegee, et deux veilles automatiques de cinq minutes")
     o = p.parse_args()
     b = Banc(o)
     b.construit()
