@@ -374,6 +374,33 @@ MODIFICATIONS = {
          "    // " + MARQUE + " : sans limite, quelques lettres floutaient toute la zone affichee.\n"
          "    auto const ombre = command.bounding_rect();\n"
          "    auto const lettres = to_skia_rect(ombre.inflated(ombre.height() + 32, ombre.height() + 32));\n"
+         """    // BOUCHAUD_OMBRE_TEXTE_V1 : la meme ombre que tout a l'heure n'est pas refloutee.
+    if (!m_skia_backend_context) {
+        static thread_local OmbresDeTexte ombres;
+        auto const& police = resource_storage().font(command.font_id);
+        auto const octets = inline_data(command.glyphs);
+        // La hauteur de ligne entre dans la place des lettres (voir DrawGlyphRun).
+        auto const ou = command.draw_location + command.text_rect.location().to_type<float>();
+        OmbresDeTexte::Forme const forme { lettres.roundOut(), { ou.x(), ou.y() }, command.scale, static_cast<float>(command.blur_radius / 2), to_skia_color(command.color), police.pixel_metrics().ascent };
+        bool const posee = ombres.pose(canvas, police.skia_font(command.scale), { reinterpret_cast<std::byte const*>(octets.data()), octets.size() }, forme, [&](SkCanvas& toile) {
+            SkPaint flou;
+            flou.setImageFilter(blur_image_filter);
+            auto* const avant = surface().detourne_vers(&toile);
+            toile.saveLayer(SkCanvas::SaveLayerRec(&lettres, &flou, nullptr, 0));
+            play_command(DrawGlyphRun { .font_id = command.font_id,
+                .glyphs = command.glyphs,
+                .rect = command.text_rect,
+                .glyph_bounding_rect = command.shadow_bounding_rect,
+                .translation = ou,
+                .scale = command.scale,
+                .color = command.color.with_alpha(255) });
+            toile.restore();
+            surface().detourne_vers(avant);
+        });
+        if (posee)
+            return;
+    }
+"""
          "    canvas.saveLayer(SkCanvas::SaveLayerRec(&lettres, &blur_paint, nullptr, 0));\n"),
         ("        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n",
          "        auto const debut = MonotonicTime::now(); // " + MARQUE + "\n"
@@ -419,7 +446,7 @@ static bool pose_flou_reduit(SkCanvas& canvas, Gfx::Filter const& filtre)
 void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)
 {
 """),
-        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
+        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <LibWeb/Painting/OmbreTexte.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
     ],
     "Libraries/LibJS/Interpreter/SlowPaths.cpp": [
         ("i64 asm_fallback_handler(VM*, u32, u8 const*)\n{\n    VERIFY_NOT_REACHED();\n",
@@ -443,8 +470,8 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
     "Libraries/LibGfx/PaintingSurface.h": [
         ("    SkCanvas& canvas() const;\n",
          "    SkCanvas& canvas() const;\n"
-         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface.\n"
-         "    void detourne_vers(SkCanvas* toile) { m_toile_detournee = toile; }\n"),
+         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface. Rend la precedente.\n"
+         "    SkCanvas* detourne_vers(SkCanvas* toile) { return exchange(m_toile_detournee, toile); }\n"),
         ("    NonnullOwnPtr<Impl> m_impl;\n", "    NonnullOwnPtr<Impl> m_impl;\n    SkCanvas* m_toile_detournee { nullptr };\n"),
     ],
     "Libraries/LibGfx/PaintingSurface.cpp": [
@@ -1051,7 +1078,7 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
     ],
 }
 
-for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("Repartition.h", "Services/Compositor")):
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("OmbreTexte.h", "Libraries/LibWeb/Painting"), ("Repartition.h", "Services/Compositor")):
     (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():
