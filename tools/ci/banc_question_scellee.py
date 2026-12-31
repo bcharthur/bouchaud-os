@@ -6,7 +6,8 @@ en magenta la question du noyau et ses abords, avant chaque image. On regarde l'
 (`screendump`) : le magenta entoure la question et n'y entre jamais.
 
 F12 y compte pour une touche rapportee par un service (souris ou clavier sans fil) :
-« Permettre » ne suffit alors plus, il faut recopier le code affiche.
+« Permettre » ne suffit alors plus, il faut recopier le code affiche. A la fin, une
+tablette branchee reveille un `/bin/usbd` compromis, qui clique « Permettre » sans arret.
 
 Niveau de preuve : QEMU (TCG ou KVM), jamais PHYSICAL.
 Sortie : BANC_PERMISSIONS_OK, ou BANC_PERMISSIONS_ECHEC (code 1).
@@ -27,6 +28,11 @@ MAGENTA = b"\xff\x00\xff"
 
 
 class Banc(banc_permissions.Banc):
+    # Ni clavier ni souris PS/2 : tout passe par l'USB.
+    materiel = ("-machine", "pc,i8042=off", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0", "-device", "usb-mouse,bus=xhci.0")
+
+    amorce = "lsusb\n"
+
     def cadre(self):
         return (self.largeur - QUESTION[0]) // 2, self.haut + 18
 
@@ -125,7 +131,25 @@ class Banc(banc_permissions.Banc):
         self.repond(True)
         self.exige(self.attend(r"permission=fichiers permise=1", 15, avant) is not None and "QUESTION_CODE" not in self.texte()[avant:],
                    "la personne le confirme sur le panneau du noyau, sans code")
+        self.usb(avant)
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def usb(self, avant: int):
+        """Une vraie souris USB est lue par le noyau ; un `usbd` compromis, qui clique sans
+        arret « Permettre » et tape Entree, n'accorde rien."""
+        certifies = re.findall(r"BOUCHAUD_ENTREE_CERTIFIEE slot=\d+ if=\d+ genre=(\d) oui=1", self.texte())
+        self.exige(sorted(certifies) == ["1", "2"], f"le clavier et la souris USB sont lus par le noyau ({certifies})")
+        self.interrupteur("fichiers", self.taille())
+        self.exige(self.attend(r"permission=fichiers permise=0", 15, avant) is not None, "l'acces est retire, sans question")
+        avant = self.taille()
+        self.exige(self.interrupteur("fichiers", avant) is not None, "puis redemande")
+        time.sleep(0.8)
+        self.exige("DECIDEE" not in self.texte()[avant:], "la question attend")
+        self.mon.cmd("device_add usb-tablet,bus=xhci.0,id=intrus")
+        self.exige(self.code(avant, 0) is not None, "usbd invente un clic sur « Permettre » : le code est demande")
+        self.capture("06-usbd-hostile")
+        time.sleep(20)
+        self.exige("permise=1" not in self.texte()[avant:], "vingt secondes de gestes inventes n'accordent rien")
 
 
 if __name__ == "__main__":

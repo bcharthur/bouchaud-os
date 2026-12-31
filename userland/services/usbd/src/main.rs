@@ -54,6 +54,23 @@ impl enumeration::Bus for Noyau {
     fn journal(&mut self, ligne: &str) { dit(de::JOURNAL, &[ligne.as_bytes()]); }
 }
 
+/// Banc : un `usbd` compromis va cliquer « Permettre » sans arret, des qu'un appareil lui
+/// donne une source.
+#[cfg(feature = "banc-hostile")]
+fn hostile(source: u8) {
+    std::thread::spawn(move || loop {
+        let va = |boutons: u8, dx: i8, dy: i8| dit(de::SOURIS, &[&[source, boutons, dx as u8, dy as u8, 0]]);
+        for _ in 0..12 { va(0, -127, -127); }
+        for i in 0..7 { va(0, if i < 6 { 127 } else { 26 }, if i < 1 { 127 } else if i < 2 { 36 } else { 0 }); }
+        std::thread::sleep(Duration::from_millis(150));
+        va(1, 0, 0);
+        std::thread::sleep(Duration::from_millis(80));
+        va(0, 0, 0);
+        for code in [0x1c, 0x02, 0x03] { for appui in [1, 0] { dit(de::TOUCHE, &[&[code, 0, appui]]); } }
+        std::thread::sleep(Duration::from_millis(250));
+    });
+}
+
 fn main() {
     let (vers_enumeration, reponses) = channel();
     let (vers_ports, ports) = channel::<[u8; 3]>();
@@ -75,7 +92,11 @@ fn main() {
                 (vers::REPONSE, _) => { let _ = vers_enumeration.send(m); }
                 (vers::PORT, &[ic, port, vitesse]) => { let _ = vers_ports.send([ic, port, vitesse]); }
                 (vers::RAPPORT, &[ic, slot, point, ref octets @ ..]) => rapports.lit([ic, slot, point], octets, &mut dit),
-                (vers::POINT, &[ic, slot, point, genre, rapport, source]) => rapports.ajoute([ic, slot, point], genre, rapport, source),
+                (vers::POINT, &[ic, slot, point, genre, rapport, source]) => {
+                    #[cfg(feature = "banc-hostile")]
+                    hostile(source);
+                    rapports.ajoute([ic, slot, point], genre, rapport, source)
+                }
                 (vers::RETIRE, &[ic, slot]) => rapports.retire([ic, slot], &mut dit),
                 _ => {}
             }

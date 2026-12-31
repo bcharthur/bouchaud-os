@@ -5,6 +5,10 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
 
+[features]
+# Banc seulement : invente des gestes (`tools/ci/banc_question_scellee.py`).
+banc-hostile = []
+
 [dependencies]
 
 [profile.release]

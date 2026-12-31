@@ -1068,6 +1068,10 @@ struct HidEndpoint {
     buffer_virt: usize,
     buffer_len: usize,
     /// L'etat du clavier entre deux rapports, tenu par le decodeur pur.
+    /// Le noyau a verifie ce point (`hid::point_d_amorcage`) : il en decode les rapports
+    /// lui-meme, et `usbd` ne les voit pas.
+    certifie: bool,
+    clavier: hid::EtatClavier,
     /// Le dernier rapport : de quoi savoir qu'un point muet se remet a parler.
     dernier: [u8; 8],
     /// Les voyants tels qu'on les a poses en dernier (clavier d'amorcage).
@@ -1208,6 +1212,8 @@ const EMPTY_HID_ENDPOINT: HidEndpoint = HidEndpoint {
     dci: 0,
     interface: 0,
     protocol: 0,
+    certifie: false,
+    clavier: hid::EtatClavier { modificateurs: 0, touches: [0; 6] },
     kind: 0,
     source_souris: usize::MAX,
     report_id: 0,
@@ -2449,11 +2455,38 @@ fn xhci_interval(speed: u8, usb_interval: u8) -> u8 {
     log2.clamp(3, 15)
 }
 
+/// Ce point est-il bien celui d'un clavier ou d'une souris ? Sur la foi de l'appareil,
+/// jamais de `usbd` : sinon il ferait passer n'importe quoi pour la main de la personne.
+fn certifie(controller: &mut Controller, device: &mut Device, p: &Point) -> bool {
+    if !matches!(p.genre, 1 | 2) || p.protocole != p.genre || p.rapport != 0 { return false; }
+    let mut lit = |setup: u64, n: usize| -> Option<Vec<u8>> {
+        let recu = control_transfer(controller, device, setup, n, true, BUDGET_ATTENTE_NS).ok()?.min(n);
+        // SAFETY : le tampon de controle fait 4096 octets, et `recu` <= `n` <= 1024.
+        Some(unsafe { core::slice::from_raw_parts(device.control_virt as *const u8, recu) }.to_vec())
+    };
+    let oui = lit(setup_packet(0x80, 8, 0, 0, 1), 1).and_then(|v| v.first().copied()).is_some_and(|active|
+        lit(setup_packet(0x80, 6, 0x0200, 0, 1024), 1024).is_some_and(|c| hid::point_d_amorcage(&c, active, p.interface, p.genre, p.adresse)));
+    crate::serial_println!("BOUCHAUD_ENTREE_CERTIFIEE slot={} if={} genre={} oui={}", device.slot_id, p.interface, p.genre, oui as u8);
+    oui
+}
+
+/// Un rapport d'un point certifie : le noyau est seul a l'avoir lu.
+fn entree_certifiee(ep: &mut HidEndpoint, data: &[u8]) {
+    if ep.kind == 1 {
+        let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false }; hid::EVENEMENTS_MAX];
+        let n = hid::evenements_clavier(&mut ep.clavier, 0, data, &mut sortie).unwrap_or(0);
+        for e in &sortie[..n] { crate::drivers::keyboard::pousse_hid(e.code, e.etendu, e.appui); }
+    } else if let Some(s) = hid::decode_souris(0, data) {
+        crate::drivers::mouse::inject_usb_report(ep.source_souris, s.boutons, s.dx, s.dy, s.roue);
+    }
+}
+
 fn configure_hids(
     controller: &mut Controller,
     device: &mut Device,
     points: &[Point],
 ) -> Result<usize, &'static str> {
+    let certifies: Vec<bool> = points.iter().map(|p| certifie(controller, device, p)).collect();
     let available = MAX_HID_ENDPOINTS_PER_CONTROLLER.saturating_sub(controller.hid_count);
     let wanted = points.len().min(available);
     if wanted == 0 {
@@ -2477,7 +2510,7 @@ fn configure_hids(
     let mut installed = 0usize;
 
 
-    for point in points.iter().take(wanted) {
+    for (point, certifie) in points.iter().zip(certifies).take(wanted) {
         let kind = point.genre;
         let ep_number = point.adresse & 0x0f;
         if ep_number == 0 {
@@ -2543,6 +2576,8 @@ fn configure_hids(
                 usize::MAX
             },
             report_id: point.rapport,
+            certifie,
+            clavier: hid::EtatClavier::default(),
             max_packet: point.paquet,
             ring,
             buffer_phys,
@@ -2785,6 +2820,8 @@ fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
     let mut index = 0usize;
     while index < controller.hid_count {
         if controller.hids[index].slot_id == slot {
+            // Un clavier parti en tapant : ses touches se relachent.
+            if controller.hids[index].certifie && controller.hids[index].kind == 1 { entree_certifiee(&mut controller.hids[index], &[0; 8]); }
             // L'anneau et le tampon de cette extremite, rendus eux aussi : ils
             // sont alloues PAR EXTREMITE, pas par peripherique, et un clavier
             // composite en a deux.
@@ -3530,12 +3567,12 @@ impl Verdict {
     }
 }
 
-/// Passe un rapport a `usbd`. Le noyau n'en lit que l'essentiel pour veiller sur le
+/// Passe un rapport a `usbd`, sauf d'un point certifie. Le noyau n'en lit que l'essentiel pour veiller sur le
 /// transport : est-il a nous, et quelque chose a-t-il bouge ?
 fn juge_le_rapport(ep: &mut HidEndpoint, ic: usize, data: &[u8]) -> Verdict {
     let minimum = if ep.kind == 1 { 8 } else { 3 };
     let Some(d) = hid::charge_utile(ep.report_id, data).filter(|d| d.len() >= minimum) else { return Verdict::Refuse };
-    service::rapport(ic, ep.slot_id, ep.dci, data);
+    if ep.certifie { entree_certifiee(ep, data); } else { service::rapport(ic, ep.slot_id, ep.dci, data); }
     let mut lu = [0u8; 8];
     let n = d.len().min(8);
     lu[..n].copy_from_slice(&d[..n]);

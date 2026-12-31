@@ -88,7 +88,7 @@ class Banc(BancUtilisable):
         shutil.copy("/bin/true", autre / "programme")
         (scen / "persist/.bouchaud/permissions").write_text("PERMISSIONS1\n+--+ Un jeu au nom vraiment tres long pour une liste\n")
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("/bin/permissions-probe temoin\nexport BO_ATELIER_OUVRE=17\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Essai/programme\ndesktop\n")
+        (scen / "autorun").write_text(getattr(self, "amorce", "") + "/bin/permissions-probe temoin\nexport BO_ATELIER_OUVRE=17\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Essai/programme\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)

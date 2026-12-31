@@ -228,3 +228,38 @@ fn appareils_hostiles() {
         }
     }
 }
+
+/// BOUCHAUD_ENTREE_CERTIFIEE_V1 : `usbd` designe un point ; le noyau le lit dans la
+/// configuration de l'appareil, et refuse tout ce qui n'est pas un clavier ou une souris.
+#[test]
+fn un_point_ne_se_certifie_que_dans_la_configuration_active() {
+    let interface = |n: u8, reglage: u8, c: [u8; 3]| vec![9, 4, n, reglage, 1, c[0], c[1], c[2], 0];
+    let point = |a: u8, attributs: u8| vec![7, 5, a, attributs, 8, 0, 10];
+    let monte = |morceaux: &[Vec<u8>]| {
+        let corps = morceaux.concat();
+        let n = (9 + corps.len()) as u16;
+        [vec![9, 2, n as u8, (n >> 8) as u8, 1, 1, 0, 0xa0, 50], corps].concat()
+    };
+    let hid = vec![9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0];
+    let bon = monte(&[interface(0, 0, [3, 1, 1]), hid.clone(), point(0x81, 3), interface(1, 0, [3, 1, 2]), hid, point(0x82, 3),
+        interface(2, 0, [8, 6, 0x50]), point(0x83, 2), interface(3, 0, [3, 0, 0]), point(0x84, 3)]);
+    let ok = |c: &[u8], active, i, g, a| hid::point_d_amorcage(c, active, i, g, a);
+    assert!(ok(&bon, 1, 0, 1, 0x81) && ok(&bon, 1, 1, 2, 0x82));
+    // Un clavier dit souris, le point d'une autre interface, une cle, un HID sans role, une
+    // configuration qui n'est pas l'active, une sortie.
+    for (active, i, g, a) in [(1, 0, 2, 0x81), (1, 0, 1, 0x82), (1, 2, 2, 0x83), (1, 3, 2, 0x84), (2, 0, 1, 0x81), (0, 0, 1, 0x81), (1, 0, 1, 0x01), (1, 0, 9, 0x81)] {
+        assert!(!ok(&bon, active, i, g, a), "{active} {i} {g} {a:#x}");
+    }
+    // Un second reglage, ou le meme point deux fois : on ne sait plus ce qui parle.
+    assert!(!ok(&monte(&[interface(0, 0, [3, 1, 2]), point(0x81, 3), interface(0, 1, [3, 0, 0]), point(0x83, 3)]), 1, 0, 2, 0x81));
+    assert!(!ok(&monte(&[interface(0, 0, [3, 1, 2]), point(0x81, 3), point(0x81, 3)]), 1, 0, 2, 0x81));
+    // Coupee n'importe ou, ou abimee : jamais de panique.
+    let mut g = 0x9e3779b97f4a7c15u64;
+    let mut hasard = move || { g ^= g << 13; g ^= g >> 7; g ^= g << 17; g as usize };
+    for n in 0..bon.len() { ok(&bon[..n], 1, 1, 2, 0x82); }
+    for _ in 0..50_000 {
+        let mut c = bon.clone();
+        for _ in 0..1 + hasard() % 4 { let i = hasard() % c.len(); c[i] = hasard() as u8; }
+        ok(&c, 1, 0, 1, 0x81);
+    }
+}
