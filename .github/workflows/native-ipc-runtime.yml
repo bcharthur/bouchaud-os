@@ -213,6 +213,12 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --carte e1000e \
             --sortie target/reseau-sur
+      - name: Bureau noyau -- reseau chiffre, carte Intel a plusieurs files (TCG)
+        run: |
+          python3 tools/ci/banc_reseau_sur.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --carte igb \
+            --sortie target/reseau-sur-igb
 
       # BOUCHAUD_SERVICE_V1 : le reseau local joint une application, si la personne le veut.
       - name: Bureau noyau -- application jointe par le reseau local (TCG)

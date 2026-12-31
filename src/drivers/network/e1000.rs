@@ -1,7 +1,7 @@
 //! Pilote des cartes reseau gigabit Intel : la 82540EM que QEMU emule par
-//! defaut, les cartes 82574/82583, et le reseau integre aux PC Intel
-//! (I217, I218, I219). Memes registres, memes descripteurs ; ce qui change
-//! d'une puce a l'autre est dit par [`Puce`].
+//! defaut, les cartes 82574/82583, le reseau integre aux PC Intel (I217, I218,
+//! I219), et les puces a plusieurs files (82576, I210, I211, I350 ; a 2,5 Gbit/s
+//! I225 et I226). Ce qui change d'une puce a l'autre est dit par [`Puce`].
 //!
 //! Acces aux registres via MMIO (BAR0 mappe grace a l'offset memoire physique).
 //! Anneaux RX/TX et tampons alloues dans l'arene DMA (`kernel::memory`). Permet
@@ -76,6 +76,14 @@ const REG_TDBAH: u32 = 0x3804;
 const REG_TDLEN: u32 = 0x3808;
 const REG_TDH: u32 = 0x3810;
 const REG_TDT: u32 = 0x3818;
+/// Puces a plusieurs files seulement.
+const REG_SRRCTL: u32 = 0x280C;
+const REG_RXDCTL: u32 = 0x2828;
+const REG_MDIC: u32 = 0x0020;
+const REG_PHPM: u32 = 0x0E14;
+const REG_ICR_FILES: u32 = 0x1500;
+const REG_IMC_FILES: u32 = 0x150C;
+const REG_EIMC: u32 = 0x1528;
 const REG_RAL0: u32 = 0x5400;
 const REG_RAH0: u32 = 0x5404;
 const REG_MTA: u32 = 0x5200;
@@ -98,6 +106,15 @@ pub enum Puce {
     /// I217, I218, I219 : integree au chipset, partagee avec le moteur de
     /// gestion Intel.
     Integree,
+    /// 82576, I210, I211, I350 : plusieurs files. Ce pilote n'utilise que la
+    /// premiere, avec les descripteurs avances, les seuls communs a toutes.
+    Files,
+    /// I225, I226 : de meme, jusqu'a 2,5 Gbit/s. Le reseau des PC recents.
+    Rapide,
+}
+
+impl Puce {
+    fn a_files(self) -> bool { matches!(self, Puce::Files | Puce::Rapide) }
 }
 
 /// La puce de cette famille, d'apres les numeros publics (pci-ids.ucw.cz).
@@ -110,6 +127,8 @@ pub fn puce(d: &pci::PciDevice) -> Option<Puce> {
         0x153A | 0x153B | 0x1559 | 0x155A | 0x156F | 0x1570 | 0x15A0..=0x15A3 | 0x15B7..=0x15B9 | 0x15BB..=0x15BE
         | 0x15D6..=0x15D8 | 0x15DF..=0x15E3 | 0x15F4 | 0x15F5 | 0x15F9..=0x15FC | 0x0D4C..=0x0D4F | 0x0D53 | 0x0D55
         | 0x0DC5..=0x0DC8 | 0x1A1C..=0x1A1F | 0x550A..=0x5511 | 0x57A0 | 0x57A1 | 0x57B3..=0x57BA => Puce::Integree,
+        0x10C9 | 0x1521 | 0x1533 | 0x1536..=0x1539 | 0x157B | 0x157C => Puce::Files,
+        0x15F2 | 0x15F3 | 0x15F7 | 0x15F8 | 0x0D9F | 0x3100..=0x3102 | 0x5502 | 0x5503 | 0x125B..=0x125E => Puce::Rapide,
         _ => return None,
     })
 }
@@ -203,16 +222,35 @@ pub fn using_rtl8168() -> bool {
     rtl8168::is_ready()
 }
 
-unsafe fn reg_read(off: u32) -> u32 {
-    read_volatile((MMIO + off as u64) as *const u32)
+/// Les puces a plusieurs files rangent la premiere ailleurs, dans le meme ordre.
+unsafe fn registre(off: u32) -> *mut u32 {
+    let off = match off {
+        0x2800..=0x28FF if PUCE.a_files() => off + 0x9800,
+        0x3800..=0x38FF if PUCE.a_files() => off + 0xA800,
+        _ => off,
+    };
+    (MMIO + off as u64) as *mut u32
 }
-unsafe fn reg_write(off: u32, val: u32) {
-    write_volatile((MMIO + off as u64) as *mut u32, val);
+unsafe fn reg_read(off: u32) -> u32 { read_volatile(registre(off)) }
+unsafe fn reg_write(off: u32, val: u32) { write_volatile(registre(off), val); }
+
+/// Demande l'ouverture d'une file et attend que la carte la confirme.
+unsafe fn ouvre_file(off: u32) -> bool {
+    // Preparer 8, garder 8 ; rendre chaque descripteur aussitot.
+    reg_write(off, 0x0201_0808);
+    for _ in 0..1000 {
+        if reg_read(off) & 0x0200_0000 != 0 { return true; }
+        delay(1_000);
+    }
+    false
 }
 
 // Acces aux champs d'un descripteur (par offset, pour eviter les refs packed).
 unsafe fn desc_set_u64(ring: *mut u8, i: usize, off: usize, v: u64) {
     write_volatile(ring.add(i * DESC_SZ + off) as *mut u64, v);
+}
+unsafe fn desc_set_u32(ring: *mut u8, i: usize, off: usize, v: u32) {
+    write_volatile(ring.add(i * DESC_SZ + off) as *mut u32, v);
 }
 unsafe fn desc_set_u16(ring: *mut u8, i: usize, off: usize, v: u16) {
     write_volatile(ring.add(i * DESC_SZ + off) as *mut u16, v);
@@ -225,6 +263,64 @@ unsafe fn desc_get_u8(ring: *mut u8, i: usize, off: usize) -> u8 {
 }
 unsafe fn desc_get_u16(ring: *mut u8, i: usize, off: usize) -> u16 {
     read_volatile(ring.add(i * DESC_SZ + off) as *const u16)
+}
+
+/// Un registre du circuit qui parle au cable (IEEE 802.3) : lu, ou
+/// ecrit avec `valeur`. `None` : il ne repond pas.
+unsafe fn cable(registre: u32, valeur: Option<u16>) -> Option<u16> {
+    let adresse = (PUCE != Puce::Rapide) as u32;
+    reg_write(REG_MDIC, valeur.map_or(2 << 26, |v| 1 << 26 | v as u32) | adresse << 21 | registre << 16);
+    for _ in 0..2_000 {
+        let r = reg_read(REG_MDIC);
+        if r & 1 << 28 != 0 { return (r & 1 << 30 == 0).then_some(r as u16); }
+        delay(50);
+    }
+    None
+}
+
+/// Allume ce circuit et relance la negociation de la vitesse. Celle du 2,5 Gbit/s
+/// dure plusieurs secondes : la relancer plus tot l'empecherait d'aboutir.
+unsafe fn renegocie() -> bool {
+    static PROCHAINE_MS: AtomicU64 = AtomicU64::new(0);
+    let maintenant = crate::kernel::timer::monotonic_ms();
+    if maintenant < PROCHAINE_MS.load(Ordering::Relaxed) { return false; }
+    PROCHAINE_MS.store(maintenant + 12_000, Ordering::Relaxed);
+    // Hors tension (11) et isole (10) s'effacent ; negocier (12), recommencer (9).
+    cable(0, None).is_some_and(|c| cable(0, Some(c & !0x0C00 | 0x1200)).is_some())
+}
+
+/// Rend le descripteur `i` a la carte, avec son tampon. Un descripteur avance
+/// est REECRIT par la carte, adresse comprise : son etat occupe la seconde.
+unsafe fn rx_rend(i: usize) {
+    if PUCE.a_files() {
+        desc_set_u64(RX_RING, i, 0, RX_BUF_P + (i * BUF) as u64);
+        desc_set_u64(RX_RING, i, 8, 0);
+    } else {
+        desc_set_u8(RX_RING, i, 12, 0);
+    }
+}
+
+/// La longueur de la trame arrivee dans `i`, s'il y en a une.
+unsafe fn rx_arrivee(i: usize) -> Option<usize> {
+    let (etat, longueur) = if PUCE.a_files() { (8, 12) } else { (12, 8) };
+    if desc_get_u8(RX_RING, i, etat) & 0x1 == 0 { return None; } // pas de DD
+    // La longueur ne se lit qu'une fois le bit vu.
+    core::sync::atomic::fence(Ordering::Acquire);
+    Some((desc_get_u16(RX_RING, i, longueur) as usize).min(BUF))
+}
+
+/// Decrit la trame du tampon `i`, prete a partir.
+unsafe fn tx_decrit(i: usize, longueur: usize) {
+    desc_set_u64(TX_RING, i, 0, TX_BUF_P + (i * BUF) as u64);
+    if PUCE.a_files() {
+        // Donnees, avance, EOP|IFCS|RS ; l'etat est remis a zero avec la taille.
+        desc_set_u32(TX_RING, i, 8, 0x2B30_0000 | longueur as u32);
+        desc_set_u32(TX_RING, i, 12, (longueur as u32) << 14);
+    } else {
+        desc_set_u16(TX_RING, i, 8, longueur as u16); // length
+        desc_set_u8(TX_RING, i, 11, 0x1 | 0x2 | 0x8);     // cmd: EOP|IFCS|RS
+        desc_set_u8(TX_RING, i, 12, 0);                   // status
+    }
 }
 
 fn delay(loops: u32) {
@@ -280,6 +376,7 @@ pub fn init() -> bool {
     }
     unsafe {
         MMIO = memory::phys_offset() + bar0;
+        PUCE = modele;
 
         if modele == Puce::Integree {
             // Pas de remise a zero : sur l'I219 elle fige la puce si le
@@ -292,12 +389,33 @@ pub fn init() -> bool {
             let _ = reg_read(REG_STATUS);
             delay(400_000);
         } else {
+            if modele.a_files() {
+                // Plus aucun acces a la memoire en vol quand la puce repart.
+                reg_write(REG_RCTL, 0);
+                reg_write(REG_TCTL, 0x8); // PSP seul
+                reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x4); // plus maitre du bus
+                for _ in 0..800 {
+                    if reg_read(REG_STATUS) & 0x0008_0000 == 0 { break; }
+                    delay(1_000);
+                }
+            }
             reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x0400_0000); // CTRL.RST
             delay(200_000);
+            // L'adresse revient de la memoire de la carte apres la remise a zero.
+            for _ in 0..200 {
+                if !modele.a_files() || reg_read(REG_RAL0) != 0 { break; }
+                delay(10_000);
+            }
         }
         // Masque toutes les interruptions (on fonctionne en polling).
-        reg_write(REG_IMC, 0xFFFF_FFFF);
-        let _ = reg_read(REG_ICR);
+        if modele.a_files() {
+            reg_write(REG_IMC_FILES, 0xFFFF_FFFF);
+            reg_write(REG_EIMC, 0xFFFF_FFFF);
+            let _ = reg_read(REG_ICR_FILES);
+        } else {
+            reg_write(REG_IMC, 0xFFFF_FFFF);
+            let _ = reg_read(REG_ICR);
+        }
 
         // Lecture de l'adresse MAC depuis RAL0/RAH0.
         let ral = reg_read(REG_RAL0);
@@ -310,7 +428,7 @@ pub fn init() -> bool {
             dmesg::log("e1000: adresse MAC illisible, carte laissee de cote");
             return false;
         }
-        if modele != Puce::Emulee {
+        if matches!(modele, Puce::Carte | Puce::Integree) {
             // Descripteurs d'origine, les seuls que ce pilote sait lire.
             reg_write(REG_RFCTL, reg_read(REG_RFCTL) & !0x8000);
             // Chaque descripteur emis est rendu tout de suite : l'anneau est court.
@@ -338,16 +456,22 @@ pub fn init() -> bool {
         RX_BUF_P = rx_buf_p;
         for i in 0..N_RX {
             desc_set_u64(RX_RING, i, 0, rx_buf_p + (i * BUF) as u64);
-            desc_set_u8(RX_RING, i, 12, 0); // status
+            rx_rend(i);
         }
         reg_write(REG_RDBAL, rx_ring_p as u32);
         reg_write(REG_RDBAH, (rx_ring_p >> 32) as u32);
         reg_write(REG_RDLEN, (N_RX * DESC_SZ) as u32);
         reg_write(REG_RDH, 0);
-        reg_write(REG_RDT, (N_RX - 1) as u32);
+        if modele.a_files() {
+            // Un tampon de 2 Kio par trame, descripteurs avances.
+            reg_write(REG_SRRCTL, 0x0200_0002);
+            if !ouvre_file(REG_RXDCTL) { dmesg::log("e1000: la file de reception ne s'ouvre pas"); return false; }
+        }
         RX_CUR = 0;
         // RCTL: EN | BAM | UPE | MPE | SECRC ; BSIZE 2048 (bits 16-17 = 00).
         reg_write(REG_RCTL, 0x2 | 0x8000 | 0x8 | 0x10 | 0x0400_0000);
+        // La queue apres l'ouverture : une file fermee l'oublierait.
+        reg_write(REG_RDT, (N_RX - 1) as u32);
 
         // --- Anneau d'emission ---
         let (tx_ring_p, tx_ring_v) = match memory::alloc_dma(N_TX * DESC_SZ) {
@@ -368,15 +492,24 @@ pub fn init() -> bool {
         reg_write(REG_TDLEN, (N_TX * DESC_SZ) as u32);
         reg_write(REG_TDH, 0);
         reg_write(REG_TDT, 0);
+        if modele.a_files() && !ouvre_file(REG_TXDCTL) { dmesg::log("e1000: la file d'emission ne s'ouvre pas"); return false; }
         TX_CUR = 0;
         // TCTL: EN | PSP | CT=0x0F | COLD=0x40.
         reg_write(REG_TCTL, 0x2 | 0x8 | (0x0F << 4) | (0x40 << 12));
         reg_write(REG_TIPG, 0x0060_200A);
 
         // Active la liaison (Set Link Up + Auto-Speed Detect).
-        reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x40 | 0x20);
+        if modele.a_files() {
+            // La vitesse se negocie : rien de force. Et le cable reste alimente
+            // (bit absent de la 82576, qui n'a pas ce registre).
+            reg_write(REG_CTRL, (reg_read(REG_CTRL) & !0x1800) | 0x40);
+            if dev.device != 0x10C9 { reg_write(REG_PHPM, reg_read(REG_PHPM) & !0x20); }
+        } else {
+            reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x40 | 0x20);
+        }
 
-        PUCE = modele;
+        // Un lien deja etabli n'est pas coupe pour rien.
+        if modele.a_files() && reg_read(REG_STATUS) & 0x2 == 0 { renegocie(); }
         READY = true;
     }
     dmesg::log_fmt(format_args!("e1000: initialise (RX/TX prets) 8086:{:04x} {:?}", dev.device, modele));
@@ -394,6 +527,7 @@ pub fn vitesse_mbps() -> u32 {
         if !READY || PUCE == Puce::Emulee { return 0; }
         let etat = reg_read(REG_STATUS);
         if etat & 0x2 == 0 { return 0; }
+        if PUCE == Puce::Rapide && etat & 0x0040_0000 != 0 { return 2500; }
         match (etat >> 6) & 3 { 0 => 10, 1 => 100, _ => 1000 }
     }
 }
@@ -413,7 +547,7 @@ pub fn trames_perdues() -> u32 {
 /// Demande au PHY de relancer son autonegociation.
 pub fn reveille_le_lien() -> bool {
     if rtl8168::is_ready() { return rtl8168::reveille_le_lien(); }
-    false
+    unsafe { READY && PUCE.a_files() && renegocie() }
 }
 
 pub fn link_up() -> bool {
@@ -487,10 +621,7 @@ fn envoie_filaire(frame: &[u8]) -> bool {
         if longueur > frame.len() {
             core::ptr::write_bytes(dst.add(frame.len()), 0, longueur - frame.len());
         }
-        desc_set_u64(TX_RING, i, 0, TX_BUF_P + (i * BUF) as u64);
-        desc_set_u16(TX_RING, i, 8, longueur as u16); // length
-        desc_set_u8(TX_RING, i, 11, 0x1 | 0x2 | 0x8);     // cmd: EOP|IFCS|RS
-        desc_set_u8(TX_RING, i, 12, 0);                   // status
+        tx_decrit(i, longueur);
         TX_CUR = (i + 1) % N_TX;
         reg_write(REG_TDT, TX_CUR as u32);
         TX_UTILISE[i] = true;
@@ -533,13 +664,10 @@ pub fn receive(out: &mut [u8]) -> Option<usize> {
     unsafe {
         if !READY { return None; }
         let i = RX_CUR;
-        let status = desc_get_u8(RX_RING, i, 12);
-        if status & 0x1 == 0 { return None; } // pas de DD
-        let len = desc_get_u16(RX_RING, i, 8) as usize;
-        let n = len.min(out.len());
+        let n = rx_arrivee(i)?.min(out.len());
         let src = RX_BUF_V.add(i * BUF);
         core::ptr::copy_nonoverlapping(src, out.as_mut_ptr(), n);
-        desc_set_u8(RX_RING, i, 12, 0); // libere le descripteur
+        rx_rend(i);
         reg_write(REG_RDT, i as u32);
         RX_CUR = (i + 1) % N_RX;
         RX_PAQUETS.fetch_add(1, Ordering::Relaxed);
@@ -560,7 +688,8 @@ static DERNIER_DESC_CPU: AtomicU64 = AtomicU64::new(0);
 /// `RX_RECOVERY_*` qui ne dit pas laquelle a parle n'est pas exploitable.
 pub fn nom_pilote() -> &'static str {
     if wifi_actif() { return "iwx-wifi"; }
-    if rtl8168::is_ready() { "rtl8168" } else if carte_reelle() { "e1000e" } else { "e1000" }
+    if rtl8168::is_ready() { return "rtl8168"; }
+    match unsafe { PUCE } { Puce::Emulee => "e1000", Puce::Carte | Puce::Integree => "e1000e", Puce::Files => "igb", Puce::Rapide => "igc" }
 }
 
 /// `(reparations demandees, reparations executees)` du pilote en service.
@@ -642,7 +771,7 @@ pub fn banc_repare_anneau_rx() {
         }
         for i in 0..N_RX {
             desc_set_u64(RX_RING, i, 0, RX_BUF_P + (i * BUF) as u64);
-            desc_set_u8(RX_RING, i, 12, 0);
+            rx_rend(i);
         }
         RX_CUR = 0;
         reg_write(REG_RDH, 0);
@@ -670,7 +799,7 @@ pub fn etat_rx() -> (u32, u32, usize, bool, [u8; 4]) {
         let mut statuts = [0u8; 4];
         for (k, s) in statuts.iter_mut().enumerate() {
             if k < N_RX {
-                *s = desc_get_u8(RX_RING, k, 12);
+                *s = desc_get_u8(RX_RING, k, if PUCE.a_files() { 8 } else { 12 });
             }
         }
         (reg_read(REG_RDH), reg_read(REG_RDT), RX_CUR, true, statuts)
