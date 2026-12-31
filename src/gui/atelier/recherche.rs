@@ -48,12 +48,16 @@ pub fn rang(requete: &str, nom: &str) -> Option<u8> {
     })
 }
 
-/// Les meilleurs noms pour `requete`, dans l'ordre : qualite, puis ordre donne
-/// (les applications sont fournies avant les fichiers).
-pub fn meilleurs<'a>(requete: &str, noms: impl Iterator<Item = &'a str>) -> Vec<usize> {
+/// Les meilleurs `(nom, mots-cles)` pour `requete`, dans l'ordre : qualite, puis ordre
+/// donne (les applications sont fournies avant les fichiers). Un nom passe devant un
+/// mot-cle : « veille » met en veille, avant d'ouvrir Énergie qui en parle.
+pub fn meilleurs<'a>(requete: &str, noms: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<usize> {
     let requete = plie(requete.trim());
     let mut trouves: Vec<(u8, usize)> = noms.enumerate()
-        .filter_map(|(i, nom)| rang(&requete, nom).map(|r| (r, i)))
+        .filter_map(|(i, (nom, mots))| {
+            let par_mot = || rang(&requete, &alloc::format!("{nom} {mots}")).map(|r| r + 3);
+            rang(&requete, nom).or_else(par_mot).map(|r| (r, i))
+        })
         .collect();
     trouves.sort();
     trouves.truncate(MAX_RESULTATS);

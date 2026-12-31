@@ -161,12 +161,12 @@ impl Etat {
     pub fn lignes(&self) -> usize { if self.requete.texte().trim().is_empty() { 0 } else { self.resultats.len().max(1) } }
 
     fn cherche(&mut self) {
-        let noms: Vec<String> = self.tout.iter().map(|e| match e.quoi {
-            Quoi::Application(kind) if !mots(kind).is_empty() => alloc::format!("{} {}", e.nom, mots(kind)),
-            Quoi::Reglage(_, mots) => alloc::format!("{} {}", e.nom, mots),
-            _ => e.nom.clone(),
-        }).collect();
-        self.resultats = r::meilleurs(self.requete.texte(), noms.iter().map(String::as_str))
+        let noms = self.tout.iter().map(|e| (e.nom.as_str(), match e.quoi {
+            Quoi::Application(kind) => mots(kind),
+            Quoi::Reglage(_, mots) => mots,
+            _ => "",
+        }));
+        self.resultats = r::meilleurs(self.requete.texte(), noms)
             .into_iter().map(|i| self.tout[i].clone()).collect();
         self.choix = 0;
     }

@@ -509,7 +509,9 @@ mod clients {
         if [zone, place].iter().any(|z| z.0 == 0 || z.1 == 0 || z.0 > max.0 || z.1 > max.1) { return Err(String::from("taille refusée")); }
         crate::gui::atlas_police::installe();
         let cwd = crate::fs::ramfs::fs().resolve(&crate::users::session().home(), 0).unwrap_or(0);
-        let client = Client::lance_avec(chemin, titre, cwd, zone, place, env)?;
+        let mut client = Client::lance_avec(chemin, titre, cwd, zone, place, env)?;
+        // Sa taille l'attend deja : sans elle, sa premiere image prendrait toute la surface.
+        client.envoie_configuration(false);
         let fiche = fiche(&client)?;
         TABLE.lock().insert(client.pid, Arc::new(Tenu { client: SleepMutex::new(client), place: SpinLock::new(None) }));
         Ok(fiche)
@@ -519,7 +521,7 @@ mod clients {
     fn fiche(c: &Client) -> Result<Fiche, String> {
         let bureau = task::process_by_pid(PID.load(Acquire)).ok_or_else(|| String::from("bureau parti"))?;
         let s = &c.surface;
-        Ok(Fiche { pid: c.pid, noeud: s.node, prise: s.descripteur_lecture(&bureau), largeur: s.largeur, hauteur: s.hauteur, pas: s.pas, tampons: s.tampons })
+        Ok(Fiche { pid: c.pid, noeud: s.node, prise: s.descripteur_lecture(&bureau), largeur: s.largeur, hauteur: s.hauteur, pas: s.pas, tampons: s.tampons, mesure: c.mesure() })
     }
 
     pub fn lance_seul(chemin: &str, env: &[String]) -> Result<u32, String> {

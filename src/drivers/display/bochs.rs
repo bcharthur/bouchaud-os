@@ -98,6 +98,14 @@ fn tampon_arriere(n: usize) -> TamponArriere {
 }
 
 impl TamponArriere {
+    /// La region, l'image, et son adresse physique : d'un seul tenant, comme toute region.
+    fn prete(&self) -> Option<(Arc<Object>, *mut u32, u64)> {
+        let Object::SharedRegion(region) = self.objet.as_ref() else { return None };
+        let (physique, _) = region.projection()?;
+        // SAFETY : `image` commence au meme decalage dans la region.
+        Some((Arc::clone(&self.objet), unsafe { self.debut.add(DECALAGE_BACK) }, physique + (DECALAGE_BACK * 4) as u64))
+    }
+
     fn image(&mut self) -> &'static mut [u32] {
         // SAFETY : la region fait `DECALAGE_BACK + pixels` points, ne bouge pas et vit
         // autant que `BACK`. Les fils de peinture s'y partagent des lignes.
@@ -122,8 +130,8 @@ static mut LFB: *mut u32 = core::ptr::null_mut();
 // bureau n'y ecrit que si aucun transfert n'est en vol
 // (`virtio_gpu::tampon_ecrivable`).
 static TAMPON_DIRECT_VOULU: AtomicBool = AtomicBool::new(true);
-/// BOUCHAUD_BUREAU_RING3_V1 : un programme dessine dans le tampon arriere. La memoire
-/// que lit la carte n'est jamais projetee chez lui.
+/// BOUCHAUD_BUREAU_RING3_V1 : un programme dessine dans le tampon arriere. Le scanout
+/// virtio lit alors ce tampon (`TamponArriere::prete`), au lieu d'en recevoir une copie.
 static TAMPON_PARTAGE: AtomicBool = AtomicBool::new(false);
 pub fn partage_le_tampon(oui: bool) { TAMPON_PARTAGE.store(oui, Ordering::Release) }
 static TAMPON_DIRECT: AtomicBool = AtomicBool::new(false);
@@ -878,7 +886,7 @@ fn enter_verrouille() {
         // Le profil experimental conserve le GOP primaire en secours.
         // Le scanout VirtIO secondaire n'est choisi qu'apres preuve 3D.
         if cfg!(feature = "p10-virgl-experimental") && crate::drivers::virtio_gpu::composition_gpu_etalonnee() {
-            if let Some((memoire, physique)) = crate::drivers::virtio_gpu::active_scanout(canvas_width, canvas_height) {
+            if let Some((memoire, physique)) = crate::drivers::virtio_gpu::active_scanout(canvas_width, canvas_height, None) {
                 unsafe { LFB = memoire; }
                 LFB_PHYS.store(physique, Ordering::Release);
                 VIRTIO_SCANOUT.store(true, Ordering::Release);
@@ -922,8 +930,13 @@ fn enter_verrouille() {
                     false,
                     crate::drivers::virtio_gpu::pret(),
                 );
+                let mut image_pretee = false;
                 let virtio = if choix == crate::drivers::politique_scanout::Scanout::Virtio2d {
-                    crate::drivers::virtio_gpu::active_scanout(width(), height())
+                    // Le programme du bureau dessine dans BACK : c'est BACK que la carte lit.
+                    let pretee = (TAMPON_PARTAGE.load(Ordering::Acquire) && TAMPON_DIRECT_VOULU.load(Ordering::Acquire))
+                        .then(|| (*core::ptr::addr_of!(BACK)).as_ref().and_then(TamponArriere::prete)).flatten();
+                    image_pretee = pretee.is_some();
+                    crate::drivers::virtio_gpu::active_scanout(width(), height(), pretee)
                 } else {
                     None
                 };
@@ -932,7 +945,7 @@ fn enter_verrouille() {
                         LFB = memoire;
                         LFB_PHYS.store(physique, Ordering::Release);
                         let mode = crate::drivers::virtio_gpu_tampons::mode(
-                            TAMPON_DIRECT_VOULU.load(Ordering::Acquire) && !TAMPON_PARTAGE.load(Ordering::Acquire),
+                            TAMPON_DIRECT_VOULU.load(Ordering::Acquire) && (image_pretee || !TAMPON_PARTAGE.load(Ordering::Acquire)),
                             !memoire.is_null(),
                             if crate::drivers::virtio_gpu::tampon_ecrivable() {
                                 crate::drivers::virtio_gpu_tampons::Etat::Composition
@@ -943,7 +956,7 @@ fn enter_verrouille() {
                         if mode == crate::drivers::virtio_gpu_tampons::Mode::Direct {
                             // Le bureau compose dans la memoire du scanout :
                             // le tampon arriere (3,7 Mo) n'a plus d'objet.
-                            BACK = None;
+                            if !image_pretee { BACK = None; }
                             TAMPON_DIRECT.store(true, Ordering::Release);
                         }
                         VIRTIO_SCANOUT.store(true, Ordering::Release);
@@ -1353,10 +1366,12 @@ pub fn compteurs_tampon() -> (bool, bool, u64, u64, u64) {
 /// Le scanout virtio est abandonne : sa memoire peut encore etre lue par
 /// l'hote (transfert sans reponse) et ne doit plus etre ecrite. En
 /// composition directe, le bureau repart sur un tampon arriere -- l'image
-/// courante y est recopiee (lire la memoire est sans danger).
+/// courante y est recopiee (lire la memoire est sans danger). Un tampon prete par
+/// le programme du bureau reste le sien : l'hote n'y ecrit jamais, et une lecture
+/// tardive n'atteint plus aucun ecran.
 fn quitte_memoire_scanout() {
     unsafe {
-        if TAMPON_DIRECT.swap(false, Ordering::AcqRel) && !LFB.is_null() {
+        if TAMPON_DIRECT.swap(false, Ordering::AcqRel) && !LFB.is_null() && (*core::ptr::addr_of!(BACK)).is_none() {
             let n = width() * height();
             let mut v = tampon_arriere(n);
             core::ptr::copy_nonoverlapping(LFB, v.image().as_mut_ptr(), n);
