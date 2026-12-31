@@ -47,9 +47,16 @@ Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre lat
 | Mot de passe posé ou retiré, chiffrement commencé et fini | non |
 | Autre version du système au démarrage | non |
 
-Annuler est un geste comme un autre : il s'inscrit et s'annule. Un curseur tiré compte pour un geste. Les fichiers n'y sont pas : le registre ne dit pas encore quelle application a modifié un document ni qui a utilisé Internet.
+Annuler est un geste comme un autre : il s'inscrit et s'annule. Un curseur tiré compte pour un geste.
 
-Preuves : règles pures dans `system/agent-core/src/historique.rs` (hôte) ; `tools/ci/banc_historique.py` (QEMU) : deux réglages notés, annulés d'un clic, rétablis, et retrouvés après un arrêt brutal. PHYSICAL : `NOT_RUN`.
+`BOUCHAUD_POURQUOI_V1`. La même page répond à « qui a utilisé Internet, aujourd'hui et hier » et « quel programme a modifié mes derniers documents ». Fichiers y répond pour un document (clic droit, « Pourquoi ce fichier a changé »), le Terminal avec `pourquoi FICHIER` et `pourquoi internet [hier]`, l'Assistant en français.
+
+- Un document est un fichier de votre dossier personnel, hors fichiers cachés et applications. On retient le dernier programme qui l'a écrit, quand, et combien de fois (1 000 fichiers).
+- Pour Internet on retient, trente jours, le volume par programme et par destination. Du navigateur, seulement le volume : jamais les sites.
+- Le tout vit dans `/home/atelier/.pourquoi`, lisible par le système seul, chiffré avec vos documents s'ils le sont. « Effacer ses données » dans Permissions oublie aussi l'application ici.
+- Une écriture faite pendant les vingt secondes qui précèdent une coupure de courant peut manquer.
+
+Preuves : règles pures dans `system/agent-core/src/historique.rs` (hôte) ; `tools/ci/banc_historique.py` (QEMU) : deux réglages notés, annulés d'un clic, rétablis, et retrouvés après un arrêt brutal ; `system/agent-core/src/pourquoi.rs` (hôte) et `tools/ci/banc_pourquoi.py` (QEMU) : deux programmes, l'un écrit, l'autre parle au réseau, chacun est nommé, avant et après un arrêt brutal. PHYSICAL : `NOT_RUN`.
 
 ## Etat
 

@@ -110,3 +110,7 @@ commandes | lecture | help | Toutes les commandes
 efface_ecran | lecture | clear | Effacer l'écran
 aide | info | - | Demandez en français : « c'est quoi mon ip », « montre-moi la table arp », « supprime notes.txt ». Ce qui modifie la machine demande votre accord. Commandes classiques : help
 hors_sujet | info | - | -
+pourquoi_internet | lecture | pourquoi internet | Quels programmes ont utilisé Internet aujourd'hui
+pourquoi_internet_hier | lecture | pourquoi internet hier | Quels programmes ont utilisé Internet hier
+pourquoi_fichier | lecture | pourquoi {chemin} | Quel programme a modifié ce fichier, et quand
+pourquoi_recents | lecture | pourquoi | Vos derniers documents modifiés, et par quel programme

@@ -260,6 +260,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/historique
 
+      # BOUCHAUD_POURQUOI_V1 : qui a modifie ce document, qui a utilise Internet.
+      - name: Bureau noyau -- « Pourquoi ce fichier a change ? » (TCG)
+        run: |
+          python3 tools/ci/banc_pourquoi.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/pourquoi
+
       # BOUCHAUD_ASSISTANT_AGIT_V1 : l'accord vient de la personne, jamais du modele.
       - name: Bureau noyau -- l'Assistant agit apres accord (TCG)
         run: |

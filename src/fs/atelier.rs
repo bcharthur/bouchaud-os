@@ -62,6 +62,9 @@ pub fn zones(blocs: u64) -> Option<[(u64, u64); 2]> {
 
 pub fn pret() -> bool { ETAT.load(Acquire) == PRET }
 
+/// Un disque porte le dossier personnel, et il n'est pas (encore) relu.
+pub fn attendu() -> bool { !pret() && (crate::platform::pc::installation::montage_en_cours() || disque_utilisable()) }
+
 /// BOUCHAUD_CHIFFREMENT_V1 : le volume attend son mot de passe.
 pub fn ferme() -> bool { ETAT.load(Acquire) == FERME }
 

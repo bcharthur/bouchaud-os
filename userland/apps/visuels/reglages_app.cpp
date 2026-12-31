@@ -847,6 +847,22 @@ aj::Page page_donnees() {
 aj::Page page_historique() {
     aj::Page p;
     std::vector<aj::Row> l;
+    // BOUCHAUD_POURQUOI_V1 : qui a utilise Internet, qui a modifie quoi.
+    std::vector<aj::Row> jours[2], documents;
+    auto internet = g_etat.equal_range("internet");
+    for (auto it = internet.first; it != internet.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() >= 4) jours[c[0] == "1"].push_back(ligne(large(c[1]), large(c[2]), large(c[3])));
+    }
+    if (jours[0].empty()) jours[0].push_back(ligne(L"Aucun programme", L""));
+    p.groups.push_back(groupe(L"Internet, aujourd'hui", jours[0]));
+    if (!jours[1].empty()) p.groups.push_back(groupe(L"Internet, hier", jours[1]));
+    auto touches = g_etat.equal_range("document");
+    for (auto it = touches.first; it != touches.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() >= 3) documents.push_back(ligne(large(c[0]), L"", large(c[1]) + L" · " + large(c[2])));
+    }
+    if (!documents.empty()) p.groups.push_back(groupe(L"Vos derniers documents modifiés, et par qui", documents));
     auto plage = g_etat.equal_range("fait");
     for (auto it = plage.first; it != plage.second; ++it) {
         auto c = champs(it->second);
@@ -878,7 +894,7 @@ std::vector<SideItem>& SidebarItems() {
         { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"reseau ethernet cable adresse", L"reseau" },
         { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"systeme sante diagnostic lenteur chaleur version memoire processeur", L"systeme" },
         { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"services processus pilotes", L"services" },
-        { L"Historique", 0xE81C, 0x5856D6, page_historique, 1, L"historique pourquoi annuler changement retour", L"historique" },
+        { L"Historique", 0xE81C, 0x5856D6, page_historique, 1, L"historique pourquoi annuler changement retour internet document modifié", L"historique" },
         { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"donnees confidentialite vie privee supprimer effacer mot de passe chiffrement protection", L"donnees" },
         { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"ecran luminosite apparence sombre", L"ecran" },
         { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"son volume audio", L"son" },

@@ -1097,6 +1097,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud/services" => crate::gui::apps::releve::services(),
             "bouchaud/osi" => crate::net::releve_osi::texte(),
             "bouchaud/connexions" => crate::net::connexions::texte(),
+            "bouchaud/pourquoi" => crate::kernel::pourquoi::releve(),
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
             // L'apparence du bureau, pour les applications (`composants.h`).

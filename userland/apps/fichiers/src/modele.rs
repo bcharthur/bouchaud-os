@@ -481,6 +481,8 @@ pub enum Action {
     OuvrirNotes,
     CopierChemin,
     Proprietes,
+    /// BOUCHAUD_POURQUOI_V1 : quel programme a modifie ce fichier, et quand.
+    Pourquoi,
     VueGrille,
     VueListe,
     /// BOUCHAUD_FICHIERS_ECRITURE_V1 : creer dans le dossier courant, supprimer
@@ -519,8 +521,8 @@ pub fn actions_dans(sur_element: bool, dossier: bool, texte: bool, corbeille: bo
         (true, true, _, _) => &[Restaurer, Proprietes, Supprimer],
         (true, false, _, _) => &[ViderCorbeille, VueGrille, VueListe],
         (false, true, true, _) => &[Ouvrir, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
-        (false, true, false, true) => &[OuvrirNotes, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
-        (false, true, false, false) => &[Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, true) => &[OuvrirNotes, Copier, Couper, Renommer, Pourquoi, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, false) => &[Copier, Couper, Renommer, Pourquoi, Corbeille, CopierChemin, Proprietes, Supprimer],
         (false, false, _, _) => &[NouveauDossier, NouveauFichier, Coller, VueGrille, VueListe, CopierChemin],
     }
 }
@@ -619,6 +621,7 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::OuvrirNotes => "Ouvrir dans Notes",
         Action::CopierChemin => if sur_element { "Copier le chemin" } else { "Copier le chemin du dossier" },
         Action::Proprietes => "Propri\u{e9}t\u{e9}s",
+        Action::Pourquoi => "Pourquoi ce fichier a chang\u{e9}",
         Action::VueGrille => "Afficher en grille",
         Action::VueListe => "Afficher en liste",
         Action::NouveauDossier => "Nouveau dossier",

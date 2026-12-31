@@ -534,6 +534,7 @@ impl FileSystem {
             self.nodes[idx].mtime_ns = 0;
             self.nodes[idx].version = version_neuve();
             self.nodes[idx].ctime = self.nodes[idx].mtime;
+            crate::kernel::pourquoi::constate(self, idx);
             // BOUCHAUD_ECRITURE_DIFFEREE_V1 : toute modification sous
             // `/persist` passe par ici (ecritures, troncatures, creations dans
             // un dossier). L'ecriture differee la rendra durable.

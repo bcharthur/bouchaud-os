@@ -265,7 +265,7 @@ pub const INTERNES: &[&str] = &[
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "poweroff", "preuve-internet",
+    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "pourquoi", "poweroff", "preuve-internet",
     "profil-rip", "ps", "pwd", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
     "rustrover", "safe-mode", "sched-latence", "serial-test",
@@ -280,7 +280,7 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
-    "diagnostic", "historique", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
+    "diagnostic", "historique", "pourquoi", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
@@ -2033,6 +2033,10 @@ fn dispatche(line: &str, cwd: &mut usize) -> i32 {
             0
         }
         "diagnostic" => { println!("{}", crate::kernel::diagnostic::commande(argv.get(1).copied().unwrap_or(""))); 0 }
+        "pourquoi" => match crate::kernel::pourquoi::raconte(&argv[1..argc], *cwd) {
+            Ok(t) => { print!("{}", t); 0 }
+            Err(e) => { println!("pourquoi: {}", e); 1 }
+        },
         "historique" => match (argv.get(1).copied(), argv.get(2).and_then(|n| n.parse().ok())) {
             (Some("annule"), Some(n)) => match crate::kernel::historique::annule(n) {
                 Ok(quoi) => { println!("Annulé : {}.", quoi); 0 }

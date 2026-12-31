@@ -21,6 +21,7 @@ pub fn texte() -> Vec<u8> {
     materiel(&mut t);
     services(&mut t);
     crate::kernel::historique::lignes(&mut t);
+    crate::kernel::pourquoi::lignes(&mut t);
     t.into_bytes()
 }
 

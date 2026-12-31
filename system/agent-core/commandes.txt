@@ -30,6 +30,7 @@ volume | bureau | action | [0-100, +N, -N, muet ou son] | Le volume du son
 clear | bureau | lecture | | Effacer l'écran
 exit | bureau | lecture | | Fermer cette fenêtre
 logout | bureau | lecture | | Quitter la session du shell texte
+pourquoi | machine | lecture | [un fichier, ou internet et hier] | Qui a modifié un document, et quels programmes ont utilisé Internet
 historique | machine | action | [un mot, ou annule et un numéro] | Tout ce qui a changé ici, pourquoi, et comment revenir en arrière
 diagnostic | machine | lecture | [lenteur, chaleur, incidents ou materiel] | L'état de la machine, expliqué
 uname | machine | lecture | | La version et le noyau

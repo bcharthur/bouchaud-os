@@ -1479,3 +1479,49 @@ c est trop fort
 volume plus bas
 turn down the volume
 quieter
+[pourquoi_internet]
+quelle application a utilise internet
+quelle application a utilise internet aujourd'hui
+quels programmes ont utilise internet
+quels programmes utilisent internet
+qui a utilise internet
+qui utilise ma connexion
+qui a consomme internet aujourd'hui
+quelle appli consomme internet
+quelles applications sont allees sur internet
+quel programme envoie des donnees
+combien de donnees ont ete envoyees
+qui envoie des donnees sur internet
+consommation internet par application
+usage d'internet par programme
+[pourquoi_internet_hier]
+quelle application a utilise internet hier
+quels programmes ont utilise internet hier
+qui a utilise internet hier
+qui a utilise ma connexion hier
+quelles applications sont allees sur internet hier
+consommation internet hier
+usage d'internet hier
+hier quelle appli est allee sur internet
+quel programme a envoye des donnees hier
+[pourquoi_fichier]
+pourquoi lettre.txt a change
+pourquoi ce fichier a change rapport.txt
+pourquoi le fichier notes.txt a change
+qui a modifie lettre.txt
+qui a modifie le fichier rapport.txt
+qui a change notes.txt
+qui a ecrit dans liste.txt
+quel programme a modifie budget.csv
+quelle application a modifie le fichier lettre.txt
+quelle appli a touche a rapport.txt
+quand lettre.txt a ete modifie et par qui
+[pourquoi_recents]
+quels documents ont change
+quels fichiers ont ete modifies recemment
+mes derniers documents modifies
+les derniers fichiers modifies
+qui a modifie mes documents
+quels documents ont ete modifies aujourd'hui
+qui a touche a mes fichiers
+qu'est ce qui a change dans mes documents

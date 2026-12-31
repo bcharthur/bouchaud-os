@@ -473,6 +473,7 @@ fn retire(application: u16, entiere: bool) -> bool {
     crate::gui::epreuve::oublie(&nom);
     crate::kernel::partage::balaie();
     crate::kernel::incidents::oublie(&montre);
+    crate::kernel::pourquoi::oublie(&montre);
     if entiere {
         REGISTRE.lock().desinstalle(&nom);
         super::retrait::coupe_tout(application);

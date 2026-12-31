@@ -252,7 +252,7 @@ impl Peintre<'_, '_, '_> {
 fn glyphe(a: Action) -> S {
     match a {
         Action::Ouvrir | Action::NouveauDossier | Action::Corbeille | Action::Restaurer | Action::Remettre => S::Dossier,
-        Action::OuvrirNotes | Action::Proprietes | Action::NouveauFichier | Action::Renommer => S::Documents,
+        Action::OuvrirNotes | Action::Proprietes | Action::Pourquoi | Action::NouveauFichier | Action::Renommer => S::Documents,
         Action::CopierChemin | Action::Copier | Action::Couper | Action::Coller => S::Copier,
         Action::VueGrille => S::Grille,
         Action::VueListe => S::Liste,
