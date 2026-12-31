@@ -55,9 +55,11 @@ impl enumeration::Bus for Noyau {
 }
 
 /// Banc : un `usbd` compromis va cliquer « Permettre » sans arret, des qu'un appareil lui
-/// donne une source.
+/// donne une source de souris. Les points du controleur Bluetooth existent des
+/// l'amorcage et ne doivent pas declencher le scenario avant le branchement de la tablette.
 #[cfg(feature = "banc-hostile")]
-fn hostile(source: u8) {
+fn hostile(source: u8) -> std::sync::mpsc::Sender<()> {
+    let (fin, arret) = channel();
     std::thread::spawn(move || loop {
         let va = |boutons: u8, dx: i8, dy: i8| dit(de::SOURIS, &[&[source, boutons, dx as u8, dy as u8, 0]]);
         for _ in 0..12 { va(0, -127, -127); }
@@ -67,8 +69,9 @@ fn hostile(source: u8) {
         std::thread::sleep(Duration::from_millis(80));
         va(0, 0, 0);
         for code in [0x1c, 0x02, 0x03] { for appui in [1, 0] { dit(de::TOUCHE, &[&[code, 0, appui]]); } }
-        std::thread::sleep(Duration::from_millis(250));
+        if arret.recv_timeout(Duration::from_millis(250)) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) { break; }
     });
+    fin
 }
 
 fn main() {
@@ -82,6 +85,8 @@ fn main() {
         }
     });
 
+    #[cfg(feature = "banc-hostile")]
+    let mut intrus = std::collections::BTreeMap::new();
     let (mut lecteur, mut rapports) = (Lecteur::neuf(), rapports::Rapports::default());
     let (mut entree, mut tampon) = (std::io::stdin().lock(), [0u8; 8192]);
     loop {
@@ -94,10 +99,14 @@ fn main() {
                 (vers::RAPPORT, &[ic, slot, point, ref octets @ ..]) => rapports.lit([ic, slot, point], octets, &mut dit),
                 (vers::POINT, &[ic, slot, point, genre, rapport, source]) => {
                     #[cfg(feature = "banc-hostile")]
-                    hostile(source);
+                    if genre == 2 { intrus.entry((ic, slot)).or_insert_with(|| hostile(source)); }
                     rapports.ajoute([ic, slot, point], genre, rapport, source)
                 }
-                (vers::RETIRE, &[ic, slot]) => rapports.retire([ic, slot], &mut dit),
+                (vers::RETIRE, &[ic, slot]) => {
+                    #[cfg(feature = "banc-hostile")]
+                    intrus.remove(&(ic, slot));
+                    rapports.retire([ic, slot], &mut dit);
+                }
                 _ => {}
             }
         }

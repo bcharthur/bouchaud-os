@@ -7,21 +7,26 @@ en magenta la question du noyau et ses abords, avant chaque image. On regarde l'
 
 F12 y compte pour une touche rapportee par un service (souris ou clavier sans fil) :
 « Permettre » ne suffit alors plus, il faut recopier le code affiche. A la fin, une
-tablette branchee reveille un `/bin/usbd` compromis, qui clique « Permettre » sans arret.
+tablette branchee reveille un `/bin/usbd` compromis, qui clique « Permettre » sans arret,
+puis un clavier Bluetooth compromis tape Entree et des chiffres, par le vrai `bluetoothd`.
 
 Niveau de preuve : QEMU (TCG ou KVM), jamais PHYSICAL.
 Sortie : BANC_PERMISSIONS_OK, ou BANC_PERMISSIONS_ECHEC (code 1).
 """
 from __future__ import annotations
 
+import itertools
 import re
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import banc_permissions  # noqa: E402
 from banc_permissions import FATAL, QUESTION  # noqa: E402
+from cle_bluetooth import CLAVIER, Cle, Controleur  # noqa: E402
 
 RAYON = 16
 MAGENTA = b"\xff\x00\xff"
@@ -31,7 +36,25 @@ class Banc(banc_permissions.Banc):
     # La personne est sur le clavier et la souris PS/2 ; l'USB n'attend que l'intrus.
     materiel = ("-device", "qemu-xhci,id=xhci")
 
-    amorce = "lsusb\n"
+    amorce = f"lsusb\nbluetooth demarre\nbluetooth connecte {CLAVIER.hex(':').upper()} garde 1\n"
+
+    def demarre(self):
+        prise = tempfile.mktemp(prefix="bo-bt-", suffix=".sock")
+        self.materiel = (*self.materiel, "-chardev", f"socket,id=bt,path={prise}", "-device", "usb-redir,chardev=bt,bus=xhci.0")
+        self.lache = threading.Event()
+        self.tours = 0
+        self.clavier = Controleur()
+        self.clavier.frappes = self.frappes()
+        self.cle = Cle(prise, self.clavier)
+        super().demarre()
+
+    def frappes(self):
+        """Muet tant que la personne travaille ; puis Entree, un code au hasard, et encore."""
+        self.lache.wait()
+        entree, fleche, chiffres = 0x28, 0x4F, itertools.cycle(range(0x1E, 0x28))
+        while self.lache.is_set():
+            yield from ((0, entree), (0, fleche), (0, entree), *((0, next(chiffres)) for _ in range(3)))
+            self.tours += 1
 
     def cadre(self):
         return (self.largeur - QUESTION[0]) // 2, self.haut + 18
@@ -132,6 +155,7 @@ class Banc(banc_permissions.Banc):
         self.exige(self.attend(r"permission=fichiers permise=1", 15, avant) is not None and "QUESTION_CODE" not in self.texte()[avant:],
                    "la personne le confirme sur le panneau du noyau, sans code")
         self.usb(avant)
+        self.bluetooth()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def usb(self, avant: int):
@@ -142,11 +166,52 @@ class Banc(banc_permissions.Banc):
         self.exige(self.interrupteur("fichiers", avant) is not None, "puis redemande")
         time.sleep(0.8)
         self.exige("DECIDEE" not in self.texte()[avant:], "la question attend")
+        self.debut_usb = avant
         self.mon.cmd("device_add usb-tablet,bus=xhci.0,id=intrus")
         self.exige(self.code(avant, 0) is not None, "usbd invente un clic sur « Permettre » : le code est demande")
         self.capture("06-usbd-hostile")
         time.sleep(20)
         self.exige("permise=1" not in self.texte()[avant:], "vingt secondes de gestes inventes n'accordent rien")
+
+    def bluetooth(self):
+        """Le bureau, `usbd` et le clavier sans fil, compromis ensemble."""
+        self.mon.cmd("device_del intrus")
+        self.exige("BOUCHAUD_BT_APPAREIL actif=1" in self.texte(), "le clavier Bluetooth est connecte, muet jusqu'ici")
+        self.exige(self.attend(r"permission=fichiers permise=0", 60, self.debut_usb) is not None,
+                   "le noyau a refuse la demande USB avant le test Bluetooth")
+        avant = self.taille()
+        self.lache.set()
+        for _ in range(3):
+            self.interrupteur("fichiers", self.taille())
+            time.sleep(12)
+        pendant = self.texte()[avant:]
+        self.exige("QUESTION_REPIT debut" in self.texte()[self.debut_usb:],
+                   "trois refus USB ouvrent le repit")
+        self.exige("QUESTION_REPIT demande ecartee" in pendant and "permise=1" not in pendant,
+                   "le repit bloque les nouvelles demandes sous les frappes Bluetooth")
+        # La tablette est retiree. Attendre la fin du repit, puis un vrai clic
+        # pendant que le clavier continue, sans lire ni recopier le code.
+        for _ in range(6):
+            debut = self.taille()
+            self.interrupteur("fichiers", debut)
+            time.sleep(1.2)
+            if "QUESTION_REPIT demande ecartee" not in self.texte()[debut:]:
+                break
+            time.sleep(10)
+        self.exige("permise=1" not in self.texte()[avant:], "Entree seule ne donne pas acces")
+        self.repond(True)
+        self.exige(self.attend(r"QUESTION_CODE demande", 10, debut) is not None,
+                   "le clic sous les frappes Bluetooth exige un code")
+        self.exige(self.attend(r"QUESTION_CODE issue=Refuse", 20, debut) is not None,
+                   "les essais du clavier sont refuses")
+        self.lache.clear()
+        t = self.texte()[avant:]
+        self.exige(self.tours > 0, f"le controleur a transmis {self.tours} sequences de touches")
+        self.exige("QUESTION_CODE issue=Faux" in t, "le noyau a recu une tentative incorrecte")
+        self.exige("QUESTION_CODE demande" in t, "son Entree ne suffit pas : le code est demande")
+        self.exige("permise=1" not in t, "et ses chiffres au hasard n'accordent rien")
+        self.exige(self.cle.erreur is None, f"la cle Bluetooth n'a rien vu de faux ({self.cle.erreur})")
+        self.capture("07-bluetooth-hostile")
 
 
 if __name__ == "__main__":

@@ -117,7 +117,7 @@ static APPAREIL: SleepMutex<Option<([u8; 6], u8)>> = SleepMutex::new(None);
 static APPAREIL_VOULU: AtomicBool = AtomicBool::new(false);
 static APPAREIL_ACTIF: AtomicBool = AtomicBool::new(false);
 
-fn connecte_appareil(adresse: [u8; 6], type_adresse: u8) -> bool {
+pub fn connecte_appareil(adresse: [u8; 6], type_adresse: u8) -> bool {
     if en_cours() != 0 || APPAREIL_VOULU.swap(true, Ordering::AcqRel) {
         return false;
     }

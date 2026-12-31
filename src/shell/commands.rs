@@ -860,16 +860,18 @@ pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
             let mut a = [0u8; 6];
             let ok = argv[2].split(':').count() == 6 && argv[2].split(':').enumerate().all(|(i, h)| match u8::from_str_radix(h, 16) { Ok(v) => { a[i] = v; true } Err(_) => false });
             if !ok { println!("bluetooth: adresse AA:BB:CC:DD:EE:FF attendue"); return 1; }
-            let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
-            let fin = timer::monotonic_ms() + secs * 1000;
             // 0 : adresse publique, 1 : aleatoire, 2 : une enceinte.
             let genre = argv.get(4).and_then(|g| g.parse().ok()).unwrap_or(0);
+            // Comme le bureau : connecte tant qu'il est la, et la main revient tout de suite.
+            if argv.get(3) == Some(&"garde") { return !crate::drivers::radio_pilotage::connecte_appareil(a, genre) as i32; }
+            let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
+            let fin = timer::monotonic_ms() + secs * 1000;
             match pilote::connecte(a, genre, |_| timer::monotonic_ms() < fin) {
                 Ok(m) => { println!("{}", m); 0 }
                 Err(m) => { println!("bluetooth: {}", m); 1 }
             }
         }
-        _ => { println!("usage: bluetooth [etat|demarre|scan|connecte AA:BB:CC:DD:EE:FF [secondes [type]]]"); 1 }
+        _ => { println!("usage: bluetooth [etat|demarre|scan|connecte AA:BB:CC:DD:EE:FF [secondes|garde [type]]]"); 1 }
     }
 }
 
