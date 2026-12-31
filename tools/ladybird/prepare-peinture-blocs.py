@@ -367,6 +367,9 @@ bool ViewportPaintable::update_accumulated_visual_context_values(Paintable& pain
         ("#include <LibWeb/DOM/Document.h>\n", "#include <LibCore/Environment.h>\n#include <LibWeb/DOM/Document.h>\n"),
     ],
     P + "AccumulatedVisualContext.cpp": [
+        ("AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable&);\n",
+         "AccumulatedVisualContextTree build_accumulated_visual_context_tree(ViewportPaintable&);\n"
+         "AccumulatedVisualContextTree recompose_contextes(ViewportPaintable&, Paintable&, RacineDeContextes const&, bool& tient);\n"),
         ("        auto& layout_node = paintable_box.layout_node();\n\n        paintable_box.set_enclosing_scroll_node_index({});\n",
          "        auto& layout_node = paintable_box.layout_node();\n"
          "        auto const numeros = paintable_box.numeros_de_contexte(); // " + MARQUE + "\n\n"
