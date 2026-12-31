@@ -82,7 +82,9 @@ def verifie(t: dict, src: str) -> list:
     if SOUMET not in presente or TRANSFERT not in presente \
             or presente.find(SOUMET) > presente.find("transfert(&mut p.file"):
         fautes.append("virtio_gpu.rs : la memoire n'est plus tenue en Transfert autour du TRANSFER_TO_HOST_2D.")
-    if ACCES not in corps(t["gfx"], "fn back() -> &'static mut [u32] {"):
+    # `back` dessine dans l'image du bureau (`tampon`) ou dans un panneau scelle, jamais lu par l'hote.
+    if ACCES not in corps(t["gfx"], "fn tampon() -> &'static mut [u32] {") \
+            or "sceau::cible().unwrap_or_else(tampon)" not in corps(t["gfx"], "fn back() -> &'static mut [u32] {"):
         fautes.append("bochs.rs : un acces au tampon pendant un transfert n'est plus compte.")
     # Chaque abandon du scanout par le bureau (presentation ou fin de trame)
     # en quitte la memoire.
