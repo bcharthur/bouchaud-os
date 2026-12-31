@@ -370,6 +370,12 @@ impl Appli {
                 self.demandes.push(Demande::Copie(p));
             }
             Action::Proprietes => self.proprietes(&nom),
+            Action::Pourquoi => {
+                let chemin = chemin.to_string_lossy();
+                let su = std::fs::read_to_string("/proc/bouchaud/pourquoi").unwrap_or_default();
+                self.message = Some(su.lines().find_map(|l| l.split_once('\t').filter(|(c, _)| *c == chemin))
+                    .map_or_else(|| format!("{nom} : personne ne l'a modifié depuis que ce suivi existe"), |(_, p)| format!("{nom} : {p}")));
+            }
             Action::NouveauDossier | Action::NouveauFichier => {
                 match disque::cree(&self.dossier, action == Action::NouveauDossier) {
                     Ok(n) => self.dit(Ok(()), format!("« {n} » créé"), "", Some(n)),

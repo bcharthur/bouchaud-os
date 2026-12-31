@@ -32,6 +32,35 @@ struct Suivi {
     emis: AtomicU64,
     ouvertes: AtomicU32,
     total: AtomicU32,
+    /// Ce que `nouveaux_octets` a deja rendu : recus, emis.
+    rendus: [AtomicU64; 2],
+}
+
+impl Suivi {
+    fn nouveaux(&self) -> Option<(String, String, u64, u64)> {
+        let recus = self.recus.load(Relaxed);
+        let emis = self.emis.load(Relaxed);
+        let (r, e) = (recus - self.rendus[0].swap(recus, Relaxed), emis - self.rendus[1].swap(emis, Relaxed));
+        if r + e == 0 { return None; }
+        let ou = match self.ip {
+            [10, ..] | [127, ..] | [192, 168, ..] | [169, 254, ..] => String::from("votre réseau local"),
+            [172, b, ..] if b & 0xf0 == 16 => String::from("votre réseau local"),
+            [a, b, c, d] => NOMS.lock().iter().find(|(ip, _)| *ip == self.ip).map_or_else(|| format!("{a}.{b}.{c}.{d}"), |(_, n)| n.clone()),
+        };
+        Some((self.programme.clone(), ou, r, e))
+    }
+}
+
+/// Les lignes parties faute de place, avant d'avoir ete rendues.
+static RESTES: SpinLock<Vec<(String, String, u64, u64)>> = SpinLock::new(Vec::new());
+
+/// (programme, destination, recus, emis) depuis le dernier appel
+/// (BOUCHAUD_POURQUOI_V1).
+pub fn nouveaux_octets() -> Vec<(String, String, u64, u64)> {
+    let suivis: Vec<Arc<Suivi>> = SUIVIS.lock().iter().map(Arc::clone).collect();
+    let mut v = core::mem::take(&mut *RESTES.lock());
+    v.extend(suivis.iter().filter_map(|s| s.nouveaux()));
+    v
 }
 
 static SUIVIS: SpinLock<VecDeque<Arc<Suivi>>> = SpinLock::new(VecDeque::new());
@@ -58,13 +87,14 @@ impl Ligne {
                 if suivis.len() >= SUIVIS_MAX {
                     // La plus ancienne ligne sans connexion ouverte cede sa place.
                     let i = suivis.iter().position(|s| s.ouvertes.load(Relaxed) == 0).unwrap_or(0);
-                    suivis.remove(i);
+                    if let Some(reste) = suivis.remove(i).and_then(|s| s.nouveaux()) { RESTES.lock().push(reste); }
                 }
                 let s = Arc::new(Suivi {
                     programme, pid, tcp, ip, port, debut_ms: maintenant,
                     dernier_ms: AtomicU64::new(maintenant),
                     recus: AtomicU64::new(0), emis: AtomicU64::new(0),
                     ouvertes: AtomicU32::new(0), total: AtomicU32::new(0),
+                    rendus: [const { AtomicU64::new(0) }; 2],
                 });
                 suivis.push_back(Arc::clone(&s));
                 s

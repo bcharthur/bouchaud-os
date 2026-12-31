@@ -17,6 +17,7 @@ pub mod etat_systeme;
 pub mod diagnostic;
 pub mod historique;
 pub mod incidents;
+pub mod pourquoi;
 #[path = "memory/readahead.rs"]
 pub mod readahead;
 /// Prechauffage du cache de pages propres pour le navigateur.

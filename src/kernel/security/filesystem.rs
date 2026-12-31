@@ -108,7 +108,7 @@ fn privileged_device(path: &str) -> bool {
 fn kernel_trace(path: &str) -> bool {
     matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/rapide" | "/proc/bouchaud/osi"
         | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic"
-        | "/proc/bouchaud/connexions")
+        | "/proc/bouchaud/connexions" | "/proc/bouchaud/pourquoi")
 }
 
 fn wants_write(flags: u32) -> bool {

@@ -59,6 +59,9 @@ pub fn zones(blocs: u64) -> Option<[(u64, u64); 2]> {
 
 pub fn pret() -> bool { ETAT.load(Acquire) == PRET }
 
+/// Un disque porte le dossier personnel, et il n'est pas (encore) relu.
+pub fn attendu() -> bool { !pret() && (crate::platform::pc::installation::montage_en_cours() || disque_utilisable()) }
+
 /// Attend la fin d'une relecture en cours, `ms` au plus. Vrai : la zone est la.
 pub fn attend(ms: u64) -> bool {
     let fin = crate::kernel::timer::monotonic_ms() + ms;

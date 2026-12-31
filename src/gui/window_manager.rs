@@ -2183,6 +2183,7 @@ fn boucle() {
             }
         }
         crate::kernel::historique::tour(t);
+        crate::kernel::pourquoi::tour(t);
         if crate::gui::atelier::reglages::tour_choix(t) {
             sale = true;
             degats.tout();

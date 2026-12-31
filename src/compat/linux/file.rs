@@ -3062,6 +3062,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             if !fs.nodes[s].set_name(nom) {
                 return -errno::ENAMETOOLONG;
             }
+            crate::kernel::pourquoi::constate(&fs, s);
             if crate::fs::inotify::actif() {
                 crate::fs::inotify::renomme(&fs, s, ancien_parent, &ancien_nom);
             }
