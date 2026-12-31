@@ -183,12 +183,18 @@ pub fn publie_profil_rip_avec(cede: &mut dyn FnMut()) {
             .unwrap_or_default();
         // Un fil au quart d'un coeur ou plus : assez de detail pour repartir son temps
         // entre fonctions, pas seulement nommer ses boucles les plus serrees.
-        let top = profil_top(&mut fil.seaux, if fil.user >= 300 { 80 } else { 8 });
+        let detail = if fil.user >= 300 { profil_top(&mut fil.seaux, 80) } else { String::new() };
+        let top = profil_top(&mut fil.seaux, 8);
         let topn = profil_top(&mut fil.seaux_noyau, 4);
         crate::serial_println!(
             "[PERF-RIP] t={} pid={} tid={} image={} user={} noyau={} base={:#x} top={} topn={}",
             maintenant, fil.pid, tid, image, fil.user, fil.noyau, base, top, topn,
         );
+        // Par lignes courtes : la console distante coupe a 240 caracteres.
+        let adresses: Vec<&str> = detail.split(',').skip(8).collect();
+        for morceau in adresses.chunks(7) {
+            crate::serial_println!("[PERF-RIP-SUITE] t={} tid={} top={}", maintenant, tid, morceau.join(","));
+        }
         cede();
     }
     crate::serial_println!(
