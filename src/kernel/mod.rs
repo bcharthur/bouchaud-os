@@ -15,7 +15,9 @@ pub mod navigateur;
 pub mod clean_page_cache;
 pub mod etat_systeme;
 pub mod diagnostic;
+pub mod bureau;
 pub mod historique;
+pub mod historique_reglages;
 pub mod incidents;
 pub mod pourquoi;
 pub mod releve;
@@ -44,6 +46,7 @@ pub mod fermeture;
 /// boite noire. Voir `services/mod.rs`.
 #[path = "services/mod.rs"]
 pub mod services;
+pub mod service_confine;
 #[path = "debug/lab/mod.rs"]
 pub mod lab; // LAB MODE : anneau d'evenements, auditeur, debugger distant
 

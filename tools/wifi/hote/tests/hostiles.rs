@@ -1,6 +1,6 @@
 //! La poignee de main WPA2, l'appairage et la liaison Bluetooth LE face a un pair
 //! qui ment. Suite de `tools/fuzz/test_radio_fuzz.rs`, pour ce qui a besoin d'AES.
-use wifi_hote::{ccmp, eapol, smp};
+use wifi_hote::{eapol, smp};
 
 struct Alea(u64);
 impl Alea {
@@ -37,8 +37,7 @@ fn un_faux_point_d_acces_n_etablit_rien() {
         }
         let q = a.au_plus(200);
         let _ = eapol::trouve_gtk(&q);
-        let _ = ccmp::lit_entete(&q);
-        let _ = ccmp::desenveloppe_cle(&kek(&mut a), &q);
+        let _ = eapol::desenveloppe_cle(&kek(&mut a), &q);
     }
 }
 

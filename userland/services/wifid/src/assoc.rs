@@ -8,7 +8,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use super::proto::CommandeOwned;
-use super::scan::{LEGACY, LONG};
+use super::scan::LONG;
 
 pub const MAC_CONF_GROUP: u8 = 3;
 pub const DATA_PATH_GROUP: u8 = 5;
@@ -21,7 +21,6 @@ pub const TX_CMD: u8 = 0x1c;
 pub const MAC_CONTEXT_CMD: u8 = 0x28;
 pub const BINDING_CONTEXT_CMD: u8 = 0x2b;
 pub const SESSION_PROTECTION_CMD: u8 = 0x05;
-pub const SCD_QUEUE_CONFIG_CMD: u8 = 0x17;
 pub const RLC_CONFIG_CMD: u8 = 0x08;
 
 pub const ACTION_ADD: u32 = 1;
@@ -30,7 +29,6 @@ pub const ACTION_REMOVE: u32 = 3;
 
 pub const STATION_ID: u8 = 0;
 pub const ADD_STA_SUCCESS: u32 = 1;
-pub const FIRST_TB_SIZE: usize = 20;
 pub const QUEUE_DONNEES: u8 = 1; // `first_data_qid` = IWX_DQA_CMD_QUEUE + 1
 pub const NB_TFD_DONNEES: usize = 256;
 
@@ -169,19 +167,6 @@ pub fn session_protection(duree_tu: u32) -> CommandeOwned {
     commande(MAC_CONF_GROUP, SESSION_PROTECTION_CMD, c)
 }
 
-/// Active une file d'emission de donnees (`SCD_QUEUE_CONFIG_CMD` v3, ajout).
-pub fn scd_queue_add(sta_mask: u32, tid: u8, tfdq_phys: u64, bc_phys: u64, cb_size: u32) -> CommandeOwned {
-    let mut c = alloc::vec![0u8; 36];
-    p32(&mut c, 0, 0); // SCD_QUEUE_ADD
-    p32(&mut c, 4, sta_mask);
-    c[8] = tid;
-    p32(&mut c, 12, 0); // flags
-    p32(&mut c, 16, cb_size);
-    c[20..28].copy_from_slice(&bc_phys.to_le_bytes());
-    c[28..36].copy_from_slice(&tfdq_phys.to_le_bytes());
-    commande(DATA_PATH_GROUP, SCD_QUEUE_CONFIG_CMD, c)
-}
-
 /// Installe une cle CCMP : pairwise (`groupe` faux, offset 0) ou de groupe (offset 1, multicast).
 pub fn add_sta_key(cle: &[u8; 16], index: u8, groupe: bool, tsc: u64) -> CommandeOwned {
     let mut c = alloc::vec![0u8; 2 + 2 + 32 + 16 + 24];
@@ -208,45 +193,6 @@ pub fn debit_gestion(bande_24: bool, v2: bool) -> u32 {
         // 6 Mb/s OFDM : indice 0 dans l'ensemble 11a (v2) ou PLCP 13.
         if v2 { ANT_A | (1 << 8) } else { ANT_A | 13 }
     }
-}
-
-/// Commande d'emission `iwx_tx_cmd_gen2` + en-tete 802.11 (AX200 : gen2), precedee de l'en-tete de commande (4 octets).
-/// Rend (octets du premier TB et du second regroupes dans `emplacement`, longueur du premier segment total,
-/// nombre d'octets de remplissage). L'appelant pose les TB du TFD.
-pub struct CommandeTx {
-    /// En-tete de commande (4) + tx_cmd_gen2 (28 avant l'en-tete 802.11) + en-tete 802.11 + remplissage.
-    pub octets: Vec<u8>,
-    /// Octets de la zone « en-tete » : tous les octets de `octets` au-dela des `FIRST_TB_SIZE` premiers forment le TB 1.
-    pub longueur_tb1: usize,
-}
-
-const TX_CMD_GEN2_FIXE: usize = 20; // len, offload, flags, dram_info (8), rate_n_flags
-
-pub fn commande_tx(idx: u8, qid: u8, trame_80211: &[u8], longueur_entete: usize, flags: u32, rate_n_flags: u32) -> CommandeTx {
-    let total = trame_80211.len();
-    let pad = if longueur_entete & 3 != 0 { 4 - (longueur_entete & 3) } else { 0 };
-    let mut offload: u16 = (((longueur_entete / 2) & 0x1f) as u16) << 8;
-    if pad != 0 {
-        offload |= 1 << 13;
-    }
-    let mut o = Vec::with_capacity(4 + TX_CMD_GEN2_FIXE + longueur_entete + pad);
-    o.extend_from_slice(&[TX_CMD, 0, idx, qid]);
-    o.extend_from_slice(&(total as u16).to_le_bytes());
-    o.extend_from_slice(&offload.to_le_bytes());
-    o.extend_from_slice(&flags.to_le_bytes());
-    o.extend_from_slice(&[0u8; 8]); // dram_info
-    o.extend_from_slice(&rate_n_flags.to_le_bytes());
-    o.extend_from_slice(&trame_80211[..longueur_entete]);
-    o.extend_from_slice(&alloc::vec![0u8; pad]);
-    let l1 = o.len().saturating_sub(FIRST_TB_SIZE);
-    CommandeTx { octets: o, longueur_tb1: l1 }
-}
-
-/// Entree de la table du nombre d'octets (AX200 : en mots de 4 octets, copies de 64 octets en poids fort).
-pub fn entree_bc(octets_trame: usize, nb_tb: usize) -> u16 {
-    let rempli = 2 + nb_tb * 10;
-    let chunks = (rempli + 63) / 64 - 1;
-    (((octets_trame + 3) / 4) as u16 & 0x0fff) | ((chunks as u16) << 12)
 }
 
 // ── Trames de gestion ─────────────────────────────────────────────────────

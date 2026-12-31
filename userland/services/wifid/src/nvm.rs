@@ -11,13 +11,6 @@ use alloc::vec::Vec;
 use super::proto::CommandeOwned;
 use super::regs::*;
 
-/// Base des registres d'adresse MAC pour la famille 22000 (AX200).
-pub const CSR_BASE_MAC: u32 = 0x380;
-pub const MAC_OTP0: u32 = CSR_BASE_MAC;
-pub const MAC_OTP1: u32 = CSR_BASE_MAC + 4;
-pub const MAC_STRAP0: u32 = CSR_BASE_MAC + 8;
-pub const MAC_STRAP1: u32 = CSR_BASE_MAC + 12;
-
 pub const NB_CANAUX: usize = 110;
 /// Taille de la reponse `NVM_GET_INFO` v4 : general 8 + sku 4 + phy 8 + regulatoire (4 + 4 + 110 * 4).
 pub const TAILLE_REPONSE_V4: usize = 8 + 4 + 8 + 4 + 4 + NB_CANAUX * 4;

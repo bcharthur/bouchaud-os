@@ -1,0 +1,29 @@
+[package]
+name = "bureau"
+version = "1.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# Celles du noyau qui le construit (build.rs).
+reference-desktop = []
+installateur = []
+banc-gpu-perte-scanout = []
+
+[dependencies]
+bouchaud-agent-core = { path = "../../../system/agent-core" }
+bouchaud-pkg-core = { path = "../../../system/pkg-core" }
+bouchaud-update-core = { path = "../../../system/update-core" }
+vibe-gfx = { path = "../../../third_party/vibeos/gfx" }
+fontdue = { version = "0.9", default-features = false, features = ["hashbrown"] }
+hashbrown = { version = "0.15", default-features = false, features = ["default-hasher"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

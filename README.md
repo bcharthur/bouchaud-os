@@ -158,6 +158,8 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Son des applications natives, mélangé, coupé application par application | ✅ pas de micro | Machine réelle pour la lecture, émulateur pour le mélange |
 | Applications natives (`bo`) : fichiers, réseau, fenêtres, tâches, canaux, permissions, sans POSIX | ✅ [les écrire](docs/current/ECRIRE_UNE_APPLICATION.md) | Machine réelle |
 | Une application tombe : le bureau reste, elle se rouvre d'un clic | ✅ | Émulateur |
+| Le bureau tombe : il revient dans la seconde, les applications restent ouvertes | ✅ | Machine réelle |
+| Bureau, Wi-Fi et Bluetooth hors du noyau | ✅ USB et réseau y sont encore | Machine réelle |
 | Relais : un fichier entre un téléphone et l'ordinateur, par un code à scanner | ⚠️ non chiffré, chez soi seulement ; jamais essayé avec un vrai téléphone | Machine réelle depuis un PC |
 | Les applications se mettent à jour seules, et reviennent en arrière si la nouvelle version tombe | ✅ | Émulateur |
 | Versions d'avant de vos fichiers, et « Remettre à sa place » | ✅ [comment](docs/current/STOCKAGE_S1.md#5-les-versions-davant-bouchaud_avant_v1) | Émulateur |

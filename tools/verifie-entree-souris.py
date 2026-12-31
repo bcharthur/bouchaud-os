@@ -34,6 +34,8 @@ interface VENDEUR est relue comme une souris.
 4. Le repli aveugle « interface non classee = souris » ne contredit plus le
    descripteur de rapport quand celui-ci a parle.
 5. Le bureau ne prend pas un front montant pendant un glissement pour un clic.
+6. Le pointeur que `/bin/bureau` deplace au clavier ne vaut jamais un appui de la
+   personne : une question du noyau n'accepte que ceux d'une vraie souris.
 """
 
 import sys
@@ -100,13 +102,23 @@ def main():
     # l'union : c'est exactement le defaut d'origine.
     for bloc, nom in (
         (paquet.split("unsafe fn apply_packet(", 1)[-1].split("\n}", 1)[0], "PS/2"),
-        (paquet.split("pub fn inject_usb_report(", 1)[-1].split("\n}", 1)[0], "USB"),
+        (paquet.split("\nfn rapporte(", 1)[-1].split("\n}", 1)[0], "USB"),
     ):
         if "recompose_boutons(" not in bloc:
             fautes.append(
                 "paquet.rs : le chemin %s n'appelle plus `recompose_boutons`. "
                 "Il ecrit donc l'etat global pour tout le monde." % nom
             )
+
+    for nom, personne in (("inject_usb_report", "true"), ("inject_du_bureau", "false")):
+        bloc = paquet.split("pub fn %s(" % nom, 1)[-1].split("\n}", 1)[0]
+        if "rapporte(source, buttons, dx, dy, wheel, %s);" % personne not in bloc:
+            fautes.append("paquet.rs : `%s` ne passe plus par `rapporte(.., %s)`." % (nom, personne))
+    if "if personne { note_appui(" not in paquet or paquet.count("note_appui(") != 3:
+        fautes.append("paquet.rs : `note_appui` ne suit plus les seules vraies souris.")
+    bureau = sans_commentaires((RACINE / "src/kernel/bureau.rs").read_text(encoding="utf-8"))
+    if "inject_usb_report" in bureau or "mouse::appui_de_la_personne()" not in bureau:
+        fautes.append("bureau.rs : le bureau peut repondre a une question a la place de la personne.")
 
     xhci = sans_commentaires(XHCI.read_text(encoding="utf-8"))
     if "source_souris" not in xhci:

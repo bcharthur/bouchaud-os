@@ -25,3 +25,8 @@ pub enum Fin {
 pub struct Billet {
     source: WaitSourceTicket,
 }
+
+impl Billet {
+    pub fn brut(self) -> (u64, u64) { self.source.brut() }
+    pub fn de_brut(b: (u64, u64)) -> Self { Self { source: WaitSourceTicket::de_brut(b) } }
+}

@@ -30,6 +30,13 @@
 //! Ce module est PUR (ni noyau, ni memoire, ni canal) et teste sur l'hote :
 //! `tools/gui/test_surface_tampons.rs`.
 
+/// Instrument du banc de dechirure : `(vu, reference, mixte)` apres la lecture de `pixels`.
+pub fn releve((vu, reference, mixte): (bool, u32, bool), pixels: &[u32]) -> (bool, u32, bool) {
+    let (Some(premier), Some(dernier)) = (pixels.first(), pixels.last()) else { return (vu, reference, mixte) };
+    let reference = if vu { reference } else { *premier };
+    (true, reference, mixte || *dernier != reference || pixels.iter().step_by(4).any(|p| *p != reference))
+}
+
 /// Bit de `Hello` (troisieme mot) : le client sait travailler a deux tampons.
 pub const CAPACITE_DEUX_TAMPONS: u32 = 1;
 /// Bit de `Hello` : le client ouvre un onglet sur `OuvreOnglet`.

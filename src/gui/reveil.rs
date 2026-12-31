@@ -48,16 +48,22 @@ pub fn note_entree() {
 
 /// Tours de boucle du compositeur.
 pub fn tours() -> u64 {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| v.tours) { return v; }
     TOURS.load(Ordering::Relaxed)
 }
 
 /// Evenements d'entree recus par le bureau.
 pub fn entrees() -> u64 {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| v.entrees) { return v; }
     ENTREES.load(Ordering::Relaxed)
 }
 
 /// Trames composees.
 pub fn trames_composees() -> u64 {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| v.trames) { return v; }
     TRAMES_COMPOSEES.load(Ordering::Relaxed)
 }
 

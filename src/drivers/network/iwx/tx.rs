@@ -7,7 +7,13 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-use super::assoc::{commande_tx, entree_bc, FIRST_TB_SIZE};
+/// La file de donnees suit celle des commandes (`IWX_DQA_CMD_QUEUE + 1`).
+pub const QUEUE_DONNEES: u8 = 1;
+pub const TX_CMD: u8 = 0x1c;
+pub const DATA_PATH_GROUP: u8 = 5;
+pub const SCD_QUEUE_CONFIG_CMD: u8 = 0x17;
+pub const FIRST_TB_SIZE: usize = 20;
+const STATION_ID: u32 = 0;
 
 pub const NB_TFD: usize = 256;
 pub const TAILLE_TFD: usize = 256;
@@ -71,7 +77,7 @@ impl FileTx {
             return Err(ErreurTx::Pleine);
         }
         let charge = trame.len().saturating_sub(longueur_entete);
-        if longueur_entete > 36 || charge > TAILLE_DONNEES {
+        if longueur_entete > 36 || longueur_entete > trame.len() || charge > TAILLE_DONNEES {
             return Err(ErreurTx::TropGrosse);
         }
         let idx = self.cur;
@@ -131,4 +137,55 @@ impl FileTx {
 
     pub fn tfd_phys(&self) -> u64 { self.dma.tfd_phys }
     pub fn bc_phys(&self) -> u64 { self.dma.bc_phys }
+}
+
+/// Charge de `SCD_QUEUE_CONFIG_CMD` : cree la file de donnees. La seule commande qui donne
+/// des adresses a la carte : le noyau l'ecrit lui-meme.
+pub fn scd_queue_add(tfdq_phys: u64, bc_phys: u64, cb_size: u32) -> Vec<u8> {
+    let mut c = alloc::vec![0u8; 36];
+    // Operation SCD_QUEUE_ADD, tid et drapeaux : zero.
+    c[4..8].copy_from_slice(&(1u32 << STATION_ID).to_le_bytes());
+    c[16..20].copy_from_slice(&cb_size.to_le_bytes());
+    c[20..28].copy_from_slice(&bc_phys.to_le_bytes());
+    c[28..36].copy_from_slice(&tfdq_phys.to_le_bytes());
+    c
+}
+
+/// Commande d'emission `iwx_tx_cmd_gen2` + en-tete 802.11 (AX200 : gen2), precedee de l'en-tete de commande (4 octets).
+/// Rend (octets du premier TB et du second regroupes dans `emplacement`, longueur du premier segment total,
+/// nombre d'octets de remplissage). L'appelant pose les TB du TFD.
+pub struct CommandeTx {
+    /// En-tete de commande (4) + tx_cmd_gen2 (28 avant l'en-tete 802.11) + en-tete 802.11 + remplissage.
+    pub octets: Vec<u8>,
+    /// Octets de la zone « en-tete » : tous les octets de `octets` au-dela des `FIRST_TB_SIZE` premiers forment le TB 1.
+    pub longueur_tb1: usize,
+}
+
+const TX_CMD_GEN2_FIXE: usize = 20; // len, offload, flags, dram_info (8), rate_n_flags
+
+pub fn commande_tx(idx: u8, qid: u8, trame_80211: &[u8], longueur_entete: usize, flags: u32, rate_n_flags: u32) -> CommandeTx {
+    let total = trame_80211.len();
+    let pad = if longueur_entete & 3 != 0 { 4 - (longueur_entete & 3) } else { 0 };
+    let mut offload: u16 = (((longueur_entete / 2) & 0x1f) as u16) << 8;
+    if pad != 0 {
+        offload |= 1 << 13;
+    }
+    let mut o = Vec::with_capacity(4 + TX_CMD_GEN2_FIXE + longueur_entete + pad);
+    o.extend_from_slice(&[TX_CMD, 0, idx, qid]);
+    o.extend_from_slice(&(total as u16).to_le_bytes());
+    o.extend_from_slice(&offload.to_le_bytes());
+    o.extend_from_slice(&flags.to_le_bytes());
+    o.extend_from_slice(&[0u8; 8]); // dram_info
+    o.extend_from_slice(&rate_n_flags.to_le_bytes());
+    o.extend_from_slice(&trame_80211[..longueur_entete]);
+    o.extend_from_slice(&alloc::vec![0u8; pad]);
+    let l1 = o.len().saturating_sub(FIRST_TB_SIZE);
+    CommandeTx { octets: o, longueur_tb1: l1 }
+}
+
+/// Entree de la table du nombre d'octets (AX200 : en mots de 4 octets, copies de 64 octets en poids fort).
+pub fn entree_bc(octets_trame: usize, nb_tb: usize) -> u16 {
+    let rempli = 2 + nb_tb * 10;
+    let chunks = (rempli + 63) / 64 - 1;
+    (((octets_trame + 3) / 4) as u16 & 0x0fff) | ((chunks as u16) << 12)
 }

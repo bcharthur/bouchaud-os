@@ -19,7 +19,8 @@ use core::fmt::Write;
 const PERIODE_NS: u64 = 500_000_000;
 
 static INSTANTANE: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
-static DERNIERE_NS: SpinLock<u64> = SpinLock::new(0);
+/// Quand, et combien de fenetres.
+static DERNIERE: SpinLock<(u64, usize)> = SpinLock::new((0, 0));
 
 /// Une ligne par fenetre. Le titre vient d'un client : retours a la ligne et
 /// tabulations deviennent des espaces, pour qu'il ne puisse pas forger une
@@ -41,21 +42,33 @@ fn formate<'a>(fenetres: impl Iterator<Item = (u64, Option<u32>, bool, &'a str)>
     sortie
 }
 
-/// Rafraichit l'instantane si le dernier a plus d'une demi-seconde.
+/// Rafraichit l'instantane s'il a plus d'une demi-seconde, ou si une fenetre vient
+/// de s'ouvrir ou de se fermer.
 pub(crate) fn publie(wins: &[Win]) {
     let maintenant = crate::kernel::timer::monotonic_ns();
     {
-        let mut derniere = DERNIERE_NS.lock();
-        if maintenant.saturating_sub(*derniere) < PERIODE_NS {
+        let mut derniere = DERNIERE.lock();
+        if maintenant.saturating_sub(derniere.0) < PERIODE_NS && derniere.1 == wins.len() {
             return;
         }
-        *derniere = maintenant;
+        *derniere = (maintenant, wins.len());
     }
     let texte = formate(wins.iter().map(|w| {
         (w.window.id.get(), w.app.client().map(|c| c.pid), w.min, w.window.title.as_str())
     }));
-    *INSTANTANE.lock() = texte.into_bytes();
+    #[cfg(bureau_ring3)]
+    crate::appel::bureau_vu(crate::relais::vu());
+    #[cfg(bureau_ring3)]
+    crate::appel::fenetres(texte, wins.iter().filter_map(|w| Some((w.app.client()?.pid, crate::appel::Place {
+        titre: w.window.title.clone(), x: w.window.x, y: w.window.y, l: w.window.w, h: w.window.h, reduite: w.min,
+    }))).collect());
+    #[cfg(not(bureau_ring3))]
+    recoit(texte);
 }
+
+/// L'instantane, du bureau quel qu'il soit.
+#[cfg(not(bureau_ring3))]
+pub(crate) fn recoit(texte: String) { *INSTANTANE.lock() = texte.into_bytes(); }
 
 /// Le titre de la fenetre qui recoit le clavier, a une demi-seconde pres : la
 /// plus haute qui ne soit pas reduite. Le banc le verifie avant de taper.

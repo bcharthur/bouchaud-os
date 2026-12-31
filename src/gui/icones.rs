@@ -104,9 +104,8 @@ pub fn logo_officiel(nom: &'static str) -> Option<&'static [u8]> {
     if let Some(&(_, pixels)) = logos.iter().find(|l| l.0 == nom) {
         return Some(pixels);
     }
-    let fs = crate::fs::ramfs::fs();
-    let noeud = fs.resolve(&alloc::format!("/usr/share/logos/{nom}.rvba"), 0)?;
-    let pixels: &'static [u8] = fs.nodes[noeud].content.clone().leak();
+    let noeud = crate::fs::ramfs::fs().resolve(&alloc::format!("/usr/share/logos/{nom}.rvba"), 0)?;
+    let pixels: &'static [u8] = crate::fs::backing::contenu(noeud)?.leak();
     logos.push((nom, pixels));
     Some(pixels)
 }

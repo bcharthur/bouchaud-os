@@ -14,8 +14,9 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-use super::cmd::Commande;
 use super::regs::*;
+
+const ADDR_CACHE_CONTROL: u32 = 0xC000_0000;
 
 /// Une commande prete a etre envoyee (charge possedee).
 pub struct CommandeOwned {
@@ -23,12 +24,6 @@ pub struct CommandeOwned {
     pub opcode: u8,
     pub version: u8,
     pub charge: Vec<u8>,
-}
-
-impl CommandeOwned {
-    pub fn vue(&self) -> Commande<'_> {
-        Commande { groupe: self.groupe, opcode: self.opcode, version: self.version, charge: &self.charge }
-    }
 }
 
 fn u32le(v: u32) -> [u8; 4] { v.to_le_bytes() }
@@ -72,7 +67,7 @@ pub fn decode_alive(charge: &[u8]) -> Option<Alive> {
     let statut = u16::from_le_bytes([charge[0], charge[1]]) as u32;
     let flags = u16::from_le_bytes([charge[2], charge[3]]);
     let table = if charge.len() >= 24 {
-        Some(u32::from_le_bytes([charge[20], charge[21], charge[22], charge[23]]) & !super::fw::ADDR_CACHE_CONTROL)
+        Some(u32::from_le_bytes([charge[20], charge[21], charge[22], charge[23]]) & !ADDR_CACHE_CONTROL)
     } else {
         None
     };

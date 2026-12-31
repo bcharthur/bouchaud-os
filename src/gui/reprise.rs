@@ -1,6 +1,7 @@
 //! BOUCHAUD_BUREAU_RELEVE_V1 -- le bureau tombe, la machine reste.
 //!
-//! Le bureau est encore un fil du noyau. S'il panique, `kernel::releve` le fait
+//! Le bureau est un programme (`kernel::bureau`), servi par un fil du noyau, ou ce fil
+//! lui-meme quand le programme ne tient pas. S'il panique, `kernel::releve` le fait
 //! repartir du haut de sa pile ; ce module garde ses fenetres. Les applications
 //! sont des processus et n'ont rien vu.
 //!
@@ -61,7 +62,10 @@ pub fn prepare(decision: Decision, cause: String) {
          WIDGETS.swap(core::ptr::null_mut(), AcqRel).as_mut().and_then(Option::take),
          BARRE.swap(core::ptr::null_mut(), AcqRel).as_mut().map(core::mem::take))
     };
-    crate::serial_println!("BOUCHAUD_BUREAU_RELEVE decision={:?} fenetres={}", decision, fenetres.len());
+    let ailleurs = crate::kernel::bureau::releve(decision == Decision::Garde, &cause);
+    crate::serial_println!("BOUCHAUD_BUREAU_RELEVE decision={:?} fenetres={}", decision, ailleurs.unwrap_or(fenetres.len()));
+    // Le programme les retrouvera lui-meme.
+    if ailleurs.is_some() { return; }
     if decision == Decision::Ferme { fenetres.clear(); }
     // Ces deux programmes repartent avec le bureau.
     drop((widgets, barre));

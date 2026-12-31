@@ -34,7 +34,7 @@ Le code de `src/net/` est rangé par couche (`src/net/mod.rs`, en-tête). Le tab
 | Couche | Rôle | Code | Entrée | Sortie |
 |---|---|---|---|---|
 | **1 Physique** | Le câble et l'onde. Le PHY de la carte négocie la vitesse (10/100/1000 Mb/s) | `drivers/network/rtl8168.rs` (`relance_autonegociation`, `vitesse_mbps`), `iwx/` pour le Wi-Fi | Signal électrique ou radio | Bit « lien monté », vitesse, duplex |
-| **2 Liaison** | Trames Ethernet entre deux machines du même réseau, adresses MAC | `drivers/network/{rtl8168,e1000}.rs` (anneaux DMA), `net/link/ethernet.rs`, `net/link/arp.rs`, `net/wifi/` (802.11, WPA2) | Trame brute de l'anneau de réception de la carte | Charge utile IPv4 ou ARP ; une trame ARP-réponse pour qui nous demande |
+| **2 Liaison** | Trames Ethernet entre deux machines du même réseau, adresses MAC | `drivers/network/{rtl8168,e1000}.rs` (anneaux DMA), `net/link/ethernet.rs`, `net/link/arp.rs`, `userland/services/wifid` (802.11, WPA2) | Trame brute de l'anneau de réception de la carte | Charge utile IPv4 ou ARP ; une trame ARP-réponse pour qui nous demande |
 | **3 Réseau** | Datagrammes IPv4 de bout en bout, routage vers la passerelle | `net/internet/ipv4.rs`, `icmp.rs`, `net/stack.rs` | Paquet IPv4 | Segment TCP ou datagramme UDP vers la bonne socket ; réponse `ping` |
 | **4 Transport** | Flux fiable (TCP) ou datagrammes (UDP), ports | `net/transport/tcp.rs` (`TcpConn` : retransmission, RTT), `udp.rs`, `smol_tcp.rs` (smoltcp, utilisé par BRDP) | Segment ou datagramme | Octets ordonnés et acquittés pour l'application |
 | **5 Session** | Négociation et clés d'une session chiffrée | `system/tls-core/src/handshake.rs` (anneau 3) | ClientHello / ServerHello | Clés de trafic, certificat vérifié |
@@ -82,7 +82,7 @@ Les réglages FIFO du RTL8168h (`regle_le_8168h`) reprennent `rtl_hw_start_8168h
 | PS/2 | Clavier et souris sous QEMU | Scancodes, paquets souris (IRQ 1 et 12) | Événements `Key`, déplacements | `drivers/input/` |
 | RTL8168 | Ethernet du Trigkey | Trames DMA de la carte | Trames vers `net/` ; trames émises | `drivers/network/rtl8168.rs`, `anneau_rx.rs` |
 | e1000 | Ethernet sous QEMU ; façade commune des deux cartes filaires | Idem | Idem | `drivers/network/e1000.rs` |
-| AX200 (iwx) | Wi-Fi du Trigkey | Firmware, trames 802.11 | Liste des réseaux, association WPA2, trames de données | `drivers/network/iwx/`, `net/wifi/` |
+| AX200, AX201 (iwx) | Wi-Fi | Paquets du firmware, transmis tels quels à `/bin/wifid` | Commandes d'une liste fixe, trames Ethernet vers la pile | `drivers/network/iwx/` ; 802.11 et WPA2 dans `userland/services/wifid` |
 | Bluetooth | Claviers, souris, enceintes | Transferts USB, transmis tels quels à `/bin/bluetoothd` | Rapports HID vers l'entrée commune, son vers le service | `drivers/bluetooth/` ; protocoles dans `userland/services/bluetoothd` |
 | HDA / AC'97 | Son | Échantillons PCM de `/dev/dsp` | Son sur la sortie choisie (`hda_choix.rs`) | `drivers/audio/` |
 | GOP + présentation | Écran du Trigkey : le firmware UEFI fournit un framebuffer linéaire | Rectangles du tampon arrière | Pixels dans la mémoire d'écran | `gui/framebuffer.rs`, `drivers/display/encodage_gop.rs` |

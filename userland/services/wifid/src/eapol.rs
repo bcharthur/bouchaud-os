@@ -7,7 +7,6 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-use super::ccmp::desenveloppe_cle;
 use super::wpa;
 
 pub const TYPE_CLE: u8 = 3;
@@ -288,3 +287,16 @@ pub const INFO_MSG1: u16 = KI_VERSION_AES | KI_PAIRWISE | KI_ACK;
 pub const INFO_MSG3: u16 = KI_VERSION_AES | KI_PAIRWISE | KI_INSTALL | KI_ACK | KI_MIC | KI_SECURE | KI_ENCRYPTED;
 pub const INFO_GROUPE: u16 = KI_VERSION_AES | KI_ACK | KI_MIC | KI_SECURE | KI_ENCRYPTED;
 pub const INFO_ERREUR: u16 = KI_ERROR;
+
+/// Defait l'enveloppe AES Key Wrap (RFC 3394) des donnees de cle EAPOL
+/// (GTK, 4e message). `kek` : 16 octets de la PTK.
+pub fn desenveloppe_cle(kek: &[u8; 16], enveloppe: &[u8]) -> Option<Vec<u8>> {
+    use aes_kw::KekAes128;
+    let k = KekAes128::from(*kek);
+    if enveloppe.len() < 24 || enveloppe.len() % 8 != 0 {
+        return None;
+    }
+    let mut sortie = alloc::vec![0u8; enveloppe.len() - 8];
+    k.unwrap(enveloppe, &mut sortie).ok()?;
+    Some(sortie)
+}

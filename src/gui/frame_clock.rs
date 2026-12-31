@@ -90,6 +90,9 @@ fn rate_x10(delta: u64, elapsed_ticks: u64) -> u16 {
 
 /// Instantane sans verrou. Le taux est recalcule au plus tous les 500 ms.
 pub fn snapshot() -> Snapshot {
+    #[cfg(not(bureau_ring3))]
+    if let Some(v) = crate::gui::vu_du_bureau::lis(|v| Snapshot {
+        active: v.actif, fps_x10: v.ips_x10, frames_useful: v.utiles, useful_gap_max_ms: v.ecart_max_ms, since_useful_ms: v.depuis_ms }) { return v; }
     let active = ACTIVE.load(Ordering::Acquire);
     let useful = FRAMES_USEFUL.load(Ordering::Relaxed);
     let now = if active { crate::kernel::timer::ticks() } else { 0 };

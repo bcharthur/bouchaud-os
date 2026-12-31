@@ -123,6 +123,11 @@ impl Surface {
     }
 
     /// Adresse noyau du premier octet d'une page, si elle existe.
+    /// Le meme, en lecture seule : pour le bureau, qui la recopie.
+    pub fn descripteur_lecture(&self, processus: &Process) -> i32 {
+        processus.files.installe(FileDesc::new(crate::kernel::fd::FdKind::File(self.node)))
+    }
+
     fn page(&self, numero: usize) -> Option<*mut u8> {
         self.frames.get(numero).map(|frame| memory::phys_to_virt(*frame))
     }

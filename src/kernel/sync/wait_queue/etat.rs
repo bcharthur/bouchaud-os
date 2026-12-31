@@ -21,6 +21,11 @@ fn waitq_update_max(atom: &AtomicU64, value: u64) {
 #[derive(Clone, Copy)]
 pub struct WaitTicket(u64);
 
+impl WaitTicket {
+    pub fn brut(self) -> u64 { self.0 }
+    pub fn de_brut(n: u64) -> Self { Self(n) }
+}
+
 pub struct WaitQueue {
     /// Le protocole de parking vit dans `sync::rendezvous`, et c'est LE MEME
     /// code que `tools/smp/test_rendezvous.rs` met a l'epreuve. Le dupliquer

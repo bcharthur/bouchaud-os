@@ -441,7 +441,6 @@ static void dessine_avec_releve(uint32_t l, uint32_t h)
 
 int main(void)
 {
-    releve();
     struct cg_app app = {
         .titre = "Gestionnaire de tâches", .largeur = 760, .hauteur = 460, .periode_ms = 1000,
         .dessine = dessine_avec_releve, .clic = clic, .touche = touche, .molette = molette,

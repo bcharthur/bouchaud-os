@@ -565,13 +565,16 @@ fn lien_filaire() -> bool {
 
 /// Emet une trame Ethernet complete. Renvoie false si non prete/trop grande.
 pub fn send(frame: &[u8]) -> bool {
+    if wifi_actif() { return envoie_radio(frame); }
     let _anneau = ANNEAU_TX.lock();
-    if wifi_actif() {
-        let parti = crate::drivers::iwx::pilote::wifi_envoie(frame);
-        if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); crate::net::tableau::TX.note(frame); }
-        return parti;
-    }
     envoie_filaire(frame)
+}
+
+/// La radio a son propre verrou : ceux des anneaux masquent les interruptions.
+fn envoie_radio(frame: &[u8]) -> bool {
+    let parti = crate::drivers::iwx::pilote::wifi_envoie(frame);
+    if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); crate::net::tableau::TX.note(frame); }
+    parti
 }
 
 /// Sous [`ANNEAU_TX`].
@@ -642,19 +645,20 @@ pub fn send_filaire(frame: &[u8]) -> bool {
 /// pour l'unique lecteur, le drainage.
 pub fn derniere_trame_est_du_pilotage() -> bool { VOIE_PILOTAGE.load(Ordering::Relaxed) }
 
+fn recoit_radio(wifi: bool, out: &mut [u8]) -> Option<usize> {
+    let n = wifi.then(|| crate::drivers::iwx::pilote::wifi_recoit(out)).flatten()?;
+    WIFI_RX.fetch_add(1, Ordering::Relaxed);
+    VOIE_PILOTAGE.store(false, Ordering::Relaxed);
+    if let Some(t) = out.get(..n) { crate::net::tableau::RX.note(t); }
+    Some(n)
+}
+
 /// Tente de recevoir une trame ; copie dans `out`, renvoie sa longueur.
 pub fn receive(out: &mut [u8]) -> Option<usize> {
-    let _anneau = ANNEAU_RX.lock();
-    // La radio d'abord ; puis la carte filaire, qui reste lue pour le pilotage.
     let wifi = wifi_actif();
-    if wifi {
-        if let Some(n) = crate::drivers::iwx::pilote::wifi_recoit(out) {
-            WIFI_RX.fetch_add(1, Ordering::Relaxed);
-            VOIE_PILOTAGE.store(false, Ordering::Relaxed);
-            if let Some(t) = out.get(..n) { crate::net::tableau::RX.note(t); }
-            return Some(n);
-        }
-    }
+    // La carte filaire reste lue, pour le pilotage.
+    if let Some(n) = recoit_radio(wifi, out) { return Some(n); }
+    let _anneau = ANNEAU_RX.lock();
     VOIE_PILOTAGE.store(wifi, Ordering::Relaxed);
     if rtl8168::is_ready() {
         let n = rtl8168::receive(out)?;
