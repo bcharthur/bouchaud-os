@@ -23,6 +23,7 @@
 //! RAM (`/update/`) et STATE (`/persist/.bouchaud/`), comme avant.
 mod applications;
 mod natif;
+mod preuve;
 mod recupere;
 mod web;
 
@@ -513,6 +514,14 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "--sonde" {
         std::process::exit(sonde(&args[2]));
+    }
+    if args.len() == 4 && args[1] == "--preuve" {
+        std::process::exit(preuve::joue(&args[2], &args[3]));
+    }
+    if args.len() == 2 && args[1] == "--autotest" {
+        let verdicts = bouchaud_tls::autotest();
+        for (nom, v) in &verdicts { println!("BO_OTA_AUTOTEST {} {}", nom, v.err().unwrap_or("ok")); }
+        std::process::exit(verdicts.iter().any(|(_, v)| v.is_err()) as i32);
     }
     if args.len() == 4 && args[1] == "--recupere" {
         std::process::exit(recupere::joue(&args[2], &args[3]));

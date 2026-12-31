@@ -131,4 +131,38 @@ mod tests {
         let t = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc";
         assert_eq!(analyse(t).unwrap().corps, b"abc");
     }
+
+    #[test]
+    fn une_taille_de_morceau_demesuree_est_un_morceau_incomplet() {
+        for taille in ["ffffffffffffffff", "fffffffffffffff0", "1ffffffffffffffffffff", "7fffffffffffffff"] {
+            let brut = alloc::format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{taille}\r\nabc\r\n0\r\n\r\n");
+            assert!(!http_complet(brut.as_bytes()));
+            assert!(analyse(brut.as_bytes()).map_or(true, |r| r.corps.len() < brut.len()));
+        }
+    }
+
+    #[test]
+    fn une_reponse_abimee_rend_la_main() {
+        let mut e = 0x1234_5678_9abc_def1u64;
+        let mut r = move || { e ^= e << 13; e ^= e >> 7; e ^= e << 17; e as usize };
+        let saines: [&[u8]; 3] = [
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;e=1\r\n<html\r\n1\r\n>\r\n0\r\n\r\n",
+            b"HTTP/1.1 302 Found\r\nLocation: //a/b\r\nSet-Cookie: a=b\r\nContent-Length: 9\r\n\r\nabcdefghi",
+            "HTTP/1.1 200 OK\r\nabcdefghij\u{e9}: 1\r\nContent-Type: text/html\r\n\r\n<p>".as_bytes(),
+        ];
+        for _ in 0..60_000 {
+            let mut o = saines[r() % saines.len()].to_vec();
+            for _ in 0..1 + r() % 5 {
+                let i = r() % o.len();
+                match r() % 3 {
+                    0 => o[i] = r() as u8,
+                    1 => o[i] = [0, 255, b':', b' ', b';', b'\n', b'f', 0xc3][r() % 8],
+                    _ => o.insert(i, r() as u8),
+                }
+            }
+            if r() % 8 == 0 { let l = r() % o.len(); o.truncate(l); }
+            let _ = http_complet(&o);
+            let _ = analyse(&o).map(|r| r.entete("location").is_some());
+        }
+    }
 }

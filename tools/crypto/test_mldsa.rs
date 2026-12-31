@@ -3,7 +3,7 @@
 //! `rustc --edition 2021 --test tools/crypto/test_mldsa.rs`
 #[path = "../../system/update-core/src/mldsa.rs"]
 mod mldsa;
-#[path = "../../src/net/security/tls/sha3.rs"]
+#[path = "../../system/tls-core/src/sha3.rs"]
 mod sha3;
 use mldsa::*;
 

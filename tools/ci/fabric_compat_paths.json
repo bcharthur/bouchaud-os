@@ -157,6 +157,7 @@
     "src/kernel/time/**",
     "src/kernel/update/**",
     "src/net/security/tls/**",
+    "system/tls-core/**",
     "src/platform/pc/stage2.rs",
     "system/tls-core/**",
     "system/update-core/**",

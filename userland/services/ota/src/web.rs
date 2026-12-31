@@ -109,6 +109,15 @@ fn connecte(u: &Url) -> Result<Flux, Echec> {
     Ok(Flux { s, rx: Vec::new(), fin: false, ferme: false })
 }
 
+pub fn plateforme() -> Plateforme {
+    Plateforme { aleatoire: crate::natif::aleatoire, maintenant: maintenant_stamp() }
+}
+
+/// Une connexion nue vers le port 443 de `hote`.
+pub fn ouvre(hote: &str) -> Result<Flux, String> {
+    connecte(&Url { https: true, hote: hote.into(), port: 443, chemin: "/".into() }).map_err(|e| format!("{e:?}"))
+}
+
 /// `plage` : premier et dernier octet voulus.
 fn requete(u: &Url, plage: Option<(u64, u64)>) -> String {
     let plage = plage.map(|(a, b)| format!("Range: bytes={}-{}\r\n", a, b)).unwrap_or_default();
@@ -122,7 +131,7 @@ fn une_requete(u: &Url, max: usize, plage: Option<(u64, u64)>) -> Result<Reponse
     let mut flux = connecte(u)?;
     let brut = if u.https {
         let mut sess = handshake::connect(flux, &u.hote,
-            &Plateforme { aleatoire: crate::natif::aleatoire, maintenant: maintenant_stamp() })
+            &plateforme())
             .map_err(|e| Echec::Transport(format!("handshake hote={} erreur={}", u.hote, e)))?;
         let r = &sess.report;
         if !(r.trusted && r.hostname_ok && !r.expired) {
