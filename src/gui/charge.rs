@@ -3,8 +3,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
-use crate::gui::reveil;
-use crate::gui::window::Win;
 use crate::kernel::task;
 
 /// Ecrit dans le journal qui consomme le processeur et la memoire.
@@ -14,42 +12,9 @@ use crate::kernel::task;
 /// Le denominateur est le temps mur du timer. L'idle n'est donc plus
 /// redistribue artificiellement aux processus : la somme peut etre inferieure
 /// a 100 %, ce qui represente du vrai idle ou du travail noyau.
-pub fn releve(wins: &mut Vec<Win>, periode_ms: u64) {
+pub fn releve() {
     // BOUCHAUD_SMP_NG2_LOAD_LOG_V1
     task::log_smp_load();
-    // BOUCHAUD_GPU_COMPOSITION_V2 : ce que le GPU a compose, ce que le
-    // processeur a encore recopie des clients.
-    let trames_clients: u64 = wins.iter().filter_map(|w| w.app.client()).map(|c| c.trames).sum();
-    crate::gui::composition::releve(periode_ms, trames_clients);
-
-    // BOUCHAUD_UX_KEY_DAMAGE_V1 : la preuve que la frappe ne repeint plus le
-    // bureau. Taper du texte dans une page doit faire monter `vers_client`
-    // seul ; `plein_ecran` ne bouge que sur une fermeture de fenetre ou de
-    // menu. Une ligne par releve, pas une par touche.
-    let (touches_client, touches_bureau, degats_pleins) = crate::gui::window_manager::stats_entree();
-    crate::serial_println!(
-        "[GUI-INPUT] touches_client={} touches_bureau={} degats_plein_ecran={}",
-        touches_client, touches_bureau, degats_pleins,
-    );
-
-    // BOUCHAUD_GUI_DAMAGE_ORIGIN_V1 : d'ou viennent les degats, et ce que la
-    // composition finit par copier. Une ligne par releve, jamais par evenement.
-    let (par_origine, trames, pixels) = crate::gui::degats::stats_degats();
-    let (rects, demandes, boite_gate0, fusions, debordements) =
-        crate::gui::degats::stats_regions();
-    let evites = boite_gate0.saturating_sub(pixels);
-    crate::serial_println!(
-        "[GUI-DAMAGE] full={} window={} cursor={} client={} taskbar={} menu={} icon={} topbar={} presents={} rects={} presented_pixels={} requested_pixels={} gate0_bbox_pixels={} saved_pixels={} merges={} overflows={} drawn_pixels={} text_pixels={}",
-        par_origine[0], par_origine[1], par_origine[2], par_origine[3],
-        par_origine[4], par_origine[5], par_origine[6], par_origine[7],
-        trames, rects, pixels,
-        demandes, boite_gate0, evites, fusions, debordements, fb::pixels_dessines(),
-        // BOUCHAUD_GFX_TEXTE_SEGMENT_V1 : la depense qui n'apparaissait nulle
-        // part. `blend_rgb` ne comptait rien, donc le rendu du texte etait le
-        // seul chemin de dessin invisible aux metriques -- et c'est celui que
-        // le compositeur repayait a CHAQUE rectangle de degat.
-        fb::pixels_texte(),
-    );
     // BOUCHAUD_GFX_PRESENT_TRACE_V1
     //
     // Le dernier maillon, sans lequel tout le reste ment. `present_calls` monte
@@ -110,14 +75,6 @@ pub fn releve(wins: &mut Vec<Win>, periode_ms: u64) {
             // BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3b) : les trames soumises d'un bloc.
             if tr.0 { "on" } else { "off" }, tr.1, tr.2,
         );
-    }
-
-    // BOUCHAUD_GUI_EVENT_DRIVEN_V1 : ce que le compositeur a reellement fait,
-    // et surtout ce qu'il n'a PAS fait. Une ligne par releve.
-    crate::gui::reveil::publie();
-    {
-        let (succes, echecs) = crate::gui::atelier::matiere::stats_cache_flou();
-        crate::serial_println!("[GUI-FLOU] cache_succes={} cache_echecs={}", succes, echecs);
     }
 
     let (mesures, total) = task::mesure_processus();
@@ -318,12 +275,5 @@ polling={} scrutations_par_s={} replis_en_quarantaine={} repli_tours={} repli_se
     });
     if crate::drivers::xhci_active::hid_ready() {
         crate::serial_println!("BOUCHAUD_INPUT_GREEN keyboard=1 mouse=1");
-    }
-
-    for w in wins.iter_mut() {
-        if let Some(client) = w.app.client_mut() {
-            crate::serial_println!("[gui] client {}", client.etat_journal(periode_ms));
-            client.remet_compteurs();
-        }
     }
 }

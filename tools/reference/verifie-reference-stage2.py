@@ -147,6 +147,8 @@ pcmod = read("src/platform/pc/mod.rs")
 gfx = read("src/drivers/display/bochs.rs")
 stage2 = read("src/platform/pc/stage2.rs")
 wm = read("src/gui/window_manager.rs")
+# BOUCHAUD_BUREAU_RING3_V1 : le fil du bureau, a part de sa boucle.
+fil = read("src/gui/fil_noyau.rs")
 build = read("tools/reference/build-reference-stage2.ps1")
 window = read("src/gui/window.rs")
 widgets = read("src/gui/widgets.rs")
@@ -267,30 +269,32 @@ req("stage2_preview::interactive_loop" not in stage2_code,
 req("stage2_preview::render_once" not in stage2_code,
     "Stage 2 appelle encore la preview statique")
 
-run_body = function_body(wm, "pub fn run()")
-req(run_body, "window_manager::run introuvable")
+run_body = function_body(fil, "pub fn run()")
+req(run_body, "fil_noyau::run introuvable")
 req('task::run_noyau(fil_bureau, "desktop");' in run_body,
-    "window_manager::run doit lancer un vrai fil noyau")
+    "fil_noyau::run doit lancer un vrai fil noyau")
 req("boucle();" not in run_body,
-    "window_manager::run ne doit jamais executer boucle() depuis le fil de boot")
+    "fil_noyau::run ne doit jamais executer boucle() depuis le fil de boot")
 
-fil_body = function_body(wm, "fn fil_bureau()")
+fil_body = function_body(fil, "fn fil_bureau()")
 req(fil_body, "fil_bureau introuvable")
 req("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER" in fil_body,
     "preuve d'entree dans le fil desktop absente")
 # BOUCHAUD_BUREAU_RELEVE_V1 : le demarrage et la releve finissent par le meme
 # corps, `vit`, qui seul lance la boucle et seul termine le fil.
-releve_body = function_body(wm, "pub fn fil_bureau_releve()")
+releve_body = function_body(fil, "pub fn fil_bureau_releve()")
 req(releve_body, "fil_bureau_releve introuvable")
 for nom, corps in (("fil_bureau", fil_body), ("fil_bureau_releve", releve_body)):
     req(corps.rstrip(" \n}").endswith("vit()"),
         f"{nom} ne finit pas par vit()")
     req("boucle();" not in corps,
         f"{nom} lance la boucle du WM sans passer par vit()")
-vit_body = function_body(wm, "fn vit()")
+vit_body = function_body(fil, "fn vit()")
 req(vit_body, "vit introuvable")
 req("boucle();" in vit_body,
     "le fil du bureau ne lance pas la boucle du WM")
+req("kernel::bureau::tient()" in vit_body and vit_body.find("kernel::bureau::tient()") < vit_body.find("boucle();"),
+    "le bureau n'est plus d'abord un programme")
 req("task::exit_current(0)" in vit_body,
     "le fil du bureau ne termine pas via task::exit_current")
 
@@ -373,6 +377,7 @@ req("viewport GOP non natif" in stage2,
 
 for rel, src in (
     ("src/gui/window_manager.rs", wm),
+    ("src/gui/fil_noyau.rs", fil),
     ("src/gui/window.rs", window),
     ("src/gui/widgets.rs", widgets),
     ("src/gui/widgets_v15.rs", widgets_v15),

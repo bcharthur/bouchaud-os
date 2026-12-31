@@ -1273,6 +1273,12 @@ impl Client {
         )
     }
 
+    /// Une ligne par periode, puis les compteurs repartent.
+    pub fn releve_au_journal(&mut self, periode_ms: u64) {
+        crate::serial_println!("[gui] client {}", self.etat_journal(periode_ms));
+        self.remet_compteurs();
+    }
+
     pub fn remet_compteurs(&mut self) {
         self.trames = 0;
         self.octets_recus = 0;

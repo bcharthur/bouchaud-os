@@ -147,10 +147,10 @@ pub enum Fin { Quitte, Impossible }
 pub fn tient() -> Fin {
     if crate::fs::ramfs::fs().resolve(PROGRAMME, 0).is_none() { return Fin::Impossible; }
     // Le programme et le noyau partagent le tampon arriere : il en faut un.
-    let direct = crate::drivers::gfx::veut_tampon_direct(false);
+    crate::drivers::gfx::partage_le_tampon(true);
     crate::gui::framebuffer::enter();
     if crate::drivers::gfx::tampon_partage().is_none() {
-        crate::drivers::gfx::veut_tampon_direct(direct);
+        crate::drivers::gfx::partage_le_tampon(false);
         crate::serial_println!("BOUCHAUD_BUREAU_RING3 refus=ecran");
         return Fin::Impossible;
     }
@@ -250,6 +250,7 @@ fn vie() -> Result<(), String> {
 
 /// Ce que le noyau faisait entre deux images.
 fn tour(t: u64) {
+    super::panique_voulue::execute();
     super::releve::essai("bureau");
     if super::releve::essai_pris("bureau-programme") { task::tue_processus(PID.load(Acquire), 137); }
     if !crate::drivers::xhci_active::fil_hid_actif() { crate::drivers::xhci_active::poll(); }
@@ -259,6 +260,14 @@ fn tour(t: u64) {
     super::pourquoi::tour(t);
     let _ = crate::fs::cle_usb::tour();
     task::nettoie_zombies();
+    static RELEVE: AtomicU64 = AtomicU64::new(0);
+    let periode = t - RELEVE.load(Relaxed);
+    if periode >= crate::gui::politique::PERIODE_RELEVE_MS {
+        RELEVE.store(t, Relaxed);
+        crate::gui::charge::releve();
+        crate::drivers::virtio_gpu::releve_commandes();
+        clients::releve_au_journal(periode);
+    }
 }
 
 fn bureau_pret(ouvert: bool) {
@@ -559,6 +568,10 @@ mod clients {
     pub fn oublie(pid: u32) {
         let parti = TABLE.lock().remove(&pid);
         drop(parti);
+    }
+    pub fn releve_au_journal(periode: u64) {
+        let tous: Vec<_> = TABLE.lock().values().cloned().collect();
+        for c in tous { c.lock().releve_au_journal(periode); }
     }
     pub fn ferme_tout() {
         let tous = core::mem::take(&mut *TABLE.lock());

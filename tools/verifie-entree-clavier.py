@@ -55,6 +55,8 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 XHCI = RACINE / "src/drivers/usb/xhci_active.rs"
 WM = RACINE / "src/gui/window_manager.rs"
+CHARGE = RACINE / "src/gui/charge.rs"
+BUREAU = RACINE / "src/kernel/bureau.rs"
 
 
 def corps(source, entete):
@@ -264,17 +266,19 @@ def main():
             "sort : sur le meme peripherique, le point souris marchait et le "
             "point clavier non, et la somme cachait le fait."
         )
-    if "[USB-HID-POINT]" not in wm:
+    charge = CHARGE.read_text(encoding="utf-8")
+    if ("[USB-HID-POINT]" not in charge or "gui::charge::releve()" not in wm
+            or "gui::charge::releve()" not in BUREAU.read_text(encoding="utf-8")):
         fautes.append(
-            "window_manager.rs : le releve periodique ne sort plus l'etat de "
+            "charge.rs : le releve periodique ne sort plus l'etat de "
             "chaque point HID."
         )
     else:
-        ligne = wm[wm.find("[USB-HID-POINT]"):wm.find("[USB-HID-POINT]") + 700]
+        ligne = charge[charge.find("[USB-HID-POINT]"):charge.find("[USB-HID-POINT]") + 700]
         for champ in ("evenements=", "silence_ms=", "etat=", "deq=", "attendu="):
             if champ not in ligne:
                 fautes.append(
-                    "window_manager.rs : le releve par point ne publie plus "
+                    "charge.rs : le releve par point ne publie plus "
                     "`%s`, sans quoi on ne peut pas distinguer un clavier au "
                     "repos d'un point de terminaison mort." % champ
                 )

@@ -30,6 +30,7 @@
 pub use crate::relais::{apps, bibliotheque, mesures_sortie, reglages_disque, reprise, choix, connexion, installation, notifications, power_screen, question, veille, verrou};
 #[cfg(not(bureau_ring3))]
 pub mod charge;
+mod releve_images;
 #[cfg(not(bureau_ring3))]
 pub mod fil_noyau;
 #[cfg(not(bureau_ring3))]
@@ -131,7 +132,7 @@ pub mod reglage_demande;
 #[cfg(not(bureau_ring3))]
 pub mod desktop;
 pub(crate) mod fenetres_publiees;
-#[cfg(feature = "installateur")]
+#[cfg(all(feature = "installateur", not(bureau_ring3)))]
 pub mod installateur;
 #[cfg(not(bureau_ring3))]
 pub mod stage2_preview;

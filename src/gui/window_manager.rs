@@ -2744,8 +2744,12 @@ pub(crate) fn boucle() {
                 maintenant.wrapping_sub(dernier_releve)
             };
             dernier_releve = maintenant;
+            crate::gui::releve_images::releve(&wins, periode);
             #[cfg(not(bureau_ring3))]
-            crate::gui::charge::releve(&mut wins, periode);
+            {
+                crate::gui::charge::releve();
+                for client in wins.iter_mut().filter_map(|w| w.app.client_mut()) { client.releve_au_journal(periode); }
+            }
         }
 
         // BOUCHAUD_GUI_CHAINE_ENTREE_LFB_V1

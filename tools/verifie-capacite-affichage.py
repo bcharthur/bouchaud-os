@@ -29,7 +29,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 AFF = "src/kernel/native/affichage.rs"
-WM = "src/gui/window_manager.rs"
+WM = "src/gui/fil_noyau.rs"
 BANC = "tools/ci/run_native_ipc_probe.sh"
 FEN = "src/kernel/native/fenetre.rs"
 EXEC = "src/kernel/process/exec.rs"

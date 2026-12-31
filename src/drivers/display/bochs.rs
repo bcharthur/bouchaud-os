@@ -122,6 +122,10 @@ static mut LFB: *mut u32 = core::ptr::null_mut();
 // bureau n'y ecrit que si aucun transfert n'est en vol
 // (`virtio_gpu::tampon_ecrivable`).
 static TAMPON_DIRECT_VOULU: AtomicBool = AtomicBool::new(true);
+/// BOUCHAUD_BUREAU_RING3_V1 : un programme dessine dans le tampon arriere. La memoire
+/// que lit la carte n'est jamais projetee chez lui.
+static TAMPON_PARTAGE: AtomicBool = AtomicBool::new(false);
+pub fn partage_le_tampon(oui: bool) { TAMPON_PARTAGE.store(oui, Ordering::Release) }
 static TAMPON_DIRECT: AtomicBool = AtomicBool::new(false);
 /// Octets copies du tampon arriere vers l'ecran (BGA, ou virtio en copie).
 static OCTETS_COPIES: AtomicU64 = AtomicU64::new(0);
@@ -928,7 +932,7 @@ fn enter_verrouille() {
                         LFB = memoire;
                         LFB_PHYS.store(physique, Ordering::Release);
                         let mode = crate::drivers::virtio_gpu_tampons::mode(
-                            TAMPON_DIRECT_VOULU.load(Ordering::Acquire),
+                            TAMPON_DIRECT_VOULU.load(Ordering::Acquire) && !TAMPON_PARTAGE.load(Ordering::Acquire),
                             !memoire.is_null(),
                             if crate::drivers::virtio_gpu::tampon_ecrivable() {
                                 crate::drivers::virtio_gpu_tampons::Etat::Composition
