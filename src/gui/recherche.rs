@@ -1,5 +1,5 @@
 //! Spotlight cote bureau : ce qu'on cherche, ce qu'on a trouve, ce qui s'ouvre.
-//! Les applications du menu, celles qu'on a installees et les fichiers reels du dossier personnel.
+//! Les applications du menu, la mise en veille, celles qu'on a installees et les fichiers reels du dossier personnel.
 
 extern crate alloc;
 
@@ -76,6 +76,7 @@ pub fn ouvre() {
     let mut tout: Vec<Entree> = crate::gui::window::MENU.iter().take(n)
         .map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
         .collect();
+    tout.push(Entree { nom: String::from("Mettre en veille"), quoi: Quoi::Application(crate::gui::window::KIND_VEILLE) });
     crate::gui::bibliotheque::rafraichit();
     tout.extend(crate::gui::bibliotheque::liste().iter()
         .map(|a| Entree { nom: a.nom.clone(), quoi: Quoi::Installee(a.exec.clone()) }));

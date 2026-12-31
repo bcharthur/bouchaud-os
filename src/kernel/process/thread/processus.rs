@@ -211,6 +211,8 @@ pub struct Process {
     /// BOUCHAUD_API_NATIVE_V1 : une application native, sans POSIX. Le meme fait
     /// que `security::policy`, lisible sans verrou a chaque appel systeme.
     pub natif: AtomicBool,
+    /// BOUCHAUD_VEILLE_V1 : ses fils s'endorment au retour vers le ring 3.
+    pub gele: AtomicBool,
 }
 
 /// Nombre de numeros d'appel systeme comptes par processus.

@@ -1,0 +1,83 @@
+//! La veille (BOUCHAUD_VEILLE_V1).
+//!
+//! Les applications sont gelees la ou elles en sont, le son se tait, l'image
+//! devient noire puis la sortie video s'eteint : l'ecran passe en veille de
+//! lui-meme. La memoire reste alimentee et les services du systeme continuent ;
+//! rien n'est ecrit, rien n'est ferme.
+//!
+//! Une touche ou un clic reveille. Bouger la souris ne suffit pas : une table
+//! heurtee ne doit pas rallumer la piece. L'appui qui reveille n'est transmis a
+//! personne, et une session protegee est redemandee avant de montrer le bureau.
+
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use crate::drivers::{dcn_mode, keyboard};
+use crate::gui::{framebuffer as fb, mouse};
+use crate::kernel::sync::reveil::INTERFACE;
+use crate::kernel::{task, timer};
+
+static DEMANDE: AtomicBool = AtomicBool::new(false);
+
+/// Le bureau s'endormira a son prochain tour, une fois ses menus refermes.
+pub fn demande() {
+    DEMANDE.store(true, Ordering::Release);
+}
+pub fn demandee() -> bool {
+    DEMANDE.swap(false, Ordering::AcqRel)
+}
+
+fn image_noire() {
+    let (w, h) = (fb::width(), fb::height());
+    fb::fill_rect(0, 0, w, h, 0);
+    fb::present();
+}
+
+/// Vide le clavier. `true` : une touche a ete enfoncee.
+fn touche_enfoncee() -> bool {
+    let mut appui = false;
+    while let Some(e) = keyboard::try_key_event() {
+        appui |= e.appui;
+    }
+    appui
+}
+
+/// Dort jusqu'a une touche ou un clic, puis redemande la session si elle est
+/// protegee. `clients` : les applications ouvertes sur le bureau.
+pub fn dort(clients: &[u32]) {
+    let debut = timer::monotonic_ms();
+    let geles = task::gele_applications(clients);
+    crate::drivers::ac97::arrete();
+    crate::drivers::dcn_curseur::cache();
+    image_noire();
+    let sortie = dcn_mode::eteint_sortie();
+    crate::serial_println!("BOUCHAUD_VEILLE entree clients={} processus_geles={} sortie={}",
+        clients.len(), geles, sortie.err().unwrap_or("eteinte"));
+
+    touche_enfoncee();
+    let mut clics = mouse::appuis_gauche();
+    let cause = loop {
+        let billet = INTERFACE.billet();
+        task::note_wm_heartbeat();
+        // Un arret demande pendant la veille passe devant elle.
+        if crate::gui::power_screen::ecran_demande() { break "arret"; }
+        if touche_enfoncee() { break "touche"; }
+        if mouse::appuis_gauche() != clics {
+            clics = mouse::appuis_gauche();
+            break "clic";
+        }
+        if crate::net::diag_distant::observation::demandee() {
+            crate::net::diag_distant::observation::pompe();
+        }
+        let _ = INTERFACE.attends(billet, timer::monotonic_ns() + 1_000_000_000);
+    };
+    let _ = clics;
+
+    let reveil = timer::monotonic_ms();
+    let rallumee = if sortie.is_ok() { dcn_mode::rallume_sortie() } else { Ok(()) };
+    task::degele_applications();
+    crate::serial_println!("BOUCHAUD_VEILLE sortie cause={} duree_ms={} rallumage_ms={} ecran={}",
+        cause, reveil - debut, timer::monotonic_ms() - reveil, rallumee.err().unwrap_or("ok"));
+    if cause != "arret" {
+        crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Veille);
+    }
+}

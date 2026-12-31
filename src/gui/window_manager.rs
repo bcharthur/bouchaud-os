@@ -1200,6 +1200,21 @@ fn boucle() {
             }
         }
 
+        // ---- Veille : demandee, ou au bout du delai choisi ----
+        {
+            let occupe = !crate::drivers::ac97::vide()
+                || wins.iter().any(|w| !w.window.min && w.window.plein_ecran());
+            let seul = crate::gui::atelier::reglages::choix().doit_dormir(maintenant.wrapping_sub(derniere_activite), occupe);
+            if crate::gui::veille::demandee() || seul {
+                let clients: Vec<u32> = wins.iter().filter_map(|w| w.app.client()).map(|c| c.pid).collect();
+                crate::gui::veille::dort(&clients);
+                derniere_activite = crate::kernel::timer::monotonic_ms();
+                degats.tout();
+                sale = true;
+                continue;
+            }
+        }
+
         // ---- Clavier (non bloquant) ----
         //
         // BOUCHAUD_UX_KEY_DAMAGE_V1
@@ -4058,6 +4073,8 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
         lance_calculatrice(wins, home, degats);
     } else if kind == window::KIND_FONDS {
         lance_fonds(wins, home, degats);
+    } else if kind == window::KIND_VEILLE {
+        crate::gui::veille::demande();
     } else {
         ouvre_app_integree(wins, home, degats, kind, spawn_n);
     }
@@ -4451,6 +4468,11 @@ fn handle_click(
                 crate::gui::power_screen::begin();
                 crate::kernel::power::shutdown_avec_raison(crate::kernel::power::EXIT_OK, "centre_eteindre");
             }
+            Some(c::Action::Veille) => {
+                bascule_centre(centre_ouvert, false, degats);
+                crate::gui::veille::demande();
+                return;
+            }
             Some(c::Action::Redemarrer) => {
                 crate::gui::composition::materialise(wins);
                 crate::gui::power_screen::begin();
@@ -4573,6 +4595,9 @@ fn handle_click(
                     crate::gui::composition::materialise(wins);
                     crate::gui::power_screen::begin();
                     crate::kernel::power::reboot();
+                }
+                else if kind == window::KIND_VEILLE {
+                    crate::gui::veille::demande();
                 }
                 else if kind == window::KIND_NAVIGATEUR {
                     lance_navigateur(wins, home, degats);

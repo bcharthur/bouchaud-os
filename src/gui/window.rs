@@ -172,7 +172,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 24] = [
+pub(crate) const MENU: [(&str, usize); 25] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     (TITRE_COMMANDE, 0), ("Fichiers", KIND_FICHIERS), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
@@ -184,6 +184,7 @@ pub(crate) const MENU: [(&str, usize); 24] = [
     ("Énergie", KIND_ENERGIE), ("Stockage", KIND_STOCKAGE), ("Connexions", KIND_CONNEXIONS),
     ("Personnalisation", KIND_PERSONNALISATION),
     ("Quitter", usize::MAX),
+    ("Mettre en veille", KIND_VEILLE),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
 ];
@@ -203,6 +204,8 @@ pub(crate) const MENU: [(&str, usize); 24] = [
 pub(crate) const KIND_REDEMARRER: usize = usize::MAX - 1;
 /// Eteindre la machine. Voir [`KIND_REDEMARRER`].
 pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
+/// Mettre en veille : tout reste ouvert. Voir [`crate::gui::veille`].
+pub(crate) const KIND_VEILLE: usize = usize::MAX - 3;
 
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 8] = [

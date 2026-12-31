@@ -154,7 +154,7 @@ class Banc(BancUtilisable):
 
     def rejoue(self):
         """Apres redemarrage."""
-        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=19", self.o.attente_boot) is not None, "les dix-neuf choix sont relus")
+        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=21", self.o.attente_boot) is not None, "les vingt et un choix sont relus")
         if not self.ouverte():
             return
         self.capture("10-redemarre")
