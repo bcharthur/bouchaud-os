@@ -96,6 +96,7 @@ impl<M: Materiel> Machine<M> {
     pub(crate) fn ecrit_champ(&mut self, c: &Champ, v: &Valeur) -> Res<()> { self.plonge(|m| m.ecrit_les_bits(c, v)) }
 
     fn lit_les_bits(&mut self, c: &Champ) -> Res<Valeur> {
+        if c.bits > 8 * crate::valeur::TAILLE_MAX { return Err(Erreur::Trop); }
         let u = c.largeur() * 8;
         let mut r = vec![0u8; c.bits.div_ceil(8)];
         let mut fait = 0;
@@ -112,6 +113,7 @@ impl<M: Materiel> Machine<M> {
     }
 
     fn ecrit_les_bits(&mut self, c: &Champ, v: &Valeur) -> Res<()> {
+        if c.bits > 8 * crate::valeur::TAILLE_MAX { return Err(Erreur::Trop); }
         let o = v.brut().ok_or(Erreur::Genre)?;
         let u = c.largeur() * 8;
         let mut fait = 0;

@@ -23,6 +23,8 @@ pub enum Valeur {
     /// Une partie d'un tampon, vue comme un champ.
     Morceau(Rc<Champ>),
     Nom(Chemin),
+    /// Une variable designee par `RefOf` : l'appele y ecrit, l'appelant relit.
+    Variable(Rc<RefCell<Valeur>>),
 }
 
 pub(crate) fn octets(v: Vec<u8>) -> Octets { Rc::new(RefCell::new(v)) }
@@ -44,6 +46,7 @@ impl Valeur {
                 Some(t.chars().map_while(|c| c.to_digit(base)).fold(0u64, |n, c| n.wrapping_mul(base as u64).wrapping_add(c as u64)))
             }
             Valeur::Octet(o, i) => o.borrow().get(*i).map(|&b| b as u64),
+            Valeur::Variable(v) => v.borrow().entier(),
             _ => None,
         }
     }
@@ -96,6 +99,7 @@ impl Valeur {
             Valeur::Paquet(_) => 4,
             Valeur::Morceau(_) => 14,
             Valeur::Case(l, i) => l.borrow().get(*i).map_or(0, |v| if matches!(v, Valeur::Case(..)) { 0 } else { v.genre() }),
+            Valeur::Variable(v) => v.borrow().genre(),
             Valeur::Nom(_) => 0,
         }
     }

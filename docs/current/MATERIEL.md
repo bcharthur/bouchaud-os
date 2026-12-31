@@ -41,7 +41,7 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Veille S3/S0ix |
-| Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Touches de luminosité, température |
+| Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; les tables de 361 vrais portables (ASUS, HP, Lenovo, Dell, Acer…, [linuxhw/ACPI](https://github.com/linuxhw/ACPI)) lues en entier : HOST (`cargo run --example corpus`, dans `system/aml-core`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Touches de luminosité, température |
 | Pavé tactile I2C | Pavés de précision (HID over I2C, contrôleur DesignWare des portables Intel et AMD) : pointeur, toucher, défilement à deux doigts, clic droit à deux doigts (`BOUCHAUD_PAVE_TACTILE_V1`) | HOST, contre un faux contrôleur registre par registre ; découverte par les tables : KVM ; vrai pavé : `NOT_RUN` | Gestes à trois doigts, écrans tactiles |
 
 ## Sur votre machine
