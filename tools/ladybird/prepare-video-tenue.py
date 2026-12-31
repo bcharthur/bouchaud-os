@@ -225,14 +225,24 @@ static sk_sp<SkImage> create_skia_image(Gfx::DecodedImageFrame const& frame,""")
         "skia_image_for_video_sink(VideoSinkResourceId, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntSize montree = {}) const; // BOUCHAUD_VIDEO_TENUE_V1")],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [(
         "    auto image = resource_storage().skia_image_for_video_sink(command.video_sink_id, m_skia_backend_context);\n",
-        """    // BOUCHAUD_VIDEO_TENUE_V1 : la taille a l'ecran, inconnue si l'image est tournee.
+        """    auto image = image_de_la_video(resource_storage(), m_skia_backend_context, command, surface().canvas().getTotalMatrix()); // BOUCHAUD_VIDEO_TENUE_V1
+"""), (
+        "void DisplayListPlayerSkia::play_command(DrawVideoFrame const& command)\n{\n",
+        """// BOUCHAUD_VIDEO_TENUE_V1 : l'image courante, a la taille ou l'ecran la montre
+// (inconnue si elle est tournee).
+static sk_sp<SkImage> image_de_la_video(DisplayListResourceStorage const& ressources, RefPtr<Gfx::SkiaBackendContext> const& contexte, DrawVideoFrame const& command, SkMatrix const& matrice)
+{
     Gfx::IntSize montree;
-    if (auto const matrice = surface().canvas().getTotalMatrix(); matrice.isScaleTranslate()) {
+    if (matrice.isScaleTranslate()) {
         auto const ecran = matrice.mapRect(to_skia_rect(command.dst_rect));
         if (ecran.isFinite() && ecran.width() < 16384 && ecran.height() < 16384)
             montree = { static_cast<int>(ceilf(ecran.width())), static_cast<int>(ceilf(ecran.height())) };
     }
-    auto image = resource_storage().skia_image_for_video_sink(command.video_sink_id, m_skia_backend_context, montree);
+    return ressources.skia_image_for_video_sink(command.video_sink_id, contexte, montree);
+}
+
+void DisplayListPlayerSkia::play_command(DrawVideoFrame const& command)
+{
 """)],
 
     # 7. Ce que l'ecran peut montrer.
