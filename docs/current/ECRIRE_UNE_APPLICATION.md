@@ -81,4 +81,17 @@ tools/release/signe_application.py --neuve ~/cles/editeur.pem      # une seule f
 BO_EDITEUR_CLE=~/cles/editeur.pem tools/release/build_application.sh ~/courses "Mes courses.bo"
 ```
 
+## Entrer dans le Catalogue
+
+L'application Catalogue lit `catalogue/catalogue.txt` de ce dépôt, une liste signée. Pour y proposer la vôtre, ouvrez une PR qui ajoute :
+
+1. votre `.bo`, signé par votre clé, dans `catalogue/` ;
+2. un bloc de trois lignes dans `catalogue/applications.txt` : `chemin`, `auteur`, `resume`.
+
+Le nom, la version, les accès demandés, la taille et l'empreinte ne s'écrivent pas : `tools/release/publie_catalogue.py --cle CLE.pem` les lit dans le fichier, et signe la liste. Personne ne peut donc annoncer moins que ce que son application demandera. Une application non signée est refusée.
+
+Chez la personne, Catalogue vérifie la signature de la liste, refuse une liste plus ancienne que la sienne, puis vérifie l'empreinte du fichier. Il ne sait que **proposer** : c'est le bureau qui montre l'éditeur et les accès, et la personne qui installe. Rien n'est envoyé sur elle.
+
+Exemple complet, écrit avec le kit seul : `catalogue/sources/convertisseur`. Preuve : `tools/ci/banc_catalogue.py` (`BOUCHAUD_CATALOGUE_V1`).
+
 Preuve du gabarit : `tools/ci/test_nouvelle_application.sh` le crée, le teste, le construit et relit son manifeste.

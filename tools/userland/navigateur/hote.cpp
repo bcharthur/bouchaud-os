@@ -308,6 +308,7 @@ enum Genre : uint16_t {
     DemandeGeste = 20,
     Commande = 21, // uniquement depuis Bouchaud Commande
     Navigateur = 22, // uniquement depuis Insights
+    Catalogue = 23, // uniquement depuis Catalogue
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
