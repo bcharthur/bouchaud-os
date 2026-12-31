@@ -80,6 +80,9 @@ pub fn sommeille() -> &'static str {
         let ferme = crate::kernel::portable::capot_ferme();
         if capot && !ferme { break "capot"; }
         capot = ferme;
+        // Le bouton de marche reveille celle qui dort ; fermer le capot, non.
+        // Consommee ici, la demande ne la rendormira pas.
+        if demandee() && !ferme { break "bouton"; }
         if mouse::appuis_gauche() != clics {
             clics = mouse::appuis_gauche();
             break "clic";

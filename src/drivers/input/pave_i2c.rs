@@ -85,16 +85,19 @@ fn fil() -> ! {
     crate::serial_println!("BOUCHAUD_PAVE etat=pret adresse={:#x} par_cm={:?}", p.adresse, pave.par_cm);
     let source = crate::drivers::mouse::reserve_source_souris();
     let mut gestes = Gestes::neufs(pave.par_cm);
-    let mut entendu = 0;
+    let (mut entendu, mut tenu) = (0, false);
     loop {
         let maintenant = timer::monotonic_ms();
         if let Ok(Some(r)) = a.rapport() {
             entendu = maintenant;
             if let Some(g) = pave.decode(r).and_then(|t| gestes.avance(&t, maintenant)) {
-                if g != Geste::default() || gestes.actif() { injecte(source, g); } else { crate::drivers::mouse::relache_source(source); }
+                // Un bouton rendu se dit comme un appui : c'est lui qui reveille le bureau.
+                if g != Geste::default() || gestes.actif() || tenu { injecte(source, g); }
+                tenu = g.boutons != 0;
             }
         } else if gestes.actif() && maintenant > entendu + 200 {
             if let Some(g) = gestes.oublie() { injecte(source, g); }
+            tenu = false;
         }
         task::sleep_ticks(if gestes.actif() { 8 } else { 25 } * MS);
     }

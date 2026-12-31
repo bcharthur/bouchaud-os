@@ -87,7 +87,7 @@ class Banc(BancPerso):
         self.exige(not self.compte(fige), "plus aucun signe de l'application pendant quatre secondes")
         return depuis
 
-    def reveille(self, depuis: int, geste, cause: str):
+    def reveille(self, depuis: int, geste, cause: str, ouvre: bool = True):
         avant = self.compte()
         reprise = self.taille()
         geste()
@@ -98,6 +98,8 @@ class Banc(BancPerso):
         # aurait compte pendant toute la veille.
         pas = max(b - a for a, b in zip(avant, avant[1:]))
         self.exige(bool(apres) and apres[0] - avant[-1] < 6 * pas, "elle n'a rien calcule pendant la veille")
+        if self.o.delai and ouvre:
+            self.rouvre("au reveil, le mot de passe est demande")
 
     def tape(self, texte: str):
         for t in texte:
@@ -135,7 +137,7 @@ class Banc(BancPerso):
         if not self.ouverte():
             return
         self.exige(self.attend(r"SONDE_GEL n=[1-9]\d*[\s\S]*SONDE_GEL", 10) is not None, "la sonde compte")
-        self.page(6)
+        self.page(5)
         time.sleep(0.5)
         self.capture("01-reglage")
         self.choisit("veille", 1, "veille=1")
@@ -178,12 +180,11 @@ class Banc(BancPerso):
             depuis = self.taille()
             self.exige(self.attend(r"BOUCHAUD_VEILLE entree", 330, depuis) is not None, "cinq minutes sans rien toucher : elle dort seule")
             self.reveille(depuis, lambda: self.mon.cmd("sendkey x 40"), "touche")
-            self.rouvre("au reveil, le mot de passe est demande")
 
             depuis = self.taille()
             self.mon.cmd("sendkey ctrl-alt-l")
             self.exige(self.attend(r"BOUCHAUD_VEILLE entree clients=1", 330, depuis) is not None, "verrouillee, elle dort aussi")
-            self.reveille(depuis, lambda: self.mon.cmd("sendkey x 40"), "touche")
+            self.reveille(depuis, lambda: self.mon.cmd("sendkey x 40"), "touche", ouvre=False)
             self.exige("BOUCHAUD_SESSION_OUVERTE" not in self.texte()[depuis:], "et reste verrouillee")
             self.capture("06-verrouillee")
             self.rouvre("le mot de passe la rouvre")

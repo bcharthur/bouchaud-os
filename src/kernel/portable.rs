@@ -133,7 +133,8 @@ fn annonce(tables: &[&[u8]]) -> bool {
     const BATTERIE: [u8; 4] = [0x41, 0xD0, 0x0C, 0x0A];
     const CAPOT: [u8; 4] = [0x41, 0xD0, 0x0C, 0x0D];
     const PAVE: [u8; 4] = [0x41, 0xD0, 0x0C, 0x50];
-    tables.iter().any(|t| t.windows(4).any(|f| [BATTERIE, CAPOT, PAVE].iter().any(|v| f == v)) || t.windows(7).any(|f| f == b"PNP0C50"))
+    tables.iter().any(|t| t.windows(4).any(|f| [BATTERIE, CAPOT, PAVE].iter().any(|v| f == v)) 
+        || t.windows(7).any(|f| [b"PNP0C0A", b"PNP0C0D", b"PNP0C50"].iter().any(|v| f == *v)))
 }
 
 /// Une fois, quand le bureau s'ouvre.
