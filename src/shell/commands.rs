@@ -1374,8 +1374,8 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
     match sous {
         "etat" => {
             match pilote::present() {
-                Some(d) => println!("AX200 present : pci {:02x}:{:02x}.{} ({:04x}:{:04x})", d.bus, d.slot, d.func, d.vendor, d.device),
-                None => println!("AX200 absent (8086:2723)"),
+                Some(d) => println!("Carte Intel presente : pci {:02x}:{:02x}.{} ({:04x}:{:04x})", d.bus, d.slot, d.func, d.vendor, d.device),
+                None => println!("Aucune carte Intel AX200 ou AX201"),
             }
             println!("{}", pilote::resume());
             0

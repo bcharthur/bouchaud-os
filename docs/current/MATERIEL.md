@@ -38,7 +38,8 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Réseau câblé Intel I217, I218, I219 | Écrit, jamais essayé | COMPILÉ | Tout essai : aucun émulateur ne les imite |
 | Réseau câblé Intel 82576 (`igb`) | Oui | KVM | Essai sur une machine réelle |
 | Réseau câblé Intel I210, I211, I350, I225, I226 | Écrit, jamais essayé. Même moteur que la 82576 ; 2,5 Gbit/s pour les I225 et I226 | COMPILÉ | Tout essai : aucun émulateur ne les imite |
-| Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
+| Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX210, AX211, Realtek, MediaTek, Qualcomm |
+| Wi‑Fi des portables Intel de 10e et 11e génération : AX201, 9461, 9462, 9560 (`BOUCHAUD_IWX_CARTES_V1`) | Même pilote que l'AX200 ; seuls changent le réveil, l'horloge et le fichier du firmware | HOST : contre une carte simulée, et les six vrais firmwares Intel annoncent les mêmes versions de commandes que celui de l'AX200 | Tout essai sur une vraie machine |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage. Mise en veille (`BOUCHAUD_VEILLE_V1`) : applications gelées, écran éteint | PHYSICAL ; veille : TCG/KVM, extinction de l'écran `NOT_RUN` sur machine réelle | Veille S3/S0ix |
 | Portables | Batterie et autonomie, chargeur, alertes à 15 % et 5 %, capot (fermé : veille, ouvert : réveil), bouton de marche (`BOUCHAUD_PORTABLE_V1`) | TCG/KVM sur un faux portable (`tools/ci/banc_portable.py`) ; les tables de 361 vrais portables (ASUS, HP, Lenovo, Dell, Acer…, [linuxhw/ACPI](https://github.com/linuxhw/ACPI)) lues en entier : HOST (`cargo run --example corpus`, dans `system/aml-core`) ; contrôleur embarqué : HOST ; vrai portable : `NOT_RUN` | Touches de luminosité, température |

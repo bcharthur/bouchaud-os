@@ -384,7 +384,7 @@ impl<B: Bus> Moteur<B> {
         self.suite.clear();
         self.suite.push_back(proto::tx_ant_cfg(self.antennes_tx));
         self.suite.push_back(scan::bt_config());
-        self.suite.push_back(scan::soc_config(false, 0, 0));
+        self.suite.push_back(scan::soc_config(self.nic.integree));
         if self.dqa {
             self.suite.push_back(proto::dqa_enable());
         }

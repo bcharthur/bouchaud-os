@@ -8,6 +8,7 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
+use super::carte::Horloge;
 use super::proto::CommandeOwned;
 
 pub const LEGACY: u8 = 0;
@@ -50,9 +51,11 @@ pub fn bt_config() -> CommandeOwned {
     cmd(LEGACY, BT_CONFIG, c)
 }
 
-/// `SOC_CONFIGURATION_CMD` (groupe SYSTEM). AX200 : carte discrete, latence nulle (iwx_send_soc_conf VER_1).
-pub fn soc_config(integre: bool, ltr_delay: u32, latence_xtal: u32) -> CommandeOwned {
-    let flags = if !integre { SOC_FLAGS_DISCRETE } else { ltr_delay & 0xc };
+/// `SOC_CONFIGURATION_CMD` (groupe SYSTEM) : le delai LTR va dans les bits 2 et 3, comme
+/// le dit la structure du firmware (OpenBSD le masque sans le decaler, donc l'omet).
+pub fn soc_config(integree: Option<Horloge>) -> CommandeOwned {
+    let flags = integree.map_or(SOC_FLAGS_DISCRETE, |h| (h.ltr & 3) << 2 | (h.faible_latence as u32) << 1);
+    let latence_xtal = integree.map_or(0, |h| h.latence_us);
     let mut c = Vec::with_capacity(8);
     c.extend_from_slice(&u32le(flags));
     c.extend_from_slice(&u32le(latence_xtal));

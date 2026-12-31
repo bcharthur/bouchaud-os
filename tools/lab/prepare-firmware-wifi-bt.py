@@ -12,6 +12,8 @@ systeme par `tools/release/assemble_systeme.sh` :
     lib/firmware/iwlwifi-cc-a0-77.ucode      Wi-Fi (pilote iwx)
     lib/firmware/intel/ibt-20-1-3.sfi        Bluetooth (AX200, boot loader Intel)
     lib/firmware/intel/ibt-0040-0041.ddc     parametres de configuration BT
+    lib/firmware/iwlwifi-Qu{Z-a0,-b0,-c0}-{hr,jf}-b0-77.ucode, intel/ibt-1[789]-*
+                                             portables Intel (facultatif)
     lib/firmware/LICENCE.iwlwifi_firmware    licence Intel, a redistribuer avec
     lib/firmware/amdgpu/green_sardine_sdma.bin   moteur de copie du GPU (facultatif)
     lib/firmware/amdgpu/green_sardine_{ce,pfp,me,mec,rlc}.bin   moteur graphique (facultatif)
@@ -29,6 +31,10 @@ FICHIERS = [
     ("intel/ibt-20-1-3.sfi", "intel/ibt-20-1-3.sfi"),
     ("intel/ibt-0040-0041.ddc", "intel/ibt-0040-0041.ddc"),
 ]
+# Les portables Intel : Wi-Fi AX201 et 9000 (choisi par `iwx/carte.rs`), Bluetooth
+# (nomme par la puce). Facultatifs : le Trigkey n'en a pas besoin.
+PORTABLES = [f"iwlwifi-{puce}-{radio}-b0-77.ucode" for puce in ("QuZ-a0", "Qu-b0", "Qu-c0") for radio in ("hr", "jf")]
+PORTABLES_BT = "intel/ibt-1[789]-*"
 # Sans `sdma`, le bureau copie au processeur ; sans les autres, le moteur
 # graphique reste eteint. Jamais livres sans leur licence.
 AMD = [f"amdgpu/green_sardine_{bloc}.bin" for bloc in ("sdma", "ce", "pfp", "me", "mec", "rlc")]
@@ -65,6 +71,20 @@ def main():
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_bytes(donnees)
         print(f"OK {dst} {len(donnees)} octets")
+    noms = PORTABLES + sorted({str(p.relative_to(source)).removesuffix(".zst") for p in source.glob(PORTABLES_BT)})
+    for rel in noms:
+        donnees = None
+        for ou in (source / rel, source / "intel" / "iwlwifi" / rel):
+            try:
+                donnees = lit(ou)
+                break
+            except FileNotFoundError:
+                pass
+        if donnees is None:
+            print(f"FACULTATIF_ABSENT {rel}")
+            continue
+        (sortie / rel).write_bytes(donnees)
+        print(f"OK {rel} {len(donnees)} octets")
     licence = next((source / n for n in ("LICENSES/LICENSE.amdgpu", "LICENSE.amdgpu", LICENCE_AMD)
                     if (source / n).exists()), None)
     for rel in AMD:
