@@ -137,7 +137,7 @@ fn direct(n: u16) -> bool {
         ecran_mesures, curseur_pose, loupe_vise, curseur_cache, composition_virgl, composition_compteurs, surface_oubliee, sdma_en_service,
         amd_ouvert, fond_etat, fond_pret, fond_suspend, fond_depose, fond_prepare, fond_calque, moteur_graphique_attendu, cadence_amorce,
         cadence_oublie, cadence_compteur, cadence_front, cadence_front_recent, cadence_mhz, cadence_mesure, mode_echeance, mode_max_mhz,
-        souris, souris_molette, souris_mouvement, souris_source, souris_injecte, touche, billet, dort, reveils, signale, usb_etat, client_etat,
+        souris, souris_molette, souris_mouvement, souris_injecte, touche, billet, dort, reveils, signale, usb_etat, client_etat,
         client_pompe, client_configure, client_pointeur, client_molette, client_touche, client_retaille, client_silence, client_lu,
         choisit_actif, question_vue, question_avance, bulles_vue, bulles_avance, arret_ecran, veille_demandee, son, radio_etat, reseau,
         batterie, horloge, mesures, direct_actif, direct_trame, direct_presente, direct_observation, trame_mesuree, fenetres, bureau_vu, ressenti,
@@ -448,6 +448,8 @@ mod gestes {
 
     static TOUCHE: SpinLock<Option<Touche>> = SpinLock::new(None);
     static APPUIS: AtomicU64 = AtomicU64::new(0);
+    /// Le pointeur au clavier : une souris a lui, quel que soit le numero que dit le bureau.
+    static SOURCE: AtomicUsize = AtomicUsize::new(0);
 
     pub fn touche() -> Option<Touche> {
         let t = crate::drivers::keyboard::try_key_event().map(Touche::de);
@@ -457,18 +459,21 @@ mod gestes {
 
     pub fn est_la_derniere(t: &Touche) -> bool { TOUCHE.lock().take().is_some_and(|d| d == *t) }
 
-    /// Un appui de plus depuis la derniere reponse, et ou est vraiment le pointeur.
-    pub fn appui() -> Option<(i32, i32)> {
-        let n = crate::drivers::mouse::appuis_gauche();
-        if APPUIS.swap(n, AcqRel) == n { return None; }
-        let (x, y) = crate::drivers::mouse::pos();
-        Some((x as i32, y as i32))
+    /// Un appui de la personne depuis la derniere reponse : ou, et QUAND il a eu lieu.
+    /// Anterieur a la question, ou trop proche, il tombe dans son delai de garde ;
+    /// transmis en retard, il vaut toujours a l'endroit ou elle a appuye.
+    pub fn appui() -> Option<(i32, i32, u64)> {
+        let a = crate::drivers::mouse::appui_de_la_personne();
+        (APPUIS.swap(a.numero, AcqRel) != a.numero).then_some((a.x, a.y, a.ms))
     }
 
-    /// Le pointeur au clavier deplace ; il ne clique pas a la place de la personne.
-    pub fn injecte(source: usize, boutons: u8, dx: i32, dy: i32, molette: i32) {
-        let boutons = if crate::gui::question::visible() { 0 } else { boutons };
-        crate::drivers::mouse::inject_usb_report(source, boutons, dx as i8, dy as i8, molette as i8);
+    /// Le pointeur au clavier. Pendant une question il ne bouge ni ne clique : le
+    /// bureau l'amenerait sous le doigt de la personne.
+    pub fn injecte(boutons: u8, dx: i32, dy: i32, molette: i32) {
+        if SOURCE.load(Acquire) == 0 { SOURCE.store(crate::drivers::mouse::reserve_source_souris(), Release); }
+        let source = SOURCE.load(Acquire);
+        if crate::gui::question::visible() { return crate::drivers::mouse::relache_source(source); }
+        crate::drivers::mouse::inject_du_bureau(source, boutons, dx as i8, dy as i8, molette as i8);
     }
 }
 
@@ -507,6 +512,14 @@ mod clients {
         // Une surface d'ecran, un peu plus pour le fond : jamais davantage.
         let max = (crate::drivers::gfx::width(), crate::drivers::gfx::height() * 9 / 8);
         if [zone, place].iter().any(|z| z.0 == 0 || z.1 == 0 || z.0 > max.0 || z.1 > max.1) { return Err(String::from("taille refusée")); }
+        #[cfg(volume_rr)]
+        let ide = crate::gui::window_manager::env_rustrover();
+        #[cfg(not(volume_rr))]
+        let ide = Vec::new();
+        if let Err(raison) = crate::kernel::security::lancements::permis(chemin, env, &ide, ouvrable) {
+            crate::serial_println!("BOUCHAUD_BUREAU_LANCEMENT_REFUSE chemin={} raison={}", chemin.escape_debug(), raison);
+            return Err(String::from(raison));
+        }
         crate::gui::atlas_police::installe();
         let cwd = crate::fs::ramfs::fs().resolve(&crate::users::session().home(), 0).unwrap_or(0);
         let mut client = Client::lance_avec(chemin, titre, cwd, zone, place, env)?;
@@ -524,8 +537,22 @@ mod clients {
         Ok(Fiche { pid: c.pid, noeud: s.node, prise: s.descripteur_lecture(&bureau), largeur: s.largeur, hauteur: s.hauteur, pas: s.pas, tampons: s.tampons, mesure: c.mesure() })
     }
 
-    pub fn lance_seul(chemin: &str, env: &[String]) -> Result<u32, String> {
-        exec::lance_detache(chemin, &[String::from(chemin)], env, 0, &mut |_| Vec::new())
+    /// Une application installee, ou, sur un banc, celle que l'autorun a nommee.
+    fn ouvrable(chemin: &str) -> bool {
+        use crate::gui::bibliotheque as b;
+        #[cfg(not(feature = "reference-desktop"))]
+        if crate::shell::exported().iter().any(|e| e.strip_prefix("BO_AUTOSTART_APP=") == Some(chemin)) { return true; }
+        #[cfg(feature = "banc-gpu-perte-scanout")]
+        if chemin == "/mire-gpu" { return true; }
+        let connue = || b::liste().iter().any(|a| a.exec == chemin);
+        // Les programmes ajoutes a la main passent par Logiciels, jamais d'ici.
+        b::programme(chemin).is_none() && (connue() || { b::rafraichit(); connue() })
+    }
+
+    /// Le seul programme sans fenetre que le bureau demarre. Son environnement est celui du noyau.
+    pub fn lance_fonds() -> Result<u32, String> {
+        let chemin = crate::gui::window_manager::CHEMIN_FONDS;
+        exec::lance_detache(chemin, &[String::from(chemin)], &crate::gui::window_manager::env_fonds(), 0, &mut |_| Vec::new())
     }
 
     pub fn ouverts() -> (Vec<Gardee>, String) {

@@ -55,8 +55,7 @@ appels! {
         crate::drivers::mouse::appuis_gauche(), crate::drivers::mouse::appuis_droit(), crate::drivers::mouse::mouvements(), crate::drivers::mouse::dernier_bouton_ns());
     souris_molette() -> i32 = crate::drivers::mouse::take_wheel();
     souris_mouvement() -> Option<u64> = crate::drivers::mouse::prend_mouvement();
-    souris_source() -> usize = crate::drivers::mouse::reserve_source_souris();
-    souris_injecte(source: usize, boutons: u8, dx: i32, dy: i32, molette: i32) -> () = gestes::injecte(source, boutons, dx, dy, molette);
+    souris_injecte(boutons: u8, dx: i32, dy: i32, molette: i32) -> () = gestes::injecte(boutons, dx, dy, molette);
     touche() -> Option<Touche> = gestes::touche();
     billet() -> (u64, u64) = crate::kernel::sync::reveil::INTERFACE.billet().brut();
     dort(billet: (u64, u64), echeance: u64) -> u8 = dort(billet, echeance);
@@ -90,7 +89,7 @@ appels! {
     ide_demande() -> () = { let _ = ide::demande(); };
     ide_ouverture() -> bool = ide::ouverture();
     ide_etat(ouvert: bool) -> [u32; 3] = ide::etat(ouvert);
-    lance_seul(chemin: String, env: Vec<String>) -> Result<u32, String> = clients::lance_seul(&chemin, &env);
+    lance_fonds() -> Result<u32, String> = clients::lance_fonds();
     ouverture_native(chemin: String) -> Ouverture = crate::gui::installation::ouverture(&chemin);
     ouverture_ratee(chemin: String, raison: String) -> () = crate::gui::installation::ouverture_ratee(&chemin, &raison);
     fenetres(texte: String, places: Vec<(u32, Place)>) -> () = { crate::gui::fenetres_publiees::recoit(texte); clients::places(places); };
@@ -112,10 +111,10 @@ appels! {
 
     // --- Ce que la personne confirme : le noyau le dessine et le juge ------------------
     question_vue() -> (bool, Cadre) = (crate::gui::question::visible(), crate::gui::question::zone().into());
-    question_avance(t: u64) -> (bool, Option<u64>) = crate::gui::question::avance(t);
-    question_clic(t: u64) -> bool = gestes::appui().is_some_and(|(x, y)| crate::gui::question::clic(x, y, t));
+    question_avance() -> (bool, Option<u64>) = crate::gui::question::avance(timer::monotonic_ms());
+    question_clic() -> bool = gestes::appui().is_some_and(|(x, y, t)| crate::gui::question::clic(x, y, t));
     question_souris(x: i32, y: i32, crans: i32) -> (bool, bool) = crate::gui::question::souris(x, y, crans);
-    question_touche(e: Touche, t: u64) -> Option<bool> = if gestes::est_la_derniere(&e) { crate::gui::question::touche(&e.vers(), t) } else { None };
+    question_touche(e: Touche) -> Option<bool> = if gestes::est_la_derniere(&e) { crate::gui::question::touche(&e.vers(), timer::monotonic_ms()) } else { None };
     question_dessine(clip: Clip) -> () = ecran::avec_clip(clip, || crate::gui::question::dessine());
     bulles_vue(x: i32, y: i32) -> (bool, Cadre, bool) = (crate::gui::notifications::visible(), crate::gui::notifications::zone().into(), crate::gui::notifications::sous(x, y));
     bulles_avance(t: u64) -> (bool, Option<u64>) = crate::gui::notifications::avance(t);
