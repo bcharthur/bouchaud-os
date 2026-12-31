@@ -2,6 +2,19 @@
 
 Une application Bouchaud est **un seul fichier**, `Nom.bo` : le programme, ce qu'il pourra demander, et son icône. L'installer, c'est le double-cliquer. L'ABI et ses preuves sont dans [NATIVE_ABI.md](NATIVE_ABI.md).
 
+## Sans ce dépôt : le kit
+
+`tools/release/construit_kit.sh kit.tar.gz` fait une archive de 200 Ko qui suffit seule : la bibliothèque `bo`, trois applications en exemple, ce guide, et une commande.
+
+```sh
+./bo pret                             # ce qui manque sur votre ordinateur, et comment l'installer
+./bo nouvelle "Mes courses" ~/courses
+./bo teste ~/courses
+./bo construit ~/courses              # Mes courses.bo
+```
+
+Il faut Linux, ou WSL sous Windows. Le kit reprend les fichiers du système que le compilateur lit vraiment : la bibliothèque ne peut pas y différer de celle du système. Preuve (hôte) : `tools/ci/test_kit.sh` le déplie ailleurs, y crée, teste, construit et signe une application, et vérifie qu'aucun fichier du dépôt n'est lu.
+
 ## La première, en trois commandes
 
 ```sh
@@ -64,6 +77,7 @@ Le système garde la version d'avant et ses données. Si la nouvelle s'arrête t
 Signez toujours avec la même clé, et gardez-la hors du dépôt : une mise à jour garde les données de la personne seulement si la même clé la signe.
 
 ```sh
+tools/release/signe_application.py --neuve ~/cles/editeur.pem      # une seule fois
 BO_EDITEUR_CLE=~/cles/editeur.pem tools/release/build_application.sh ~/courses "Mes courses.bo"
 ```
 

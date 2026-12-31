@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# bo -- ecrire une application pour Bouchaud OS. Voir GUIDE.md.
+set -euo pipefail
+ICI=$(cd "$(dirname "$(realpath "$0")")" && pwd)
+CHAINE=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$ICI/rust-toolchain.toml")
+export BO_APPLICATIONS_TARGET_DIR=${BO_APPLICATIONS_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/bouchaud-kit}
+
+aide() {
+  cat <<'FIN'
+bo nouvelle NOM DOSSIER          commence une application, qui s'ouvre deja
+bo teste DOSSIER                 lance ses tests sur cet ordinateur
+bo construit DOSSIER [NOM.bo]    en fait un seul fichier, a ouvrir sur Bouchaud OS
+bo dit NOM.bo                    ce qu'elle annonce : son nom, sa version, ses acces
+bo cle FICHIER.pem               votre cle d'editeur, pour signer (BO_EDITEUR_CLE)
+bo pret                          ce qui manque sur cet ordinateur
+FIN
+}
+
+pret() {
+  local manque=0
+  for o in "rustup:https://rustup.rs" "readelf:paquet binutils" "iconv:paquet libc-bin" "openssl:paquet openssl, pour signer" "python3:pour signer"; do
+    command -v "${o%%:*}" >/dev/null || { echo "Il manque ${o%%:*} (${o#*:})"; manque=1; }
+  done
+  python3 -c 'import cryptography' 2>/dev/null || { echo "Il manque le module Python cryptography (paquet python3-cryptography, pour signer)"; manque=1; }
+  if command -v rustup >/dev/null && ! rustup toolchain list | grep -qF "$CHAINE"; then
+    echo "Il manque le compilateur : rustup toolchain install $CHAINE --target x86_64-unknown-linux-musl"; manque=1
+  fi
+  [[ $manque = 1 ]] || echo "Tout est là. Commencez par : bo nouvelle \"Mes courses\" ~/courses"
+  return $manque
+}
+
+case ${1:-aide} in
+  nouvelle) "$ICI/tools/release/nouvelle_application.sh" "${2:?bo nouvelle NOM DOSSIER}" "${3:?bo nouvelle NOM DOSSIER}" | sed '/^Construire/d'
+            echo "Ensuite : bo construit \"$3\"" ;;
+  teste) D=$(cd "${2:?bo teste DOSSIER}" && pwd)
+         # Hors de tout dossier qui aurait sa propre configuration de Cargo.
+         cd / && CARGO_TARGET_DIR="$BO_APPLICATIONS_TARGET_DIR/tests" cargo +"$CHAINE" test -q --locked --manifest-path "$D/Cargo.toml" --target x86_64-unknown-linux-gnu ;;
+  construit) D=$(cd "${2:?bo construit DOSSIER [NOM.bo]}" && pwd)
+         NOM=$(sed -n 's/.*bo::application! *{ *nom: *"\([^"]*\)".*/\1/p' "$D/src/main.rs" | sed -n 1p)
+         "$ICI/tools/release/build_application.sh" "$D" "${3:-${NOM:-application}.bo}" ;;
+  dit) # Le manifeste est une note ELF : un en-tete, puis des lignes « cle=valeur ».
+       objcopy -O binary --only-section=.note.bouchaud "${2:?bo dit NOM.bo}" /dev/stdout 2>/dev/null |
+         LC_ALL=C grep -aoE '(api|nom|version|acces|reseau|recoit|ecoute|maj)=[^[:cntrl:]]*' || { echo "Ce n'est pas une application Bouchaud." >&2; exit 1; } ;;
+  cle) F=${2:?bo cle FICHIER.pem}
+       [[ ! -e $F ]] || { echo "$F existe déjà : une clé perdue ne se refait pas, je n'y touche pas." >&2; exit 1; }
+       python3 "$ICI/tools/release/signe_application.py" --neuve "$F" >/dev/null
+       echo "Votre clé : $F (et ${F%.pem}.pq.pem à côté, si votre OpenSSL sait la créer). Gardez-la hors de tout dépôt, et une copie ailleurs : la perdre, c'est ne plus pouvoir mettre vos applications à jour." ;;
+  pret) pret ;;
+  aide|--help|-h) aide ;;
+  *) aide >&2; exit 2 ;;
+esac
