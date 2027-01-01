@@ -85,6 +85,14 @@ static void page(SkCanvas& c, SkImage const& video, int graine)
     }
 }
 
+// Conserver la comparaison brute, y compris pour les scenes refusees.
+struct OracleBandes {
+    static bool brut(DessinParallele& moteur, SkSurface& cible, SkPicture const& page, SkIRect zone)
+    {
+        return moteur.bandes(cible, page, zone, SK_ColorTRANSPARENT);
+    }
+};
+
 int main()
 {
     auto video = image(1280, 720);
@@ -118,6 +126,9 @@ int main()
     auto entier = SkSurfaces::Raster(info, &props);
     auto serie = SkSurfaces::Raster(info, &props);
     auto reference = SkSurfaces::Raster(info, &props);
+    auto sortie = SkSurfaces::Raster(info, &props);
+    Ecart finalise;
+    int directs = 0;
     int premiere = -1;
     auto moities = SkSurfaces::Raster(info, &props);
     for (int n = 0; n < 200; ++n) {
@@ -135,11 +146,21 @@ int main()
         page(*note.beginRecording(SkRect::Make(zone), &arbre), *video, n);
         auto image = note.finishRecordingAsPicture();
         auto t2 = std::chrono::steady_clock::now();
-        refus += !moteur.dessine(*bandes, *image, zone, SK_ColorTRANSPARENT);
+        refus += !OracleBandes::brut(moteur, *bandes, *image, zone);
         auto t3 = std::chrono::steady_clock::now();
         auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
         t_seul += ms(t1 - t0), t_note += ms(t2 - t1), t_bandes += ms(t3 - t2);
         bande.compare(*seul, *bandes);
+        if (!moteur.dessine(*sortie, *image, zone, SK_ColorTRANSPARENT)) {
+            ++directs;
+            auto* direct = sortie->getCanvas();
+            direct->save();
+            direct->clipIRect(zone);
+            direct->clear(SK_ColorTRANSPARENT);
+            page(*direct, *video, n);
+            direct->restore();
+        }
+        finalise.compare(*seul, *sortie);
         // Separer l'enregistrement, le changement de decoupe et les fils.
         auto rejoue = [&](SkSurface& destination, SkIRect clip) {
             auto* toile = destination.getCanvas();
@@ -178,6 +199,22 @@ int main()
         }
         temoin.compare(*seul, *moities);
     }
+    // Une video sans contour arrondi doit encore emprunter les bandes.
+    for (int n = 0; n < 24; ++n) {
+        auto zone = SkIRect::MakeWH(1918, 830);
+        auto film = [&](SkCanvas& c) {
+            c.drawImageRect(video.get(), SkRect::MakeXYWH(17.5f, 60 - n * 9, 1269, 714),
+                SkSamplingOptions { SkFilterMode::kLinear }, nullptr);
+        };
+        seul->getCanvas()->clear(SK_ColorTRANSPARENT);
+        film(*seul->getCanvas());
+        SkPictureRecorder capture;
+        film(*capture.beginRecording(SkRect::Make(zone)));
+        auto image = capture.finishRecordingAsPicture();
+        refus += !moteur.dessine(*sortie, *image, zone, SK_ColorTRANSPARENT);
+        finalise.compare(*seul, *sortie);
+    }
+    std::printf("SORTIE directs=%d video=24 pixels_differents=%ld\n", directs, finalise.faux);
     // Reveils : 200 000 trames minuscules, la moindre perte bloque le banc.
     SkPictureRecorder note;
     note.beginRecording(SkRect::MakeWH(64, 32))->clear(SK_ColorRED);
@@ -186,7 +223,7 @@ int main()
         refus += !moteur.dessine(*bandes, *petite, SkIRect::MakeWH(64, 32), SK_ColorBLUE);
     std::printf("ORACLE premiere_graine=%d enregistrement=%ld decoupe=%ld concurrence=%ld\n",
         premiere, enregistrement.faux, decoupe.faux, concurrence.faux);
-    bool ok = concurrence.faux == 0 && !refus && bande.pire <= 16 && bande.visibles * 100000 < pixels && bande.visibles <= temoin.visibles && bande.pire <= temoin.pire;
+    bool ok = finalise.faux == 0 && concurrence.faux == 0 && !refus && bande.pire <= 16 && bande.visibles * 100000 < pixels && bande.visibles <= temoin.visibles && bande.pire <= temoin.pire;
     std::printf("%s images=200 refus=%d un_fil_ms=%.2f note_ms=%.2f bandes_ms=%.2f\n", ok ? "OK" : "ECHEC", refus, t_seul / 200, t_note / 200, t_bandes / 200);
     std::printf("   bandes : differents=%ld visibles=%ld pire=%d / temoin un fil, deux moities : differents=%ld visibles=%ld pire=%d (sur %ld)\n",
         bande.faux, bande.visibles, bande.pire, temoin.faux, temoin.visibles, temoin.pire, pixels);

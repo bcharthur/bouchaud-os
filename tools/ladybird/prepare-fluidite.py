@@ -40,6 +40,12 @@ racine = Path(sys.argv[1])
 MARQUE = "BOUCHAUD_FLUIDITE_V1"
 
 MODIFICATIONS = {
+    "Services/Compositor/CMakeLists.txt": [
+        ("    ContextState.cpp\n", "    ContextState.cpp\n    InspectionDessin.cpp\n"),
+        ("set(SOURCES\n", "# " + MARQUE + " : SkNoDrawCanvas est fourni sans RTTI.\n"
+         "set_property(SOURCE InspectionDessin.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-rtti)\n"
+         "set(SOURCES\n"),
+    ],
     "Libraries/LibWebView/ViewImplementation.cpp": [
         ("    Application::the().update_compositor_viewport(compositor_context_id, viewport_size().to_type<int>());\n"
          "    client().async_set_document_cookie_version_buffer(",
@@ -1081,7 +1087,7 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
     ],
 }
 
-for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("OmbreTexte.h", "Libraries/LibWeb/Painting"), ("Repartition.h", "Services/Compositor")):
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("InspectionDessin.cpp", "Services/Compositor"), ("OmbreTexte.h", "Libraries/LibWeb/Painting"), ("Repartition.h", "Services/Compositor")):
     (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():

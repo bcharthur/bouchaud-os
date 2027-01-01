@@ -38,6 +38,19 @@ public:
     /// couvre elle-meme toute la zone.
     bool dessine(SkSurface& cible, SkPicture const& page, SkIRect zone, std::optional<SkColor> fond)
     {
+        // Skia arrondit certains contours differemment des l'enregistrement.
+        // Refuser avant toute ecriture pour que le Compositor redessine la
+        // liste originale, sans meme rejouer la SkPicture sur un seul fil.
+        if (exige_dessin_direct(page, cible.width(), cible.height()))
+            return false;
+        return bandes(cible, page, zone, fond);
+    }
+
+private:
+    static bool exige_dessin_direct(SkPicture const&, int largeur, int hauteur);
+    friend struct OracleBandes;
+    bool bandes(SkSurface& cible, SkPicture const& page, SkIRect zone, std::optional<SkColor> fond)
+    {
         SkPixmap pixels;
         if (!cible.peekPixels(&pixels) || pixels.info().bytesPerPixel() != 4 || !demarre())
             return false;
