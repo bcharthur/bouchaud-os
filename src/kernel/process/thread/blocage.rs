@@ -405,7 +405,7 @@ pub fn signal_cible_a_effet() -> bool {
     prets != 0 && signaux_a_effet(&task.process.signals.lock(), prets) != 0
 }
 
-fn signaux_a_effet(signals: &crate::kernel::signal::SignalState, mut prets: u64) -> u64 {
+pub fn signaux_a_effet(signals: &crate::kernel::signal::SignalState, mut prets: u64) -> u64 {
     let mut effet = 0u64;
     while prets != 0 {
         let signal = prets.trailing_zeros() + 1;
@@ -452,13 +452,23 @@ fn signaux_a_effet(signals: &crate::kernel::signal::SignalState, mut prets: u64)
 /// calcule en mode utilisateur ou dort ailleurs (futex, sommeil), le fil
 /// courant livre, comme avant : aucun signal n'attend indefiniment.
 pub fn laisse_le_signal_au_fil_principal() -> bool {
-    let Some(courant) = try_current() else { return false };
+    signaux_a_prendre().is_none()
+}
+
+/// Les signaux a effet que le fil courant peut livrer maintenant, juges d'un seul
+/// regard ; rien : il les laisse au fil principal.
+///
+/// Qui livre ne prend QUE ceux-la. Un signal leve apres ce regard n'a pas ete juge :
+/// pris quand meme, il echappait a la reservation (sigchld-multifil-probe, cas
+/// `sommeil`, 31 decembre 2026 : SIGCHLD vole a un principal endormi).
+pub fn signaux_a_prendre() -> Option<u64> {
+    let Some(courant) = try_current() else { return Some(0) };
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : le fil principal ne prend que ce qu'il
     // ne bloque pas. Lu AVANT le parcours du registre (ordre registre puis
     // signals ailleurs).
     let a_livrer = signaux_a_effet_pour_le_fil_courant();
     if a_livrer == 0 {
-        return false;
+        return Some(0);
     }
     // Lu AVANT le registre (ordre registre puis signals ailleurs).
     let leve_ns = courant.process.signals.lock().leve_ns;
@@ -474,13 +484,10 @@ pub fn laisse_le_signal_au_fil_principal() -> bool {
             principal = Some(index);
         }
     }
-    let Some(index) = principal else { return false };
+    let Some(index) = principal else { return Some(a_livrer) };
     let fil = &registre[index];
-    if fil.tid == courant.tid {
-        return false;
-    }
-    if a_livrer & !fil.masque_signaux.charge() == 0 {
-        return false;
+    if fil.tid == courant.tid || a_livrer & !fil.masque_signaux.charge() == 0 {
+        return Some(a_livrer);
     }
     // BOUCHAUD_SIGNAL_FIL_PRINCIPAL_V2 : ce que le fil principal FAIT
     // MAINTENANT, pas un instantane de sa derniere commutation.
@@ -494,7 +501,7 @@ pub fn laisse_le_signal_au_fil_principal() -> bool {
     //      disponibilite).
     // Un gestionnaire LibCore pose sur un fil sans boucle ignore le signal :
     // SIGCHLD perdu, cas `boucle` (#311).
-    match fil.state.charge() {
+    let laisse = match fil.state.charge() {
         // Endormi : il le prendra si son attente rend la main sur signal
         // (`wake_for_signal` le reveille). `wait4` et `futex` se rendorment :
         // un autre fil livre, comme avant.
@@ -530,7 +537,8 @@ pub fn laisse_le_signal_au_fil_principal() -> bool {
             }
         }
         TaskState::Zombie => false,
-    }
+    };
+    (!laisse).then_some(a_livrer)
 }
 
 /// Temps pendant lequel un signal de processus reste reserve a un fil
