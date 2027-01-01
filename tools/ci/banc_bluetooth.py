@@ -114,14 +114,34 @@ class Banc:
         t = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", self.serie.read_text(errors="replace"))
         return re.sub(r"^\[[0-9:]+\]\[.\]\[FPS: [^]]*\] ", "", t, flags=re.M)
 
-    def attend(self, motif, delai=60, depuis=0):
+    def attend(self, motif, delai=60, depuis=0, avant=None):
         fin = time.monotonic() + delai
         while time.monotonic() < fin and self.qemu.poll() is None:
-            m = re.compile(motif, re.M).search(self.texte(), depuis)
+            texte = self.texte()
+            if avant:
+                texte, limite, _ = texte.partition(avant)
+            m = re.compile(motif, re.M).search(texte, depuis)
             if m:
                 return m
+            if avant and limite:
+                break
             time.sleep(0.2)
         return None
+
+    def premier_scan(self, ligne):
+        # Le scan après relance ne doit jamais valider le premier.
+        fin = "+ bluetooth connecte "
+        if self.attend("^" + re.escape(ligne), 40, avant=fin):
+            return True
+        texte, limite, _ = self.texte().partition(fin)
+        # Ne publier aucun contenu arbitraire du journal série.
+        print("BT_SCAN_DIAGNOSTIC", "connexion_vue=", bool(limite),
+              "annonces=", texte.count(" rssi="),
+              "adresse=", texte.count(ligne.split()[0]),
+              "ligne_non_ancree=", texte.count(ligne),
+              "nom=", texte.count(ligne.split(" ", 3)[3]),
+              "erreurs=", texte.count("bluetooth: "), flush=True)
+        return False
 
     def finit(self, nom):
         t = self.texte()
@@ -139,8 +159,8 @@ class Banc:
         self.exige(self.attend(r"BOUCHAUD_SERVICE programme=/bin/bluetoothd pid=\d+ confine=1", 90), "bluetoothd est lance, confine")
         if not self.exige(self.attend(r"BOUCHAUD_BT etape=Amorce statut=OK"), "le controleur est amorce par bluetoothd"):
             return self.finit("juste")
-        self.exige(self.attend(rf"^{a} rssi=-56 type=1 Clavier du banc", 40), "la recherche voit le clavier et son nom")
-        self.exige(self.attend(rf"^{e} rssi=-48 type=2 Enceinte du banc", 40), "la recherche voit l'enceinte")
+        self.exige(self.premier_scan(f"{a} rssi=-56 type=1 Clavier du banc"), "la recherche voit le clavier et son nom")
+        self.exige(self.premier_scan(f"{e} rssi=-48 type=2 Enceinte du banc"), "la recherche voit l'enceinte")
         m = self.attend(r"etat=Actif evenements_d_entree=(\d+)", 40)
         self.exige(c.cle_juste, "le clavier et la machine calculent la meme cle")
         self.exige(m and int(m.group(1)) == 2 * len(phrase), f"chaque touche arrive une fois ({m and m.group(1)} evenements)")
