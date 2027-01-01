@@ -113,7 +113,12 @@ int main()
                     ++faux, visibles += e > 2, pire = std::max(pire, e);
                 }
         }
-    } bande, temoin;
+    } bande, temoin, enregistrement, decoupe, concurrence;
+    // Un canevas de taille reelle, sans le tampon ni les fils du moteur.
+    auto entier = SkSurfaces::Raster(info, &props);
+    auto serie = SkSurfaces::Raster(info, &props);
+    auto reference = SkSurfaces::Raster(info, &props);
+    int premiere = -1;
     auto moities = SkSurfaces::Raster(info, &props);
     for (int n = 0; n < 200; ++n) {
         auto zone = n % 4 ? SkIRect::MakeWH(1918, 830) : SkIRect::MakeXYWH(17 + n, 40 + n, 1200, 500);
@@ -135,6 +140,33 @@ int main()
         auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
         t_seul += ms(t1 - t0), t_note += ms(t2 - t1), t_bandes += ms(t3 - t2);
         bande.compare(*seul, *bandes);
+        // Separer l'enregistrement, le changement de decoupe et les fils.
+        auto rejoue = [&](SkSurface& destination, SkIRect clip) {
+            auto* toile = destination.getCanvas();
+            toile->save();
+            toile->clipIRect(clip);
+            toile->clear(SK_ColorTRANSPARENT);
+            image->playback(toile);
+            toile->restore();
+        };
+        rejoue(*entier, zone);
+        enregistrement.compare(*seul, *entier);
+        int nombre = std::clamp(static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)) / 2, 1, DessinParallele::FILS_MAX + 1);
+        for (int i = 0; i < nombre; ++i) {
+            int haut = zone.top() + zone.height() * i / nombre;
+            int bas = zone.top() + zone.height() * (i + 1) / nombre;
+            rejoue(*serie, SkIRect::MakeLTRB(zone.left(), std::max(zone.top(), haut - DessinParallele::MARGE),
+                               zone.right(), std::min(zone.bottom(), bas + DessinParallele::MARGE)));
+            SkPixmap source, cible;
+            if (!serie->peekPixels(&source) || !reference->peekPixels(&cible))
+                return 1;
+            for (int y = haut; y < bas; ++y)
+                std::copy_n(source.addr32(zone.left(), y), zone.width(), cible.writable_addr32(zone.left(), y));
+        }
+        decoupe.compare(*entier, *reference);
+        concurrence.compare(*reference, *bandes);
+        if (premiere < 0 && bande.faux)
+            premiere = n;
         pixels += 1918 * 830;
         for (int m = 0; m < 2; ++m) {
             auto* d = moities->getCanvas();
@@ -152,7 +184,9 @@ int main()
     auto petite = note.finishRecordingAsPicture();
     for (int n = 0; n < 200000; ++n)
         refus += !moteur.dessine(*bandes, *petite, SkIRect::MakeWH(64, 32), SK_ColorBLUE);
-    bool ok = !refus && bande.pire <= 16 && bande.visibles * 100000 < pixels && bande.visibles <= temoin.visibles && bande.pire <= temoin.pire;
+    std::printf("ORACLE premiere_graine=%d enregistrement=%ld decoupe=%ld concurrence=%ld\n",
+        premiere, enregistrement.faux, decoupe.faux, concurrence.faux);
+    bool ok = concurrence.faux == 0 && !refus && bande.pire <= 16 && bande.visibles * 100000 < pixels && bande.visibles <= temoin.visibles && bande.pire <= temoin.pire;
     std::printf("%s images=200 refus=%d un_fil_ms=%.2f note_ms=%.2f bandes_ms=%.2f\n", ok ? "OK" : "ECHEC", refus, t_seul / 200, t_note / 200, t_bandes / 200);
     std::printf("   bandes : differents=%ld visibles=%ld pire=%d / temoin un fil, deux moities : differents=%ld visibles=%ld pire=%d (sur %ld)\n",
         bande.faux, bande.visibles, bande.pire, temoin.faux, temoin.visibles, temoin.pire, pixels);
