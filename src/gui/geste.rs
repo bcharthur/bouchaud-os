@@ -102,19 +102,35 @@ pub fn avance(couverte: bool, maintenant: u64) -> bool {
 
 pub fn montre() -> Option<Geste> { ETAT.lock().attente.as_ref().map(|(g, _)| g.clone()) }
 pub fn pose() -> bool { ETAT.lock().attente.is_some() }
+pub fn depuis() -> Option<u64> { ETAT.lock().attente.as_ref().map(|(_, d)| *d) }
 
-pub fn clic(l: i32, h: i32, x: i32, y: i32, maintenant: u64) -> Option<bool> {
-    let mut e = ETAT.lock();
-    let depuis = e.attente.as_ref()?.1;
-    let age = if depuis == 0 { 0 } else { maintenant.saturating_sub(depuis) };
+pub fn clic(l: i32, h: i32, x: i32, y: i32, montre: Option<u64>, maintenant: u64) -> Option<bool> {
+    let (geste, posee) = ETAT.lock().attente.clone()?;
+    let age = if posee == 0 { 0 } else { maintenant.saturating_sub(crate::gui::question::depuis(posee, montre, maintenant)) };
     let reponse = g::clic(l, h, x, y, age);
     if matches!(reponse, g::Clic::Dehors | g::Clic::Rien) { return Some(reponse == g::Clic::Rien); }
-    let geste = e.attente.take()?.0;
-    if reponse != g::Clic::Permettre { e.a_dire.push(message(REFUSE, "")); }
-    drop(e);
-    crate::serial_println!("BOUCHAUD_ASSISTANT_GESTE accord={}", (reponse == g::Clic::Permettre) as u8);
-    if reponse == g::Clic::Permettre { execute(&geste.ligne); }
+    if reponse == g::Clic::Permettre { crate::gui::question::accorde(crate::gui::question::Accord::Geste(geste)) } else { refuse() }
     Some(true)
+}
+
+/// Le geste que la personne a lu, s'il attend toujours.
+pub(crate) fn accepte(lu: &Geste) {
+    let meme = {
+        let mut e = ETAT.lock();
+        let meme = e.attente.as_ref().is_some_and(|(g, _)| g.ligne == lu.ligne && g.phrase == lu.phrase);
+        if meme { e.attente = None; }
+        meme
+    };
+    crate::serial_println!("BOUCHAUD_ASSISTANT_GESTE accord={}", meme as u8);
+    if meme { execute(&lu.ligne); }
+}
+
+pub(crate) fn refuse() {
+    let mut e = ETAT.lock();
+    if e.attente.take().is_none() { return; }
+    e.a_dire.push(message(REFUSE, ""));
+    drop(e);
+    crate::serial_println!("BOUCHAUD_ASSISTANT_GESTE accord=0");
 }
 
 /// Porte les reponses au client `pid`, a chaque tour du bureau.

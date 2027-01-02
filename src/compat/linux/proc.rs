@@ -1298,13 +1298,21 @@ pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> b
         let blocked = fil.masque_signaux.charge();
         // BOUCHAUD_SIGNAL_CIBLE_V1 : d'abord ce qui est adresse a ce fil.
         let cibles = fil.signaux_fil.load(core::sync::atomic::Ordering::SeqCst) & !blocked;
-        if cibles == 0 && task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
-            return false;
-        }
+        let juges = if cibles != 0 { 0 } else {
+            match task::signaux_a_prendre() {
+                Some(juges) => juges,
+                None => return false,
+            }
+        };
         let (info, action) = if let Some(info) = task::prend_signal_cible(!blocked) {
             (info, process.signals.lock().actions[info.signal as usize - 1])
         } else {
             let mut signals = process.signals.lock();
+            // Leve depuis le jugement : a juger lui aussi, le fil principal
+            // peut y avoir droit.
+            if task::signaux_a_effet(&signals, signals.pending & !blocked) & !juges != 0 {
+                continue;
+            }
             match signals.next_deliverable(blocked) {
                 None => return false,
                 Some(signal) => {

@@ -189,6 +189,7 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.5)
         self.capture("03-apres-faute")
         self.exige(self.interrupteur("reseau", self.taille()) is not None, "le bureau et les autres applications repondent toujours")
+        self.repond(True)
         self.carnet()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 

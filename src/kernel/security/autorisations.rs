@@ -375,7 +375,12 @@ pub fn action(charge_utile: &[u8]) -> bool {
     if *p == SES_AVIS { return avis(application, *permise == 1); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
-    decide(application, permission, *permise == 1);
+    if *permise == 0 { decide(application, permission, false); return true; }
+    // BOUCHAUD_QUESTION_SCELLEE_V1 : le clic est passe par le bureau. Retirer un acces ne
+    // demande rien ; en donner un se confirme sur le panneau du noyau.
+    if accordee(application, permission) { return true; }
+    if !REGISTRE.lock().propose(application, permission, "Votre choix dans Permissions", monotonic_ms()) { return false; }
+    change();
     true
 }
 

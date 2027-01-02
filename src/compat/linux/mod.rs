@@ -1728,7 +1728,8 @@ fn sys_prlimit(pid: u32, resource: u64, new: u64, old: u64) -> i64 {
     // Lues d'abord : `new` et `old` peuvent etre la meme adresse.
     let demande = match new {
         0 => None,
-        _ => match (user_read_u64(new), user_read_u64(new + 8)) {
+        // Une adresse du bout de l'espace deborde : refusee comme une autre, jamais une panique.
+        _ => match (user_read_u64(new), new.checked_add(8).and_then(user_read_u64)) {
             (Some(soft), Some(hard)) if soft <= hard => Some((soft, hard)),
             (Some(_), Some(_)) => return -errno::EINVAL,
             _ => return -errno::EFAULT,

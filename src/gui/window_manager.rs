@@ -1513,7 +1513,7 @@ pub(crate) fn boucle() {
         let click = left && !prev_left && !glissement_en_cours;
         // BOUCHAUD_NOTIFICATIONS_V1 : un appui sur une notification est a elle,
         // de l'appui au relachement ; la fenetre dessous n'en sait rien.
-        if click && crate::gui::question::clic(mx, my, maintenant) {
+        if click && crate::gui::question::clic_de_la_personne() {
             appui_notification = true;
             degats.ajoute(Origine::BarreHaute, zone_question());
             sale = true;

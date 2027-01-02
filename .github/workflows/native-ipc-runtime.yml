@@ -160,6 +160,15 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/permissions-bureau
 
+      # BOUCHAUD_QUESTION_SCELLEE_V1 : un bureau compromis repeint les questions du
+      # noyau ; l'ecran n'en montre rien, et un service n'y repond pas.
+      - name: Bureau hostile -- questions scellees (TCG)
+        run: |
+          CARGO_TARGET_DIR=target/hostile cargo bootimage --features banc-bureau-hostile
+          python3 tools/ci/banc_question_scellee.py \
+            --boot target/hostile/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/question-scellee
+
       # BOUCHAUD_API_NATIVE_V1 : une application native fait son travail par
       # poignees, tout POSIX lui est ferme, et retirer un acces coupe ce qui est
       # ouvert. Le meme source sans manifeste sert de temoin.
@@ -334,6 +343,8 @@ jobs:
             target/permissions-bureau/serie.log
             target/permissions-bureau/*.png
             target/journal-bureau/serie.log
+            target/installation-bureau/serie.log
+            target/installation-bureau/*.png
           if-no-files-found: error
           retention-days: 14
 

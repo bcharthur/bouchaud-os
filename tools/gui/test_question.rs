@@ -32,3 +32,57 @@ fn seul_un_clic_reflechi_repond() {
         assert_eq!(clic(l, h, c.x - 1, c.y, 9000), Clic::Dehors);
     }
 }
+
+#[test]
+fn le_code_se_recopie_et_ne_se_devine_pas() {
+    let mut g = 0x2545_f491_4f6c_dd1du64;
+    let mut hasard = || -> [u8; 32] { core::array::from_fn(|_| { g ^= g << 13; g ^= g >> 7; g ^= g << 17; (g >> 32) as u8 }) };
+    let (mut devines, mut places) = (0, [0u32; 10]);
+    for _ in 0..200_000 {
+        let c = Code::tire(&hasard(), 0);
+        let mut p = c.pave;
+        p.sort_unstable();
+        assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        places[c.pave.iter().position(|n| *n == 7).unwrap()] += 1;
+        let mut juste = c.clone();
+        let suites: Vec<_> = c.chiffres.iter().map(|n| juste.donne(*n)).collect();
+        assert_eq!(suites, [Suite::Encore, Suite::Encore, Suite::Encore, Suite::Juste]);
+        // Un service aveugle clique toujours aux memes endroits.
+        let mut aveugle = c.clone();
+        let s: Vec<_> = [0, 3, 5, 9].map(|i| aveugle.donne(c.pave[i])).to_vec();
+        devines += (s[3] == Suite::Juste) as u32;
+        assert!(s[..3].iter().all(|s| *s == Suite::Encore));
+    }
+    // Un sur dix mille, au hasard pres.
+    assert!(devines < 60, "{devines}");
+    assert!(places.iter().all(|n| (18_500..21_500).contains(n)), "{places:?}");
+}
+
+#[test]
+fn trois_fautes_et_la_question_est_refusee() {
+    for fautes in 0..FAUTES_MAX {
+        let mut c = Code::tire(&[7; 32], fautes);
+        let faux = (c.chiffres[0] + 1) % 10;
+        let bons = c.chiffres;
+        assert_eq!(c.donne(faux), Suite::Encore);
+        for b in &bons[1..3] { assert_eq!(c.donne(*b), Suite::Encore); }
+        assert_eq!(c.donne(bons[3]), if fautes + 1 == FAUTES_MAX { Suite::Refuse } else { Suite::Faux });
+        assert_eq!(c.donne(bons[0]), Suite::Encore);
+    }
+}
+
+#[test]
+fn le_pave_tient_dans_le_cadre() {
+    for (l, h) in ECRANS {
+        let c = cadre(l, h);
+        for i in 0..10 {
+            let b = touche_du_pave(c, i);
+            assert!(c.contient(b.x, b.y) && c.contient(b.x + b.w - 1, b.y + b.h - 1));
+            if i > 0 { let a = touche_du_pave(c, i - 1); assert!(a.x + a.w < b.x); }
+        }
+        let a = annuler_code(c);
+        assert!(c.contient(a.x, a.y) && a.y + a.h < touche_du_pave(c, 0).y && c.contient(a.x + a.w - 1, a.y));
+    }
+    assert_eq!([0x02, 0x0a, 0x0b, 0x47, 0x4c, 0x51, 0x52].map(|k| chiffre_du_clavier(k, false)), [1, 9, 0, 7, 5, 3, 0].map(Some));
+    assert!(chiffre_du_clavier(0x47, true).is_none() && chiffre_du_clavier(0x1c, false).is_none());
+}
