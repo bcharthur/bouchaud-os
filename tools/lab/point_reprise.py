@@ -37,7 +37,9 @@ def state(repo):
         raise ValueError(f"{repo}: index en conflit, conserver le dernier point valide")
     patches = {}
     for key, args in [("index", ["--cached"]), ("travail", [])]:
-        patches[key] = git(repo, "diff", "--binary", "--full-index", "--no-ext-diff",
+        # La restauration par git apply retire un composant de chemin (-p1).
+        patches[key] = git(repo, "diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+                           "--binary", "--full-index", "--no-ext-diff",
                            "--no-textconv", "--no-renames", *args, "--")
     others = git(repo, "ls-files", "-z", "--others", "--exclude-standard")
     files = [os.fsdecode(n) for n in others.split(b"\0") if n]

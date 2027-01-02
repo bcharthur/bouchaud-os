@@ -52,6 +52,13 @@ class Point(unittest.TestCase):
         self.assertEqual((copie / "nouveau fichier").read_bytes(), b"abc\0")
         self.assertTrue((copie / "lien").is_symlink())
 
+    def test_relecture_configuration_locale(self):
+        for cle, valeur in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                            ("color.ui", "always"), ("diff.srcPrefix", "avant/source/"),
+                            ("diff.dstPrefix", "apres/source/")):
+            self.git("config", cle, valeur)
+        self.test_relecture()
+
     def test_interruption(self):
         premier = pr.checkpoint(self.out, self.plan)
         self.f.write_text("changement")
