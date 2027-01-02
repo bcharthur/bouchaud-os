@@ -20,6 +20,7 @@
 #include <core/SkSurface.h>
 #include <core/SkSurfaceProps.h>
 #include <linux/futex.h>
+#include <optional>
 #include <pthread.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -33,8 +34,22 @@ public:
     static constexpr int MARGE = 12;
 
     /// Dessine `zone` de `cible`. Faux : la surface n'a pas de pixels
-    /// accessibles, ou aucun fil n'existe ; rien n'a ete dessine.
-    bool dessine(SkSurface& cible, SkPicture const& page, SkIRect zone, SkColor fond)
+    /// accessibles, ou aucun fil n'existe ; rien n'a ete dessine. Sans `fond`, la page
+    /// couvre elle-meme toute la zone.
+    bool dessine(SkSurface& cible, SkPicture const& page, SkIRect zone, std::optional<SkColor> fond)
+    {
+        // Skia arrondit certains contours differemment des l'enregistrement.
+        // Refuser avant toute ecriture pour que le Compositor redessine la
+        // liste originale, sans meme rejouer la SkPicture sur un seul fil.
+        if (exige_dessin_direct(page, cible.width(), cible.height()))
+            return false;
+        return bandes(cible, page, zone, fond);
+    }
+
+private:
+    static bool exige_dessin_direct(SkPicture const&, int largeur, int hauteur);
+    friend struct OracleBandes;
+    bool bandes(SkSurface& cible, SkPicture const& page, SkIRect zone, std::optional<SkColor> fond)
     {
         SkPixmap pixels;
         if (!cible.peekPixels(&pixels) || pixels.info().bytesPerPixel() != 4 || !demarre())
@@ -117,7 +132,8 @@ private:
             auto const origine = reinterpret_cast<uintptr_t>(tampon.data()) - pas * 4 * debut;
             auto toile = SkCanvas::MakeRasterDirect(m_pixels->info(), reinterpret_cast<void*>(origine), pas * 4, m_props);
             toile->clipIRect(SkIRect::MakeLTRB(m_zone.left(), debut, m_zone.right(), fin));
-            toile->clear(m_fond);
+            if (m_fond)
+                toile->clear(*m_fond);
             m_page->playback(toile.get());
             for (int y = haut; y < bas; ++y)
                 std::copy_n(&tampon[pas * (y - debut) + m_zone.left()], m_zone.width(), m_pixels->writable_addr32(m_zone.left(), y));
@@ -134,7 +150,7 @@ private:
     SkSurfaceProps const* m_props { nullptr };
     SkPicture const* m_page { nullptr };
     SkIRect m_zone {};
-    SkColor m_fond { 0 };
+    std::optional<SkColor> m_fond;
     int m_bandes { 0 };
     std::atomic<int> m_suivante { 0 };
 };

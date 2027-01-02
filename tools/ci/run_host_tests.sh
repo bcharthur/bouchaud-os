@@ -104,6 +104,9 @@ for source in $(find tools -name 'test_*.cpp' | sort); do
         compilateur=clang++
         read -ra options <<<"${BOUCHAUD_SKIA_CFLAGS:-}"
         read -ra liens <<<"$BOUCHAUD_SKIA_LIBS"
+        if [ "$nom" = test_dessin_parallele ]; then
+            options+=(-fno-rtti tools/ladybird/chrome/InspectionDessin.cpp)
+        fi
     fi
 
     if ! "$compilateur" -std=c++20 -Wall -Wextra -Werror \

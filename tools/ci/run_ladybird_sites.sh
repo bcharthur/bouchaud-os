@@ -27,7 +27,11 @@ cd "$(dirname "$0")/../.."
 BOOT=${1:?usage: run_ladybird_sites.sh BOOTIMAGE NATIVE_DIR}
 OUT=${2:?usage: run_ladybird_sites.sh BOOTIMAGE NATIVE_DIR}
 DUREE=${BO_SITES_DUREE_S:-90}
-SITES="example=https://example.com/ wikipedia=https://en.wikipedia.org/wiki/Main_Page youtube=https://www.youtube.com/"
+SITES=${BO_SITES:-"example=https://example.com/ wikipedia=https://en.wikipedia.org/wiki/Main_Page youtube=https://www.youtube.com/"}
+# BO_ORACLE=1 : a chaque image, la peinture gardee en memoire et les reconstructions
+# partielles sont comparees a un calcul entier. Un ecart arrete la page : le banc echoue.
+ORACLE=${BO_ORACLE:-0}
+read -ra ACCEL <<<"${BO_QEMU_ACCEL:--cpu max}"
 
 SCENARIO=scenario-sites
 IMAGE=ladybird-sites.img
@@ -52,6 +56,7 @@ cp /etc/ssl/certs/ca-certificates.crt "$SCENARIO/etc/ssl/certs/ca-certificates.c
   echo "export BOUCHAUD_BROWSER_HOST=1"
   echo "export BOUCHAUD_TIME_ZONE=Europe/Paris"
   echo "export BOUCHAUD_LB_BANC_DUREE_S=$DUREE"
+  [ "$ORACLE" = 0 ] || echo "export LADYBIRD_VERIFY_DISPLAY_LIST_CACHE=1"
   for s in $SITES; do
     nom=${s%%=*}; url=${s#*=}
     echo "echo SITE_DEBUT nom=$nom"
@@ -67,7 +72,7 @@ cp /etc/ssl/certs/ca-certificates.crt "$SCENARIO/etc/ssl/certs/ca-certificates.c
 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" \
   -drive format=raw,file="$IMAGE" \
-  -m 8192 -smp 4 -cpu max -display none -no-reboot \
+  -m 8192 -smp 4 "${ACCEL[@]}" -display none -no-reboot \
   -netdev user,id=net0 -device e1000,netdev=net0 \
   -audiodev none,id=muet -device AC97,audiodev=muet \
   -serial file:"$LOG" &
@@ -136,6 +141,11 @@ for s in $SITES; do
   # awk lit tout le flux : pas de tube ferme avant la fin (SIGPIPE).
   echo "$bloc" | grep -aoE '\[LB:NAV\].*|\[LB\] (MISS|STORE|HIT) url=https://[^ ]{0,80}|M9_RS_[A-Z_]*(FAIL|ERR)[^ ]*.*|Request finished with error.*' | awk 'NR <= 8 { print "    " $0 }' || true
   if [ "$nom" = example ] && [ "$verdict" != page_reelle ]; then echecs+=("example:$verdict"); fi
+  if [ "$ORACLE" != 0 ]; then
+    ecarts=$(echo "$bloc" | grep -aciE 'VERIFICATION FAILED|display list cache mismatch|UNREACHABLE' || true)
+    echo "  ORACLE nom=$nom ecarts=$ecarts trames=$trames"
+    [ "$ecarts" -eq 0 ] && [ "$trames" -gt 0 ] || echecs+=("oracle:$nom:$ecarts")
+  fi
 done
 
 if [ ${#echecs[@]} -eq 0 ]; then

@@ -49,6 +49,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         EchelleVideo moteur;
         sk_sp<SkData> tampons[3];
         sk_sp<SkImage> derniere;
+        Vector<sk_sp<SkImage>> morceaux;
+        Vector<SkIPoint> coins;
         u32 source { 0 };
         SkColorType couleurs { kUnknown_SkColorType };
     };
@@ -66,8 +68,7 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     auto quatre_octets = [](SkColorType type) { return type == kRGBA_8888_SkColorType || type == kBGRA_8888_SkColorType; };
     // Une page enregistree n'a pas de couleurs a elle : prendre celles de l'ecran.
     auto couleurs = quatre_octets(canvas.imageInfo().colorType()) ? canvas.imageInfo().colorType() : kN32_SkColorType;
-    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType())
-        || place.width() * 2 < pixels.width() || place.height() * 2 < pixels.height())
+    if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType()))
         return false;
 
     if (!etat)
@@ -75,6 +76,8 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     if (!etat->derniere || etat->source != image.uniqueID() || etat->couleurs != couleurs
         || etat->derniere->width() != place.width() || etat->derniere->height() != place.height()) {
         etat->derniere = nullptr;
+        etat->morceaux.clear_with_capacity();
+        etat->coins.clear_with_capacity();
         // `YUVData::to_bitmap` rend un bitmap dit transparent, dont l'alpha vaut
         // toujours 255 : le dire opaque evite un melange pixel par pixel.
         auto infos = pixels.info().makeWH(place.width(), place.height()).makeColorType(couleurs).makeAlphaType(kOpaque_SkAlphaType);
@@ -98,10 +101,37 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
         etat->couleurs = couleurs;
         if (!etat->derniere)
             return false;
+        // Des coins arrondis, ou un bord entre deux points, privent toute l'image de la
+        // copie directe de Skia. Les bords, a part, sont seuls a la perdre : 0,24 ms
+        // au lieu de 1,6 pour 732 sur 412. Et chaque coeur dessine sa bande : une image
+        // qui en sort perd aussi la copie directe. Le milieu va donc par lames, et seules
+        // celles a cheval sur deux bandes la perdent : 1,0 ms au lieu de 6,3 pour 1342
+        // sur 755 et huit bandes.
+        auto const l = place.width();
+        auto const h = place.height();
+        auto const haut = AK::min(16, h / 3);
+        auto const cote = AK::min(2, l / 3);
+        auto pose = [&](SkIRect const& zone) {
+            if (zone.isEmpty())
+                return;
+            auto const* debut = static_cast<u8 const*>((*libre)->data()) + infos.minRowBytes() * zone.y() + 4 * static_cast<size_t>(zone.x());
+            SkPixmap morceau(infos.makeWH(zone.width(), zone.height()), debut, infos.minRowBytes());
+            etat->coins.append(zone.topLeft());
+            etat->morceaux.append(SkImages::RasterFromPixmap(morceau, [](void const*, void* tenu) { delete static_cast<sk_sp<SkData>*>(tenu); }, new sk_sp<SkData>(*libre)));
+        };
+        pose(SkIRect::MakeXYWH(0, 0, l, haut));
+        pose(SkIRect::MakeXYWH(0, h - haut, l, haut));
+        pose(SkIRect::MakeXYWH(0, haut, cote, h - 2 * haut));
+        pose(SkIRect::MakeXYWH(l - cote, haut, cote, h - 2 * haut));
+        for (int y = haut; y < h - haut; y += 16)
+            pose(SkIRect::MakeXYWH(cote, y, l - 2 * cote, AK::min(16, h - haut - y)));
     }
     canvas.save();
     canvas.resetMatrix();
-    canvas.drawImage(etat->derniere.get(), place.x(), place.y(), SkSamplingOptions(SkFilterMode::kNearest));
+    for (size_t i = 0; i < etat->morceaux.size(); ++i) {
+        if (etat->morceaux[i])
+            canvas.drawImage(etat->morceaux[i].get(), place.x() + etat->coins[i].x(), place.y() + etat->coins[i].y(), SkSamplingOptions(SkFilterMode::kNearest));
+    }
     canvas.restore();
     return true;
 }

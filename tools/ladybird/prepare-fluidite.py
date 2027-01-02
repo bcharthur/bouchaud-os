@@ -40,6 +40,12 @@ racine = Path(sys.argv[1])
 MARQUE = "BOUCHAUD_FLUIDITE_V1"
 
 MODIFICATIONS = {
+    "Services/Compositor/CMakeLists.txt": [
+        ("    ContextState.cpp\n", "    ContextState.cpp\n    InspectionDessin.cpp\n"),
+        ("set(SOURCES\n", "# " + MARQUE + " : SkNoDrawCanvas est fourni sans RTTI.\n"
+         "set_property(SOURCE InspectionDessin.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-rtti)\n"
+         "set(SOURCES\n"),
+    ],
     "Libraries/LibWebView/ViewImplementation.cpp": [
         ("    Application::the().update_compositor_viewport(compositor_context_id, viewport_size().to_type<int>());\n"
          "    client().async_set_document_cookie_version_buffer(",
@@ -55,24 +61,52 @@ MODIFICATIONS = {
          "        u64 nombre { 0 };\n"
          "        u64 exacts { 0 };\n"
          "        u64 bandes { 0 }; // images dessinees sur plusieurs coeurs\n"
+         "        u64 pixels_sous_video { 0 };\n"
          "        i64 duree_us { 0 };\n"
          "    };\n"
          "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n"
          "    void compte_bandes() { ++m_mesure_flou.bandes; }\n"
+         "    // Calques d'effet ouverts depuis le dernier releve, par forme.\n"
+         "    struct CalquesPareils {\n"
+         "        Gfx::IntSize taille;\n"
+         "        int opacite { 0 };\n"
+         "        bool filtre { false };\n"
+         "        bool borne { false };\n"
+         "        u32 nombre { 0 };\n"
+         "    };\n"
+         "    Vector<CalquesPareils> prend_calques() { return exchange(m_calques, {}); }\n"
          "    // Le prochain SaveLayer, celui qui entoure la page, ne sera qu'un Save.\n"
          "    void sans_calque_de_page(bool oui) { m_sans_calque_de_page = oui; }\n\n"
-         "    void flush(Gfx::PaintingSurface&) override;\n"),
+         "    void flush(Gfx::PaintingSurface&) override;\n"
+         "    Optional<Gfx::FloatRect> zone_du_filtre(Gfx::Filter const&, Gfx::FloatMatrix4x4 const&, Gfx::FloatRect const&) const override;\n"
+         "    bool video_prete(DrawVideoFrame const& video, Gfx::FloatMatrix4x4 const& matrice) override;\n"
+         "    void decoupe_autour(Gfx::IntRect) override;\n"),
         ("    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n",
          "    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n"
-         "    MesureFlou m_mesure_flou;\n    bool m_sans_calque_de_page { false };\n"),
+         "    MesureFlou m_mesure_flou;\n    Vector<CalquesPareils> m_calques;\n    bool m_sans_calque_de_page { false };\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayList.h": [
         ("    virtual void flush(Gfx::PaintingSurface&) = 0;\n",
          "    // " + MARQUE + " : le prochain execute() ne joue que ces commandes, un morceau de sa liste.\n"
          "    void joue_seulement(ReadonlyBytes partie) { m_partie = partie; }\n"
-         "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"),
+         "    // Duree de chaque genre de dessin ; le contexte (calques, decoupes) a part.\n"
+         "    struct Couts {\n"
+         "        struct Genre {\n            u32 nombre { 0 };\n            i64 dessin_ns { 0 };\n            i64 contexte_ns { 0 };\n        };\n"
+         "        Array<Genre, 256> genres {};\n"
+         "        struct Gros {\n            i64 ns { 0 };\n            u8 genre { 0 };\n            Gfx::IntRect ou;\n        };\n"
+         "        Vector<Gros> gros;\n"
+         "        i64 fin_ns { 0 };\n"
+         "    };\n"
+         "    void mesure_les_couts(Couts* couts) { m_couts = couts; }\n"
+         "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"
+         "    // Ce qu'un filtre dessine a partir de `rect`, en pixels de la surface. Vide : inconnu.\n"
+         "    // L'image de cette video existe et cache tout ce qui est dessous.\n"
+         "    virtual bool video_prete(DrawVideoFrame const&, Gfx::FloatMatrix4x4 const&) { return false; }\n"
+         "    // Une sauvegarde de la toile, sans `zone` (pixels de la surface).\n"
+         "    virtual void decoupe_autour(Gfx::IntRect) { }\n"
+         "    virtual Optional<Gfx::FloatRect> zone_du_filtre(Gfx::Filter const&, Gfx::FloatMatrix4x4 const&, Gfx::FloatRect const&) const { return {}; }\n"),
         ("    ReadonlyBytes m_current_command_payload;\n",
-         "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n"),
+         "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n    Couts* m_couts { nullptr };\n"),
         ("    struct ReplayPaletteStorage {\n",
          "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
          "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
@@ -94,6 +128,7 @@ MODIFICATIONS = {
         Gfx::FloatRect rect;
         bool sous_effet { false };
         bool inconnue { false };
+        bool dessine_sans_contenu { false };
     };
     Vector<LimiteCalque> limites;
     bool a_des_effets = false;
@@ -115,7 +150,8 @@ MODIFICATIONS = {
             if (header.bounding_rect.is_empty())
                 return;
             // Les lettres depassent un peu de leur ligne : une demi-hauteur de marge.
-            auto const marge = header.bounding_rect.height() + 32;
+            bool const lettres = first_is_one_of(header.type, DisplayListCommandType::DrawGlyphRun, DisplayListCommandType::PaintTextShadow);
+            auto const marge = 32 + (lettres ? header.bounding_rect.height() : 0);
             auto const r = header.bounding_rect.inflated(marge, marge).to_type<float>();
             auto const& m = transform_palette[header.context_index.value()];
             float x0 = NumericLimits<float>::max(), y0 = x0, x1 = -x0, y1 = -x0;
@@ -140,11 +176,18 @@ MODIFICATIONS = {
             auto const& limite = limites[i];
             auto& parent = limites[nodes[i].parent_index.value()];
             parent.inconnue |= limite.inconnue;
-            // Un filtre deborde de son contenu, et ce debord n'est pas calcule ici.
-            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && effets->gfx_filter.has_value())
-                parent.inconnue = true;
-            if (!limite.rect.is_empty())
-                parent.rect = parent.rect.is_empty() ? limite.rect : parent.rect.united(limite.rect);
+            auto rect = limite.rect;
+            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && !limite.inconnue) {
+                // Un filtre deborde de son contenu : Skia dit de combien.
+                if (effets->gfx_filter.has_value()) {
+                    if (auto zone = zone_du_filtre(*effets->gfx_filter, transform_palette[i], rect); zone.has_value())
+                        rect = *zone;
+                    else
+                        parent.inconnue = limites[i].dessine_sans_contenu = true;
+                }
+            }
+            if (!rect.is_empty())
+                parent.rect = parent.rect.is_empty() ? rect : parent.rect.united(rect);
         }
     }
 
@@ -152,11 +195,148 @@ MODIFICATIONS = {
 """),
         ("                ensure_ctm_space(frame_node_index);\n                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n",
          "                ensure_ctm_space(frame_node_index);\n"
-         "                if (auto const& limite = limites[frame_node_index.value()]; !limite.inconnue && !limite.rect.is_empty()\n"
-         "                    && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal)\n"
+         "                auto const& limite = limites[frame_node_index.value()];\n"
+         "                bool const bornee = !limite.inconnue && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal;\n"
+         "                if (bornee && limite.rect.is_empty() && !limite.dessine_sans_contenu) {\n"
+         "                    // Rien ne s'y dessine : la toile suffit.\n"
+         "                    play_command(Save {});\n"
+         "                    applied_frames.append(frame_node_index);\n"
+         "                    continue;\n"
+         "                }\n"
+         "                if (bornee && !limite.rect.is_empty())\n"
          "                    m_limite_calque = limite.rect;\n"
          "                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n"),
-        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+        ("    DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes payload) {\n"
+         "        if (display_list_command_is_compositor_metadata(header.type))\n            return;\n\n"
+         "        if (backface_culled[header.context_index.value()])\n            return;\n",
+         """    // BOUCHAUD_FLUIDITE_V1
+    //
+    // Rien de ce qui se peint SOUS une video ne se voit : le fond de la page, celui
+    // du lecteur, ses ombres. Sur une video agrandie, c'etait presque tout l'ecran,
+    // plusieurs fois par image. La derniere video est cherchee d'abord ; ce qui la
+    // precede et tient dessous est saute, ce qui en deborde se peint autour.
+    Gfx::IntRect zone_cachee;
+    u8 const* fin_cachee = nullptr;
+    auto a_l_ecran = [&](Gfx::FloatRect const& r, VisualContextIndex index) -> Optional<Gfx::FloatRect> {
+        auto const& m = transform_palette[index.value()];
+        auto const a = m * Vector4<float>(r.x(), r.y(), 0, 1);
+        auto const b = m * Vector4<float>(r.right(), r.bottom(), 0, 1);
+        auto const c = m * Vector4<float>(r.right(), r.y(), 0, 1);
+        // Droite, sans perspective : deux coins suffisent.
+        if (a.w() != 1 || b.w() != 1 || c.w() != 1 || c.y() != a.y() || c.x() != b.x() || !(b.x() >= a.x()) || !(b.y() >= a.y())
+            || !isfinite(a.x()) || !isfinite(a.y()) || !isfinite(b.x()) || !isfinite(b.y()))
+            return {};
+        return Gfx::FloatRect { a.x(), a.y(), b.x() - a.x(), b.y() - a.y() };
+    };
+    {
+        // Les decoupes ouvertes dans la liste (le lecteur en pose une autour de l'image),
+        // a l'ecran ; vide : elle n'est pas un rectangle droit.
+        Vector<Optional<Gfx::FloatRect>, 16> decoupes;
+        Vector<size_t, 16> sauvegardes;
+        DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes payload) {
+            if (first_is_one_of(header.type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer)) {
+                sauvegardes.append(decoupes.size());
+            } else if (header.type == DisplayListCommandType::Restore) {
+                if (!sauvegardes.is_empty())
+                    decoupes.shrink(sauvegardes.take_last());
+            } else if (header.type == DisplayListCommandType::AddClipRect) {
+                decoupes.append(a_l_ecran(read_display_list_command_payload<AddClipRect>(payload).rect, header.context_index));
+            } else if (header.is_clip) {
+                decoupes.append({});
+            }
+            if (header.type != DisplayListCommandType::DrawVideoFrame || header.context_geometry_only || backface_culled[header.context_index.value()])
+                return;
+            auto const video = read_display_list_command_payload<DrawVideoFrame>(payload);
+            auto visible = a_l_ecran(video.dst_rect.to_type<float>(), header.context_index);
+            for (auto const& decoupe : decoupes) {
+                if (!decoupe.has_value())
+                    return;
+                if (visible.has_value())
+                    visible->intersect(*decoupe);
+            }
+            for (auto index = nearest_frame_node[header.context_index.value()]; visible.has_value() && index != VISUAL_VIEWPORT_NODE_INDEX;
+                index = nearest_frame_node[visual_context_tree.node_at(index).parent_index.value()]) {
+                auto const* clip = visual_context_tree.node_at(index).data.get_pointer<ClipData>();
+                auto bord = clip ? a_l_ecran(clip->rect.to_type<int>().to_type<float>(), index) : Optional<Gfx::FloatRect> {};
+                if (!bord.has_value()) {
+                    visible = {};
+                    break;
+                }
+                // Un rectangle rentre de 0,3 rayon tient dans l'arrondi, rayon mesure a l'ecran :
+                // la page a pu agrandir le lecteur.
+                if (clip->corner_radii.has_any_radius()) {
+                    auto const& r = clip->corner_radii;
+                    float rayon = 0;
+                    for (auto const& coin : { r.top_left, r.top_right, r.bottom_right, r.bottom_left })
+                        rayon = max(rayon, static_cast<float>(max(coin.horizontal_radius, coin.vertical_radius)));
+                    auto const nu = clip->rect.to_type<int>().to_type<float>();
+                    if (nu.is_empty()) {
+                        visible = {};
+                        break;
+                    }
+                    bord->shrink(0.6f * rayon * bord->width() / nu.width(), 0.6f * rayon * bord->height() / nu.height());
+                }
+                visible->intersect(*bord);
+            }
+            if (!visible.has_value() || visible->width() < 64 || visible->height() < 64 || !video_prete(video, transform_palette[header.context_index.value()]))
+                return;
+            // Deux pixels de moins : les bords de l'image sont lisses.
+            Gfx::IntPoint const debut { static_cast<int>(ceilf(visible->x())) + 2, static_cast<int>(ceilf(visible->y())) + 2 };
+            Gfx::IntPoint const fin { static_cast<int>(floorf(visible->right())) - 2, static_cast<int>(floorf(visible->bottom())) - 2 };
+            zone_cachee = { debut, { fin.x() - debut.x(), fin.y() - debut.y() } };
+            fin_cachee = payload.data();
+        });
+    }
+    // Un filtre ou un masque peut porter ailleurs ce qu'il contient.
+    auto isole = [&](VisualContextIndex index) {
+        for (index = nearest_frame_node[index.value()]; index != VISUAL_VIEWPORT_NODE_INDEX; index = nearest_frame_node[visual_context_tree.node_at(index).parent_index.value()]) {
+            auto const& etat = visual_context_tree.node_at(index).data;
+            if (etat.has<EffectsData>() || etat.has<MaskData>())
+                return true;
+        }
+        return false;
+    };
+
+    DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes payload) {
+        if (display_list_command_is_compositor_metadata(header.type))
+            return;
+
+        if (backface_culled[header.context_index.value()])
+            return;
+
+        auto const depart = m_couts ? MonotonicTime::now().nanoseconds() : 0;
+        i64 dessin = depart;
+        ScopeGuard const compte = [&] {
+            if (!m_couts)
+                return;
+            auto const fin = MonotonicTime::now().nanoseconds();
+            auto& genre = m_couts->genres[to_underlying(header.type)];
+            ++genre.nombre;
+            genre.contexte_ns += dessin - depart;
+            genre.dessin_ns += fin - dessin;
+            m_couts->gros.append({ fin - depart, to_underlying(header.type), a_l_ecran(header.bounding_rect.to_type<float>(), header.context_index).value_or({}).to_type<int>() });
+        };
+
+        bool peint_autour = false;
+        if (payload.data() < fin_cachee && header.has_bounding_rect && !header.is_clip && header.type != DisplayListCommandType::ApplyBackdropFilter && !isole(header.context_index)) {
+            bool const lettres = first_is_one_of(header.type, DisplayListCommandType::DrawGlyphRun, DisplayListCommandType::PaintTextShadow);
+            auto const marge = 32 + (lettres ? header.bounding_rect.height() : 0);
+            if (auto const ecran = a_l_ecran(header.bounding_rect.inflated(marge, marge).to_type<float>(), header.context_index); ecran.has_value()) {
+                if (zone_cachee.to_type<float>().contains(*ecran))
+                    return;
+                peint_autour = zone_cachee.to_type<float>().intersects(*ecran);
+            }
+        }
+"""),
+        ("        TemporaryChange current_command_payload_change { m_current_command_payload, payload };\n",
+         "        if (peint_autour)\n            decoupe_autour(zone_cachee);\n        if (m_couts)\n            dessin = MonotonicTime::now().nanoseconds();\n"
+         "        ScopeGuard const fin_autour = [&] {\n            if (peint_autour)\n                play_command(Restore {});\n        };\n"
+         "        TemporaryChange current_command_payload_change { m_current_command_payload, payload };\n"),
+        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <AK/ScopeGuard.h>\n#include <AK/Time.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+        ("    restore_to_length(0);\n",
+         "    auto const refermeture = m_couts ? MonotonicTime::now().nanoseconds() : 0; // " + MARQUE + "\n"
+         "    restore_to_length(0);\n"
+         "    if (m_couts)\n        m_couts->fin_ns += MonotonicTime::now().nanoseconds() - refermeture;\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
         ("    canvas.saveLayer(nullptr, nullptr);\n",
@@ -169,11 +349,65 @@ MODIFICATIONS = {
          "    bool const bornee = limite.has_value() && canvas.getTotalMatrix().invert(&inverse) && !inverse.hasPerspective();\n"
          "    if (bornee)\n"
          "        locale = inverse.mapRect(to_skia_rect(*limite));\n"
-         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n"),
+         "    auto etendue = canvas.getDeviceClipBounds();\n"
+         "    if (bornee && !etendue.intersect(to_skia_rect(*limite).roundOut()))\n"
+         "        etendue = SkIRect::MakeEmpty();\n"
+         "    CalquesPareils const calque { { etendue.width(), etendue.height() }, static_cast<int>(command.opacity * 100), filter != nullptr, bornee, 1 };\n"
+         "    if (auto memes = m_calques.find_if([&](auto const& c) { return c.taille == calque.taille && c.opacite == calque.opacite && c.filtre == calque.filtre && c.borne == calque.borne; }); !memes.is_end())\n"
+         "        ++memes->nombre;\n"
+         "    else if (m_calques.size() < 256)\n"
+         "        m_calques.append(calque);\n"
+         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n\n"
+         "bool DisplayListPlayerSkia::video_prete(DrawVideoFrame const& video, Gfx::FloatMatrix4x4 const& matrice)\n{\n"
+         "    // Une image YUV n'a pas de transparence : presente, elle cache tout.\n"
+         "    return image_de_la_video(resource_storage(), m_skia_backend_context, video, to_skia_matrix4x4(matrice).asM33()) != nullptr;\n}\n\n"
+         "void DisplayListPlayerSkia::decoupe_autour(Gfx::IntRect zone)\n{\n"
+         "    auto& canvas = surface().canvas();\n"
+         "    auto const matrice = canvas.getLocalToDevice();\n"
+         "    canvas.save();\n"
+         "    canvas.setMatrix(SkM44());\n"
+         "    canvas.clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), SkClipOp::kDifference);\n"
+         "    canvas.setMatrix(matrice);\n"
+         "    m_mesure_flou.pixels_sous_video += zone.size().area();\n}\n\n"
+         "Optional<Gfx::FloatRect> DisplayListPlayerSkia::zone_du_filtre(Gfx::Filter const& filter, Gfx::FloatMatrix4x4 const& matrice, Gfx::FloatRect const& rect) const\n{\n"
+         "    auto const filtre = to_skia_image_filter(filter);\n"
+         "    auto const m = to_skia_matrix4x4(matrice).asM33();\n"
+         "    if (!filtre || !filtre->canComputeFastBounds() || m.hasPerspective())\n        return {};\n"
+         "    if (rect.is_empty())\n        return rect;\n"
+         "    auto const zone = SkRect::Make(filtre->filterBounds(to_skia_rect(rect).roundOut(), m, SkImageFilter::kForward_MapDirection));\n"
+         "    return Gfx::FloatRect { zone.x(), zone.y(), zone.width(), zone.height() };\n}\n"),
         ("    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &blur_paint, nullptr, 0));\n",
          "    // " + MARQUE + " : sans limite, quelques lettres floutaient toute la zone affichee.\n"
          "    auto const ombre = command.bounding_rect();\n"
          "    auto const lettres = to_skia_rect(ombre.inflated(ombre.height() + 32, ombre.height() + 32));\n"
+         """    // BOUCHAUD_OMBRE_TEXTE_V1 : la meme ombre que tout a l'heure n'est pas refloutee.
+    if (!m_skia_backend_context) {
+        // Jamais detruites : le lecteur vit aussi longtemps que son fil.
+        static thread_local auto& ombres = *new OmbresDeTexte;
+        auto const& police = resource_storage().font(command.font_id);
+        auto const octets = inline_data(command.glyphs);
+        // La hauteur de ligne entre dans la place des lettres (voir DrawGlyphRun).
+        auto const ou = command.draw_location + command.text_rect.location().to_type<float>();
+        OmbresDeTexte::Forme const forme { lettres.roundOut(), { ou.x(), ou.y() }, command.scale, static_cast<float>(command.blur_radius / 2), to_skia_color(command.color), police.pixel_metrics().ascent };
+        bool const posee = ombres.pose(canvas, police.skia_font(command.scale), { reinterpret_cast<std::byte const*>(octets.data()), octets.size() }, forme, [&](SkCanvas& toile) {
+            SkPaint flou;
+            flou.setImageFilter(blur_image_filter);
+            auto* const avant = surface().detourne_vers(&toile);
+            toile.saveLayer(SkCanvas::SaveLayerRec(&lettres, &flou, nullptr, 0));
+            play_command(DrawGlyphRun { .font_id = command.font_id,
+                .glyphs = command.glyphs,
+                .rect = command.text_rect,
+                .glyph_bounding_rect = command.shadow_bounding_rect,
+                .translation = ou,
+                .scale = command.scale,
+                .color = command.color.with_alpha(255) });
+            toile.restore();
+            surface().detourne_vers(avant);
+        });
+        if (posee)
+            return;
+    }
+"""
          "    canvas.saveLayer(SkCanvas::SaveLayerRec(&lettres, &blur_paint, nullptr, 0));\n"),
         ("        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n",
          "        auto const debut = MonotonicTime::now(); // " + MARQUE + "\n"
@@ -219,7 +453,7 @@ static bool pose_flou_reduit(SkCanvas& canvas, Gfx::Filter const& filtre)
 void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)
 {
 """),
-        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
+        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <LibWeb/Painting/OmbreTexte.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
     ],
     "Libraries/LibJS/Interpreter/SlowPaths.cpp": [
         ("i64 asm_fallback_handler(VM*, u32, u8 const*)\n{\n    VERIFY_NOT_REACHED();\n",
@@ -243,8 +477,8 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
     "Libraries/LibGfx/PaintingSurface.h": [
         ("    SkCanvas& canvas() const;\n",
          "    SkCanvas& canvas() const;\n"
-         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface.\n"
-         "    void detourne_vers(SkCanvas* toile) { m_toile_detournee = toile; }\n"),
+         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface. Rend la precedente.\n"
+         "    SkCanvas* detourne_vers(SkCanvas* toile) { return exchange(m_toile_detournee, toile); }\n"),
         ("    NonnullOwnPtr<Impl> m_impl;\n", "    NonnullOwnPtr<Impl> m_impl;\n    SkCanvas* m_toile_detournee { nullptr };\n"),
     ],
     "Libraries/LibGfx/PaintingSurface.cpp": [
@@ -261,7 +495,8 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
          "    struct Coupe {\n        size_t position { 0 };\n        ByteBuffer suite;\n    };\n"
          "    Optional<Coupe> coupe_avant_flou(Gfx::IntRect zone, bool sans_calque_de_page) const;\n"
          "    bool calque_de_page_inutile(Gfx::IntRect zone) const;\n"
-         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
+         "    void releve_les_couts(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface const&, Gfx::IntRect zone, CompositedContextResolver const*) const;\n"
+         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, Optional<u32> fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
          "    void paint_current_display_list("),
         ("    void invalidate_wheel_event_listener_state(u64 generation);\n",
          "    void invalidate_wheel_event_listener_state(u64 generation);\n"
@@ -401,7 +636,7 @@ Gfx::IntRect ContextState::video_damage_rect(Media::VideoSinkHandle handle, Gfx:
 }
 
 Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
-        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n"),
+        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n#include <Compositor/Repartition.h>\n"),
         ("void ContextState::paint_current_display_list(",
          """// BOUCHAUD_FLUIDITE_V1
 //
@@ -532,14 +767,67 @@ Optional<ContextState::Coupe> ContextState::coupe_avant_flou(Gfx::IntRect zone, 
     return Coupe { position, move(suite) };
 }
 
+// Une image sur cent vingt, la meme zone est redessinee a part, par un seul coeur, commande
+// par commande : la console dit ce que chaque genre de dessin coute, et les plus chers.
+void ContextState::releve_les_couts(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface const& surface, Gfx::IntRect zone, CompositedContextResolver const* resolveur) const
+{
+    using namespace Web::Painting;
+    static u32 images = 0;
+    if (++images % 120 != 0)
+        return;
+    auto brouillon = Gfx::PaintingSurface::create_with_size(surface.size(), Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied);
+    brouillon->canvas().clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()));
+    DisplayListPlayer::Couts couts;
+    lecteur.mesure_les_couts(&couts);
+    auto const debut = MonotonicTime::now();
+    lecteur.execute(*m_display_list, visual_context_tree_for_compositing(), m_display_list_resource_storage, m_scroll_state_snapshot, brouillon, &m_canvas_surface_registry, resolveur);
+    auto const total = (MonotonicTime::now() - debut).to_microseconds();
+    lecteur.mesure_les_couts(nullptr);
+    auto nom = [](size_t genre) {
+        switch (static_cast<DisplayListCommandType>(genre)) {
+#define NOM_DE_COMMANDE(commande, methode)  \\
+    case DisplayListCommandType::commande: \\
+        return #commande##sv;
+            ENUMERATE_DISPLAY_LIST_COMMANDS(NOM_DE_COMMANDE)
+#undef NOM_DE_COMMANDE
+        }
+        return "?"sv;
+    };
+    StringBuilder genres;
+    for (size_t i = 0; i < couts.genres.size(); ++i) {
+        auto const& g = couts.genres[i];
+        if (g.dessin_ns + g.contexte_ns >= 50'000)
+            genres.appendff(" {}={}:{}+{}", nom(i), g.nombre, g.dessin_ns / 1000, g.contexte_ns / 1000);
+    }
+    quick_sort(couts.gros, [](auto const& a, auto const& b) { return a.ns > b.ns; });
+    StringBuilder gros;
+    for (size_t i = 0; i < min<size_t>(12, couts.gros.size()); ++i)
+        gros.appendff(" {}@{},{}+{}x{}={}", nom(couts.gros[i].genre), couts.gros[i].ou.x(), couts.gros[i].ou.y(), couts.gros[i].ou.width(), couts.gros[i].ou.height(), couts.gros[i].ns / 1000);
+    warnln("[LB:COUTS] total_us={} zone={}x{} fin_us={}{}", total, zone.width(), zone.height(), couts.fin_ns / 1000, genres.string_view());
+    warnln("[LB:COUTS-GROS]{}", gros.string_view());
+}
+
 // Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
 // comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
-bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
+bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, Optional<u32> fond, Function<void(Gfx::PaintingSurface&)> const& page) const
 {
     static DessinParallele moteur;
+    static Repartition repartition;
     zone.intersect(surface.rect());
     if (surface.skia_backend_context() || static_cast<i64>(zone.width()) * zone.height() < DessinParallele::PIXELS_MIN)
         return false;
+    if (!repartition.a_plusieurs()) {
+        auto const depart = MonotonicTime::now();
+        auto& toile = surface.canvas();
+        auto const etat = toile.save();
+        toile.clipIRect(SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()));
+        if (fond.has_value())
+            toile.clear(*fond);
+        page(surface);
+        toile.restoreToCount(etat);
+        repartition.note((MonotonicTime::now() - depart).to_microseconds());
+        return true;
+    }
     auto const relectures = lecteur.mesure_flou().nombre;
     SkPictureRecorder enregistreur;
     SkRTreeFactory arbre;
@@ -549,7 +837,7 @@ bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecte
     auto const image = enregistreur.finishRecordingAsPicture();
     if (lecteur.mesure_flou().nombre != relectures)
         return false;
-    if (!moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond))
+    if (!moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond.has_value() ? std::optional<SkColor> { *fond } : std::nullopt))
         return false;
     lecteur.compte_bandes();
     return true;
@@ -570,12 +858,14 @@ void ContextState::paint_current_display_list("""),
             display_list_player.execute(*m_display_list, visual_context_tree_for_compositing(), m_display_list_resource_storage,
                 m_scroll_state_snapshot, toile, &m_canvas_surface_registry, composited_context_resolver);
         };
-        if (dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) {
+        // Sans calque : la page commence par couvrir la zone d'une couleur opaque.
+        if (dessine_en_bandes(display_list_player, surface, *damage_rect, sans_calque ? Optional<u32> {} : surface_clear_color, [&](Gfx::PaintingSurface& toile) {
                 if (entiere)
                     paint_display_list(toile);
                 else
                     joue(toile, octets.slice(0, coupe->position));
             })) {
+            releve_les_couts(display_list_player, surface, *damage_rect, composited_context_resolver);
             if (!entiere) {
                 auto& toile = surface.canvas();
                 auto const etat = toile.save();
@@ -591,7 +881,7 @@ void ContextState::paint_current_display_list("""),
 
 """
          "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
-        ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
+        ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <AK/QuickSort.h>\n#include <AK/StringBuilder.h>\n#include <AK/Time.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
     ],
     "Services/Compositor/CompositorState.h": [
         ("    struct VideoSinkState {\n",
@@ -614,6 +904,7 @@ void ContextState::paint_current_display_list("""),
         u64 flous { 0 };
         u64 flous_exacts { 0 };
         u64 bandes { 0 };
+        u64 pixels_sous_video { 0 };
         i64 flou_us { 0 };
     };
     Cadence m_cadence;
@@ -746,16 +1037,30 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} bandes={} molette_page={} zone={} butee={} attente={}",
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} bandes={} sous_video_kpx={} molette_page={} zone={} butee={} attente={}",
         context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
         c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us, flou.bandes - c.bandes,
+        (flou.pixels_sous_video - c.pixels_sous_video) / c.images / 1000,
         c.molette.page, c.molette.zone, c.molette.butee, c.molette.attente);
+    // Les calques d'effet qui coutent le plus, en pixels par image.
+    if (auto calques = m_display_list_player->prend_calques(); !calques.is_empty()) {
+        auto pixels = [](auto const& calque) { return static_cast<u64>(calque.taille.area()) * calque.nombre; };
+        quick_sort(calques, [&](auto const& a, auto const& b) { return pixels(a) > pixels(b); });
+        u64 nombre = 0, total = 0;
+        for (auto const& calque : calques)
+            nombre += calque.nombre, total += pixels(calque);
+        StringBuilder grands;
+        for (auto const& calque : calques.span().trim(6))
+            grands.appendff(" {}x{}/{}%{}{}x{}", calque.taille.width(), calque.taille.height(), calque.opacite, calque.filtre ? "f"sv : ""sv, calque.borne ? ""sv : "!"sv, calque.nombre);
+        warnln("[LB:CALQUES] par_image={} kpx={}{}", nombre / c.images, total / c.images / 1000, grands.string_view());
+    }
     Cadence suivante;
     suivante.derniere = c.derniere;
     suivante.flous = flou.nombre;
     suivante.flous_exacts = flou.exacts;
     suivante.bandes = flou.bandes;
+    suivante.pixels_sous_video = flou.pixels_sous_video;
     suivante.flou_us = flou.duree_us;
     c = suivante;
 }
@@ -782,7 +1087,7 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
     ],
 }
 
-for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor")):
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor"), ("InspectionDessin.cpp", "Services/Compositor"), ("OmbreTexte.h", "Libraries/LibWeb/Painting"), ("Repartition.h", "Services/Compositor")):
     (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():
