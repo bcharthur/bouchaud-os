@@ -20,18 +20,15 @@ jobs:
           # banc_api_native.py reconstruit Carnet 1.0 depuis son commit.
           fetch-depth: 0
 
-      - name: Cache Cargo
+      # Les bancs accumulent images disque et captures dans target/.
+      # Ne restaurer que les dépendances, jamais les résultats d'un autre run.
+      - name: Cache des dépendances Cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cargo/bin
-            target
-          key: native-ipc-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            native-ipc-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-            cargo-${{ runner.os }}-
+          key: native-ipc-deps-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: QEMU + toolchains de sondes
         run: |
@@ -159,6 +156,15 @@ jobs:
           python3 tools/ci/banc_permissions.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/permissions-bureau
+
+      # BOUCHAUD_QUESTION_SCELLEE_V1 : un bureau compromis repeint les questions du
+      # noyau ; l'ecran n'en montre rien, et un service n'y repond pas.
+      - name: Bureau hostile -- questions scellees (TCG)
+        run: |
+          CARGO_TARGET_DIR=target/hostile cargo bootimage --features banc-bureau-hostile
+          python3 tools/ci/banc_question_scellee.py \
+            --boot target/hostile/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/question-scellee
 
       # BOUCHAUD_API_NATIVE_V1 : une application native fait son travail par
       # poignees, tout POSIX lui est ferme, et retirer un acces coupe ce qui est
@@ -334,6 +340,8 @@ jobs:
             target/permissions-bureau/serie.log
             target/permissions-bureau/*.png
             target/journal-bureau/serie.log
+            target/installation-bureau/serie.log
+            target/installation-bureau/*.png
           if-no-files-found: error
           retention-days: 14
 

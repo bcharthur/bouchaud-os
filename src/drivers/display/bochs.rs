@@ -269,15 +269,17 @@ pub fn trame_possible() -> bool {
 /// lit cette image, la recoit de `composition::sert_la_vue`, a sa cadence.
 pub fn composition_directe() -> bool {
     crate::drivers::dcn_echange::actif() && crate::drivers::amd::sdma::directe()
-        && width() == 1920 && !loupe::active()
+        && width() == 1920 && !loupe::active() && !sceau::actif()
 }
 
 /// BOUCHAUD_LOUPE_V1 : ecrit l'image agrandie du bureau. Faux : loupe rangee, ou
 /// ecran compose dans sa propre memoire (virtio), ou elle ne sait pas agir.
-fn ecrit_loupe(ecrit: impl FnMut(usize, &[u32])) -> bool {
+fn ecrit_loupe(sortie: &sceau::Sortie, ecrit: impl FnMut(usize, &[u32])) -> bool {
     if !loupe::active() || TAMPON_DIRECT.load(Ordering::Acquire) { return false; }
     let (l, h) = (width(), height());
-    loupe::agrandit(back(), l, h, loupe::Vue::courante(l, h), ecrit);
+    let scellee = sortie.entiere();
+    if sortie.scellee() && scellee.is_none() { return false; }
+    loupe::agrandit(scellee.as_deref().unwrap_or(tampon()), l, h, loupe::Vue::courante(l, h), ecrit);
     true
 }
 
@@ -522,7 +524,7 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
         return;
     }
 
-    let buf = back();
+    let buf = tampon();
     if buf.len() < canvas_width.saturating_mul(canvas_height) {
         FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
         REFUS_TAMPON.fetch_add(1, Ordering::Relaxed);
@@ -566,18 +568,17 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
         note_copie_lfb(debut_copie, x, y, count, rows);
         return;
     }
-    let agrandie = ecrit_loupe(|row, ligne| {
+    let sortie = sceau::Sortie::prise();
+    let agrandie = ecrit_loupe(&sortie, |row, ligne| {
         // SAFETY : comme ci-dessous ; `present_rect` a demande tout l'ecran.
         unsafe { encode_ligne(format, ligne, base.add(row * fb.stride)); }
     });
     for row in if agrandie { y1..y1 } else { y..y1 } {
-        let src_row = row * canvas_width;
         // SAFETY: `rectangle_dans_lfb` borne le dernier pixel ecrit ; le LFB
         // est aligne sur la page.
-        unsafe {
-            encode_ligne(format, &buf[src_row + x..src_row + x1], base.add(row * fb.stride + x));
-        }
+        sortie.ligne(row, x, x1, buf, |x, ligne| unsafe { encode_ligne(format, ligne, base.add(row * fb.stride + x)); });
     }
+    sortie.partie(x, y, x1, y1);
 
     // LA BARRIERE, SANS LAQUELLE L'ECRITURE COMBINEE SE RETOURNE CONTRE NOUS.
     //
@@ -598,6 +599,8 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
     if !agrandie && FIRMWARE_PRESENT_OK.load(Ordering::Acquire) != 1 {
         let sample_x = x + count / 2;
         let sample_y = y + rows / 2;
+        // Sous un panneau scelle, l'ecran ne porte pas l'image du bureau.
+        if sortie.scellee() { return note_copie_lfb(debut_copie, x, y, count, rows); }
         let expected = buf[sample_y * canvas_width + sample_x] & 0x00ff_ffff;
         let observed = firmware_read_pixel(fb, sample_x, sample_y);
         FIRMWARE_PRESENT_OK.store((observed == Some(expected)) as usize, Ordering::Release);
@@ -621,7 +624,7 @@ fn note_copie_lfb(debut_copie: u64, x: usize, y: usize, count: usize, rows: usiz
 /// Le bureau compose, s'il est au format et a la taille de l'ecran natif :
 /// un moteur de copie peut alors le lire tel quel.
 pub fn image_bureau() -> Option<(*const u32, usize)> {
-    let buf = back();
+    let buf = tampon();
     (width() == 1920 && buf.len() >= 1920 * 1080).then(|| (buf.as_ptr(), buf.len()))
 }
 
@@ -630,24 +633,24 @@ pub fn image_bureau() -> Option<(*const u32, usize)> {
 fn presente_echange(format: crate::drivers::encodage_gop::FormatGop,
     couches: &[crate::drivers::virtio_gpu::CoucheGpu]) -> bool {
     let largeur = width();
-    let buf = back();
+    let buf = tampon();
     if largeur != 1920 || buf.len() < 1920 * 1080 {
         return couches.is_empty() && crate::drivers::amd::bureau::zones().1 == 0;
     }
+    let sortie = sceau::Sortie::prise();
     crate::drivers::dcn_echange::fin(couches, |surface, z| {
         // SAFETY : comme ci-dessous.
-        if ecrit_loupe(|y, ligne| if (z.1 as usize..z.3 as usize).contains(&y) {
+        if ecrit_loupe(&sortie, |y, ligne| if (z.1 as usize..z.3 as usize).contains(&y) {
             unsafe { crate::drivers::encodage_gop::encode_ligne(format, &ligne[z.0 as usize..z.2 as usize], surface.add(y * largeur + z.0 as usize)); }
-        }) { return; }
+        }) { return sortie.partie(z.0 as usize, z.1 as usize, z.2 as usize, z.3 as usize); }
         for y in z.1 as usize..z.3 as usize {
             // SAFETY : zones bornees a 1920 x 1080 par `present_firmware_rect` ;
             // surface de cette taille, alignee sur la page.
-            unsafe {
-                crate::drivers::encodage_gop::encode_ligne(format,
-                    &buf[y * largeur + z.0 as usize..y * largeur + z.2 as usize],
-                    surface.add(y * largeur + z.0 as usize));
-            }
+            sortie.ligne(y, z.0 as usize, z.2 as usize, buf, |x, ligne| unsafe {
+                crate::drivers::encodage_gop::encode_ligne(format, ligne, surface.add(y * largeur + x));
+            });
         }
+        sortie.partie(z.0 as usize, z.1 as usize, z.2 as usize, z.3 as usize);
     })
 }
 
@@ -1324,10 +1327,44 @@ unsafe fn write_regs_text(crtc: &[u8; 25], gc: &[u8; 9], ac: &[u8; 21]) {
 /// Le tampon du bureau, en lecture, pour le flux distant. Le bureau peut y
 /// ecrire en meme temps : `Vue::encode` lit entre deux trames et verifie.
 pub fn tampon_bureau() -> &'static [u32] {
-    back()
+    tampon()
 }
 
+/// La ou l'on dessine : l'image du bureau, ou un panneau du noyau (`sceau`).
 fn back() -> &'static mut [u32] {
+    sceau::cible().unwrap_or_else(tampon)
+}
+
+/// BOUCHAUD_QUESTION_SCELLEE_V1 : l'ecran virtio lit d'ordinaire l'image du bureau
+/// elle-meme. Le temps d'une question, il lit une memoire du noyau, ou elle est recopiee.
+/// Faux : elle n'a pas pu etre changee.
+fn memoire_a_part(oui: bool) -> bool {
+    static A_PART: AtomicBool = AtomicBool::new(false);
+    if A_PART.load(Ordering::Acquire) == oui { return true; }
+    if !VIRTIO_SCANOUT.load(Ordering::Acquire) || (oui && !TAMPON_DIRECT.load(Ordering::Acquire)) {
+        A_PART.store(false, Ordering::Release);
+        return true;
+    }
+    // SAFETY : BACK et LFB ne changent que par ce fil ; aucune presentation n'est en vol.
+    unsafe {
+        let pretee = (*core::ptr::addr_of!(BACK)).as_ref().and_then(TamponArriere::prete);
+        if pretee.is_none() { return false; }
+        let Some((memoire, physique)) = crate::drivers::virtio_gpu::active_scanout(width(), height(), pretee.filter(|_| !oui)) else {
+            VIRTIO_SCANOUT.store(false, Ordering::Release);
+            quitte_memoire_scanout();
+            reprend_gop_apres_virtio();
+            return false;
+        };
+        LFB = memoire;
+        LFB_PHYS.store(physique, Ordering::Release);
+    }
+    TAMPON_DIRECT.store(!oui, Ordering::Release);
+    A_PART.store(oui, Ordering::Release);
+    true
+}
+
+/// L'image du bureau : celle que les chemins vers l'ecran lisent.
+fn tampon() -> &'static mut [u32] {
     if TAMPON_DIRECT.load(Ordering::Acquire) {
         if !crate::drivers::virtio_gpu::tampon_ecrivable() {
             ACCES_EN_TRANSFERT.fetch_add(1, Ordering::Relaxed);
@@ -1398,11 +1435,11 @@ pub fn present() {
         present_firmware_full();
         return;
     }
-    let buf = back();
+    let buf = tampon();
     if buf.is_empty() { return; }
     let lfb = unsafe { LFB };
     if lfb.is_null() { return; }
-    if loupe::active() { return present_rect(0, 0, width(), height()); }
+    if loupe::active() || sceau::actif() { return present_rect(0, 0, width(), height()); }
     let octets = (width() * height() * core::mem::size_of::<u32>()) as u64;
     if TAMPON_DIRECT.load(Ordering::Acquire) {
         // BOUCHAUD_VIRTIO_GPU_TAMPONS_V1 : le bureau a compose dans la
@@ -1563,7 +1600,7 @@ fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize,
         return Err("userland");
     }
     let debut_copie = crate::kernel::timer::monotonic_ns();
-    let buf = back();
+    let buf = tampon();
     if buf.is_empty() {
         REFUS_TAMPON.fetch_add(1, Ordering::Relaxed);
         return Err("tampon");
@@ -1591,15 +1628,25 @@ fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize,
     // a chaque changement de fenetre, et l'ecran entier a chaque apparition.
     // Trente appels deviennent un, sept cent vingt deviennent un.
     let octets = (count * (y1 - y) * core::mem::size_of::<u32>()) as u64;
+    let sortie = sceau::Sortie::prise();
     if TAMPON_DIRECT.load(Ordering::Acquire) {
         // BOUCHAUD_VIRTIO_GPU_TAMPONS_V1 : le rectangle est deja dans la
         // memoire du scanout (memoire ordinaire, coherente pour le DMA) :
         // aucune copie, seul le transfert part.
         OCTETS_DIRECTS.fetch_add(octets, Ordering::Relaxed);
     // SAFETY : le LFB a la largeur et la hauteur de l'ecran.
-    } else if ecrit_loupe(|row, ligne| unsafe {
+    } else if ecrit_loupe(&sortie, |row, ligne| unsafe {
         core::ptr::copy_nonoverlapping(ligne.as_ptr(), lfb.add(row * ligne.len()), ligne.len());
     }) {
+        sortie.partie(x, y, x1, y1);
+    } else if sortie.scellee() {
+        for row in y..y1 {
+            // SAFETY : le LFB a la largeur et la hauteur de l'ecran.
+            sortie.ligne(row, x, x1, buf, |x, ligne| unsafe {
+                core::ptr::copy_nonoverlapping(ligne.as_ptr(), lfb.add(row * width() + x), ligne.len());
+            });
+        }
+        sortie.partie(x, y, x1, y1);
     } else if count == width() {
         let offset = y * width();
         unsafe {
@@ -1650,6 +1697,8 @@ fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize,
 
 pub mod font;
 pub mod pixels;
+pub mod sceau;
+mod sceau_image;
 mod dessin;
 pub use dessin::*;
 
