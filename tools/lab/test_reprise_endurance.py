@@ -41,6 +41,29 @@ class Reprise(unittest.TestCase):
         self.assertEqual(e.mesure(self.a), 1)
         self.assertEqual(e.mesure(self.a), 1)
 
+    def test_coupure_avant_rapport_final(self):
+        self.instant += 700
+        rapport = self.a.sortie / "rapport.json"
+        with patch.object(e, "publie_rapport", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                e.mesure(self.a)
+        self.assertFalse(json.loads(rapport.read_text())["termine"])
+        point = self.a.sortie / "etat.json"
+        avant = point.read_bytes()
+        etat = json.loads(avant)
+        self.assertTrue(etat["termine"])
+        attendu = dict(build=self.version, niveau="PHYSICAL", programmes=["Cube"],
+                       termine=True, **etat["verdict"])
+        with patch.object(e.bplab, "interroge") as interroge:
+            for cas in ("obsolete", "absent"):
+                with self.subTest(cas=cas):
+                    if cas == "absent":
+                        rapport.unlink()
+                    self.assertEqual(e.mesure(self.a), 1)
+                    self.assertEqual(json.loads(rapport.read_text()), attendu)
+                    self.assertEqual(point.read_bytes(), avant)
+            interroge.assert_not_called()
+
     def test_version(self):
         self.version = "def"
         self.assertEqual(e.mesure(self.a), 1)

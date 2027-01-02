@@ -137,6 +137,15 @@ def main() -> int:
         return mesure(a)
 
 
+def publie_rapport(sortie, etat):
+    # Le point de reprise fait foi si la machine s'arrête entre les deux écritures.
+    bplab.ecrit_json(sortie / "rapport.json", {
+        "build": etat["build"], "niveau": "PHYSICAL",
+        "programmes": etat["contrat"]["programmes"], "termine": etat["termine"],
+        **etat["verdict"],
+    })
+
+
 def mesure(a) -> int:
     point = a.sortie / "etat.json"
     contrat = {"heures": a.heures, "programmes": a.programme}
@@ -150,6 +159,7 @@ def mesure(a) -> int:
         if etat["contrat"] != contrat:
             raise ValueError("duree ou programmes modifies")
         if etat["termine"]:
+            publie_rapport(a.sortie, etat)
             print("ENDURANCE", json.dumps(etat["verdict"]), flush=True)
             return 0 if etat["verdict"]["verdict"] == "PASS" else 1
         releves, journaux, rendus = etat["releves"], etat["journaux"], etat["rendus"]
@@ -196,11 +206,11 @@ def mesure(a) -> int:
         if termine and (motifs or v["verdict"] == "INCOMPLET"):
             v["verdict"] = "FAIL"
             v["echecs"].extend(motifs or ["couverture_insuffisante"])
-        bplab.ecrit_json(point, dict(contrat=contrat, termine=termine, verdict=v, debut=debut,
-                                    prochain=prochain, perdu=perdu, build=build, releves=releves,
-                                    journaux=journaux, rendus=rendus))
-        bplab.ecrit_json(a.sortie / "rapport.json", {"build": build, "niveau": "PHYSICAL",
-                         "programmes": a.programme, "termine": termine, **v})
+        etat = dict(contrat=contrat, termine=termine, verdict=v, debut=debut,
+                    prochain=prochain, perdu=perdu, build=build, releves=releves,
+                    journaux=journaux, rendus=rendus)
+        bplab.ecrit_json(point, etat)
+        publie_rapport(a.sortie, etat)
         if termine:
             break
         time.sleep(max(0.0, 60 - (time.time() - t)))
