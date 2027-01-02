@@ -1,0 +1,8 @@
+[Unit]
+Description=Point de reprise local Bouchaud OS
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/bouchaud-incident-reprise/tools/lab/point_reprise.py %h/bouchaud-points %h/bouchaud-points/plan.json
