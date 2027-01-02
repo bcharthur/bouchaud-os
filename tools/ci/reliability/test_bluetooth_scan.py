@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import sys
 import unittest
+import tempfile
 from unittest.mock import Mock, patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
@@ -39,3 +40,16 @@ class Recherche(unittest.TestCase):
 
     def test_nom_incomplet(self):
         self.verifie(self.ligne[:-1], False)
+
+    def test_annonce_apres_relance_avec_charges(self):
+        banc = Banc.__new__(Banc)
+        banc.qemu = Mock()
+        banc.qemu.poll.return_value = None
+        with tempfile.TemporaryDirectory() as dossier:
+            banc.serie = Path(dossier) / "serie.log"
+            prefixe = "[14:00:00][CPU=51% RAM=0/1971MiB(0%) DISK=NVMe:r517660/w0KiB/s][FPS: --] "
+            banc.serie.write_text(f"{self.ligne}\n[13:59:59][=][FPS: --] TUE 0\n"
+                                  f"\x1b[90m{prefixe}\x1b[0m{self.ligne}\r\n")
+            fin = banc.attend("^TUE 0", 1).end()
+            self.assertEqual(banc.texte()[fin:], "\n" + self.ligne + "\n")
+            self.assertTrue(banc.attend("^" + self.ligne, 1, fin))

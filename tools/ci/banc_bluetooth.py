@@ -112,7 +112,8 @@ class Banc:
         if not self.serie.exists():
             return ""
         t = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", self.serie.read_text(errors="replace"))
-        return re.sub(r"^\[[0-9:]+\]\[.\]\[FPS: [^]]*\] ", "", t, flags=re.M)
+        # `=` quand les charges n'ont pas change depuis la ligne d'avant, sinon les charges.
+        return re.sub(r"^\[[0-9:]+\]\[(?:=|CPU=[^]]*)\]\[FPS: [^]]*\] ", "", t, flags=re.M)
 
     def attend(self, motif, delai=60, depuis=0, avant=None):
         fin = time.monotonic() + delai
