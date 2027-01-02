@@ -30,9 +30,8 @@ struct Disque {
     etrangeres: usize,
 }
 
-fn lit_disque() -> Option<Disque> {
-    let etat = installation::examine();
-    if !etat.present {
+fn lit_disque(etat: installation::Etat) -> Option<Disque> {
+    if !etat.present || etat.illisible {
         return None;
     }
     let octets = etat.blocs.saturating_mul(etat.taille_bloc as u64);
@@ -41,33 +40,28 @@ fn lit_disque() -> Option<Disque> {
         .iter()
         .map(|(nom, _, blocs)| (nom.clone(), blocs.saturating_mul(etat.taille_bloc as u64) >> 20))
         .collect();
-    let etrangeres = partitions.iter().filter(|(nom, _)| !nom.starts_with("BOUCHAUD")).count();
+    let etrangeres = partitions.len();
     Some(Disque { gio: octets >> 30, partitions, etrangeres })
 }
 
-pub fn doit_s_afficher() -> bool {
+fn a_proposer() -> Option<Disque> {
     if crate::drivers::ecriture_interne::LECTURE_SEULE {
-        return false;
+        return None;
     }
     let etat = installation::examine();
     if etat.illisible {
         use crate::gui::notifications::{pose, Cible, Icone};
         pose(Icone::Alerte, "Le disque interne ne se lit pas", "Rien n'y sera \u{e9}crit. Sauvegardez ce qui peut l'\u{ea}tre.", Cible::Aucune);
     }
-    etat.present && !etat.bouchaud && !etat.illisible
+    if etat.bouchaud { return None; }
+    lit_disque(etat)
 }
 
 pub fn avant_le_bureau() {
-    if !doit_s_afficher() {
-        return;
-    }
+    let Some(mut disque) = a_proposer() else { return; };
     crate::serial_println!("BOUCHAUD_INSTALLATEUR_ECRAN affiche=1");
     fb::enter();
     let mut ecran = Ecran::Accueil;
-    let mut disque = match lit_disque() {
-        Some(d) => d,
-        None => return,
-    };
     peint(&ecran, &disque, None);
     loop {
         match ecran {
@@ -152,9 +146,8 @@ pub fn avant_le_bureau() {
             },
             Ecran::Echec(erreur) => match (touche, caractere) {
                 (_, Some('R')) => {
-                    if let Some(d) = lit_disque() {
-                        disque = d;
-                    }
+                    let Some(d) = lit_disque(installation::examine()) else { return; };
+                    disque = d;
                     Ecran::Accueil
                 }
                 (_, Some('E')) | (Key::Other, _) => return,
@@ -206,7 +199,7 @@ fn peint(ecran: &Ecran, disque: &Disque, etape: Option<Etape>) {
             y += 12;
             if disque.etrangeres > 0 {
                 let avert = alloc::format!(
-                    "ATTENTION : {} partition(s) qui ne sont pas a Bouchaud seront DETRUITES.",
+                    "ATTENTION : {} zone(s) de donnees seront DETRUITES.",
                     disque.etrangeres
                 );
                 texte(x, y, &avert, ALERTE, 17.0, true);
