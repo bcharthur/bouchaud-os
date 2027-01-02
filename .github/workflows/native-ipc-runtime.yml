@@ -20,18 +20,15 @@ jobs:
           # banc_api_native.py reconstruit Carnet 1.0 depuis son commit.
           fetch-depth: 0
 
-      - name: Cache Cargo
+      # Les bancs accumulent images disque et captures dans target/.
+      # Ne restaurer que les dépendances, jamais les résultats d'un autre run.
+      - name: Cache des dépendances Cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cargo/bin
-            target
-          key: native-ipc-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            native-ipc-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-            cargo-${{ runner.os }}-
+          key: native-ipc-deps-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: QEMU + toolchains de sondes
         run: |
