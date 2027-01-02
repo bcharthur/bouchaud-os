@@ -193,6 +193,10 @@ class Banc(BancUtilisable):
         time.sleep(0.6)
         avant = self.taille()
         self.exige(self.interrupteur("fichiers", avant) is not None, "l'interrupteur des fichiers repond")
+        # BOUCHAUD_QUESTION_SCELLEE_V1 : donner un acces se confirme sur le panneau du noyau.
+        time.sleep(0.8)
+        self.exige("permise=1" not in self.texte()[avant:], "le clic seul n'accorde rien")
+        self.repond(True)
         self.exige(self.sonde("suivi_document", 15, avant) == "0", "le document s'ouvre des que la personne le permet")
         time.sleep(1.5)
         self.capture("04-permis")

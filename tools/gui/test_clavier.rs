@@ -315,20 +315,20 @@ fn les_accents_gardent_un_repli_ascii_pour_le_noyau() {
 #[test]
 fn une_touche_maintenue_se_repete_apres_le_delai_puis_cesse_au_relachement() {
     let mut r = repetition::Repetition::neuve();
-    r.note(0x0e, false, true, 1_000);
+    r.note(0x0e, false, true, false, 1_000);
     assert_eq!(r.tic(1_000 + repetition::DELAI_NS - 1), None, "trop tot");
     let t = 1_000 + repetition::DELAI_NS;
-    assert_eq!(r.tic(t), Some((0x0e, false)));
+    assert_eq!(r.tic(t), Some((0x0e, false, false)));
     assert_eq!(r.tic(t + 1), None);
-    assert_eq!(r.tic(t + repetition::PERIODE_NS), Some((0x0e, false)));
-    r.note(0x0e, false, false, t + repetition::PERIODE_NS);
+    assert_eq!(r.tic(t + repetition::PERIODE_NS), Some((0x0e, false, false)));
+    r.note(0x0e, false, false, false, t + repetition::PERIODE_NS);
     assert_eq!(r.tic(t + 10 * repetition::PERIODE_NS), None, "relachee");
 }
 
 #[test]
 fn un_retard_ne_produit_pas_de_rafale() {
     let mut r = repetition::Repetition::neuve();
-    r.note(0x0e, false, true, 0);
+    r.note(0x0e, false, true, false, 0);
     let tard = 100 * repetition::DELAI_NS;
     assert!(r.tic(tard).is_some());
     assert_eq!(r.tic(tard), None);
@@ -337,12 +337,25 @@ fn un_retard_ne_produit_pas_de_rafale() {
 #[test]
 fn la_derniere_touche_enfoncee_se_repete_et_les_modificateurs_jamais() {
     let mut r = repetition::Repetition::neuve();
-    r.note(SC_SHIFT_G, false, true, 0);
+    r.note(SC_SHIFT_G, false, true, false, 0);
     assert_eq!(r.tic(10 * repetition::DELAI_NS), None);
-    r.note(SC_A, false, true, 0);
-    r.note(SC_B, false, true, 0);
-    r.note(SC_A, false, false, 0);
-    assert_eq!(r.tic(repetition::DELAI_NS), Some((SC_B, false)));
+    r.note(SC_A, false, true, false, 0);
+    r.note(SC_B, false, true, false, 0);
+    r.note(SC_A, false, false, false, 0);
+    assert_eq!(r.tic(repetition::DELAI_NS), Some((SC_B, false, false)));
+}
+
+#[test]
+fn une_repetition_garde_l_origine_de_l_appui() {
+    // Un service tient Entree avant qu'une question du noyau ne se pose : chacune de ses
+    // repetitions doit encore passer pour la sienne, jamais pour la main de la personne.
+    let mut r = repetition::Repetition::neuve();
+    r.note(0x1c, false, true, true, 0);
+    for i in 0..5 { assert_eq!(r.tic(repetition::DELAI_NS + i * repetition::PERIODE_NS), Some((0x1c, false, true))); }
+    r.note(SC_A, false, true, false, 0);
+    assert_eq!(r.tic(repetition::DELAI_NS), Some((SC_A, false, false)), "la touche de la personne est la sienne");
+    r.note(SC_A, false, true, true, 0);
+    assert_eq!(r.tic(repetition::DELAI_NS), Some((SC_A, false, true)), "un service qui la redit la rend douteuse");
 }
 
 #[test]

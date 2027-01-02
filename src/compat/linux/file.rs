@@ -4573,7 +4573,7 @@ pub fn sys_timerfd_settime(fd: i32, flags: u32, new_value: u64, old_value: u64) 
         Some(value) => value,
         None => return -errno::EFAULT,
     };
-    let value_ns = match read_timespec_ns(new_value + 16) {
+    let value_ns = match read_timespec_ns(new_value.wrapping_add(16)) {
         Some(value) => value,
         None => return -errno::EFAULT,
     };

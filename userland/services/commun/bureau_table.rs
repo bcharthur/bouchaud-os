@@ -16,8 +16,8 @@ appels! {
     ecran_mesures() -> ((u64, u64, u64, u64, u64, u64, u64, u64), (usize, usize, usize, usize), u64, u64, (u64, u64)) =
         (crate::drivers::gfx::trace_present(), crate::drivers::gfx::dernier_present_rect(), crate::drivers::gfx::lfb_present_generation(),
          crate::drivers::gfx::debit_framebuffer_mio_s(), crate::drivers::gfx::temps_sorties_ns());
-    curseur_pose(x: usize, y: usize) -> bool = crate::drivers::virtio_gpu::curseur_materiel_pose(x, y) || crate::drivers::dcn_curseur::pose(x, y);
-    loupe_vise(x: usize, y: usize) -> () = crate::gui::atelier::loupe::vise(x, y);
+    curseur_pose(x: usize, y: usize) -> bool = ecran::pose_curseur(x, y);
+    loupe_vise(x: usize, y: usize) -> () = ecran::vise(x, y);
     curseur_cache() -> () = crate::drivers::dcn_curseur::cache();
     composition_virgl() -> bool = crate::drivers::virtio_gpu::composition_gpu_disponible();
     composition_compteurs() -> (u64, u64, u64, u64, u64, u64, bool) = crate::drivers::virtio_gpu::compteurs_composition_gpu();
@@ -111,10 +111,10 @@ appels! {
 
     // --- Ce que la personne confirme : le noyau le dessine et le juge ------------------
     question_vue() -> (bool, Cadre) = (crate::gui::question::visible(), crate::gui::question::zone().into());
-    question_avance() -> (bool, Option<u64>) = crate::gui::question::avance(timer::monotonic_ms());
-    question_clic() -> bool = gestes::appui().is_some_and(|(x, y, t)| crate::gui::question::clic(x, y, t));
-    question_souris(x: i32, y: i32, crans: i32) -> (bool, bool) = crate::gui::question::souris(x, y, crans);
-    question_touche(e: Touche) -> Option<bool> = if gestes::est_la_derniere(&e) { crate::gui::question::touche(&e.vers(), timer::monotonic_ms()) } else { None };
+    question_avance() -> (bool, Option<u64>) = { let (c, d) = crate::gui::question::avance(timer::monotonic_ms()); (gestes::change(c), d) };
+    question_clic() -> bool = gestes::appui().is_some_and(|a| gestes::change(crate::gui::question::clic(&a)));
+    question_souris(x: i32, y: i32, crans: i32) -> (bool, bool) = { let (prise, c) = crate::gui::question::souris(x, y, crans); (prise, gestes::change(c)) };
+    question_touche(e: Touche) -> Option<bool> = if gestes::est_la_derniere(&e) { crate::gui::question::touche(&e.vers(), timer::monotonic_ms()).map(gestes::change) } else { None };
     question_dessine(clip: Clip) -> () = ecran::avec_clip(clip, || crate::gui::question::dessine());
     bulles_vue(x: i32, y: i32) -> (bool, Cadre, bool) = (crate::gui::notifications::visible(), crate::gui::notifications::zone().into(), crate::gui::notifications::sous(x, y));
     bulles_avance(t: u64) -> (bool, Option<u64>) = crate::gui::notifications::avance(t);

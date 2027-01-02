@@ -180,7 +180,9 @@ pub fn init(boot: &'static BootInfo) {
     let user_reserve = if max_user_while_preserving_heap >= USER_RESERVE_DEFAULT {
         max_user_while_preserving_heap.min(USER_RESERVE_MAX)
     } else {
-        USER_RESERVE_MIN.min(max_user_while_preserving_heap)
+        // Sur 128 Mio la moitie du tas ne laissait rien : dix frames en decembre 2026,
+        // puis zero des que le noyau grossit, et le premier programme fait paniquer.
+        USER_RESERVE_MIN.min(max_user_while_preserving_heap).max(best_len / 8)
     };
     if best_len > DMA_RESERVE + user_reserve + 16 * 1024 * 1024 {
         let dma_start = (region_end - DMA_RESERVE) & !0xFFF;

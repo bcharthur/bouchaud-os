@@ -134,12 +134,26 @@ pub fn appuis_gauche() -> u64 {
 
 /// Le dernier appui gauche venu d'une vraie souris : son rang, ou et quand.
 #[derive(Clone, Copy)]
-pub struct Appui { pub numero: u64, pub x: i32, pub y: i32, pub ms: u64 }
+pub struct Appui {
+    pub numero: u64,
+    pub x: i32,
+    pub y: i32,
+    pub ms: u64,
+    /// Ou le pointeur etait montre a cet instant (`gfx::sceau`).
+    pub montre: u64,
+}
 
 /// Impair pendant l'ecriture : le lecteur recommence.
 static APPUI_NUMERO: AtomicU64 = AtomicU64::new(0);
 static APPUI_OU: AtomicU64 = AtomicU64::new(0);
 static APPUI_MS: AtomicU64 = AtomicU64::new(0);
+static APPUI_MONTRE: AtomicU64 = AtomicU64::new(0);
+/// Touches et gestes rapportes par un service hors du noyau. Lui seul dit qu'ils ont eu
+/// lieu : ils servent partout, et n'accordent rien sans un code lu a l'ecran.
+static DOUTEUSES: AtomicU64 = AtomicU64::new(0);
+
+pub fn note_douteuse() { DOUTEUSES.fetch_add(1, Ordering::AcqRel); }
+pub fn douteuses() -> u64 { DOUTEUSES.load(Ordering::Acquire) }
 
 fn note_appui(avant: u8, apres: u8, x: i32, y: i32) {
     if apres & !avant & 0x01 == 0 { return; }
@@ -148,15 +162,16 @@ fn note_appui(avant: u8, apres: u8, x: i32, y: i32) {
     if n & 1 != 0 || APPUI_NUMERO.compare_exchange(n, n + 1, Ordering::AcqRel, Ordering::Relaxed).is_err() { return; }
     APPUI_OU.store((x as u32 as u64) << 32 | y as u32 as u64, Ordering::Release);
     APPUI_MS.store(crate::kernel::timer::monotonic_ms(), Ordering::Release);
+    APPUI_MONTRE.store(crate::drivers::gfx::sceau::curseur_montre(), Ordering::Release);
     APPUI_NUMERO.store(n + 2, Ordering::Release);
 }
 
 pub fn appui_de_la_personne() -> Appui {
     loop {
         let numero = APPUI_NUMERO.load(Ordering::Acquire);
-        let (ou, ms) = (APPUI_OU.load(Ordering::Acquire), APPUI_MS.load(Ordering::Acquire));
+        let (ou, ms, montre) = (APPUI_OU.load(Ordering::Acquire), APPUI_MS.load(Ordering::Acquire), APPUI_MONTRE.load(Ordering::Acquire));
         if numero & 1 == 0 && APPUI_NUMERO.load(Ordering::Acquire) == numero {
-            return Appui { numero, x: (ou >> 32) as u32 as i32, y: ou as u32 as i32, ms };
+            return Appui { numero, x: (ou >> 32) as u32 as i32, y: ou as u32 as i32, ms, montre };
         }
         core::hint::spin_loop();
     }
@@ -281,6 +296,12 @@ pub fn relache_source(source: usize) {
 /// Sans cela, une interface au repos effacait le bouton maintenu sur une
 /// autre -- voir `recompose_boutons`.
 pub fn inject_usb_report(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) {
+    rapporte(source, buttons, dx, dy, wheel, true);
+}
+
+/// Une souris dont un service hors du noyau rapporte les gestes.
+pub fn inject_d_un_service(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) {
+    note_douteuse();
     rapporte(source, buttons, dx, dy, wheel, true);
 }
 
